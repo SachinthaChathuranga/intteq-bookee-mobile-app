@@ -148,7 +148,11 @@ export function AppointmentsScreen({ navigation }: Props) {
     const upcoming: CustomerBookedAppointment[] = [];
     const past: CustomerBookedAppointment[] = [];
     for (const appt of allAppointments) {
-      if (appt.status === 'BOOKED') {
+      if (
+        appt.status === 'BOOKED' ||
+        appt.status === 'CONFIRMED' ||
+        appt.status === 'RESCHEDULED'
+      ) {
         upcoming.push(appt);
       } else {
         past.push(appt);
@@ -178,7 +182,10 @@ export function AppointmentsScreen({ navigation }: Props) {
       minute: '2-digit',
     });
 
-    const isBooked = item.status === 'BOOKED';
+    const isBooked =
+      item.status === 'BOOKED' ||
+      item.status === 'CONFIRMED' ||
+      item.status === 'RESCHEDULED';
     const isCancelled = item.status === 'CANCELLED';
 
     const statusTone: BadgeTone = isBooked
@@ -191,6 +198,8 @@ export function AppointmentsScreen({ navigation }: Props) {
       <AppointmentCard
         title={item.business_name}
         subtitle={item.branch_name}
+        coverImageUrl={item.branch_cover_image_url}
+        branchId={item.branch_id}
         dateLabel={dateStr}
         timeLabel={timeStr}
         personLabel={item.barber_name || t('term.barber')}
@@ -200,6 +209,7 @@ export function AppointmentsScreen({ navigation }: Props) {
         services={item.services}
         totalPrice={item.total_price}
         totalDurationLabel={t('booking.duration', { mins: item.total_duration_minutes })}
+        style={!isBooked ? { opacity: 0.88 } : undefined}
         actions={
           isBooked ? (
             <View style={styles.actionsRow}>

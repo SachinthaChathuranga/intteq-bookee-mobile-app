@@ -1,17 +1,18 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useRef, type ReactNode } from 'react';
+import { type ReactNode } from 'react';
 import {
   ActivityIndicator,
-  Animated,
   Pressable,
   StyleSheet,
   View,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
+import Animated, { FadeIn, FadeOut, ZoomIn, ZoomOut } from 'react-native-reanimated';
 import { AppText } from '../components/AppText';
 import { useTheme } from '../theme/ThemeProvider';
 import { lightImpact } from './haptics';
+import { PressableScale } from './motion';
 import { getShadow, radius, spacing } from './tokens';
 
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'subtle';
@@ -42,28 +43,8 @@ export function Button({
   fullWidth = true,
   style,
 }: ButtonProps) {
-  const { colors } = useTheme();
-  const scaleAnim = useRef(new Animated.Value(1)).current;
+  const { colors, gradients } = useTheme();
   const isDisabled = disabled || loading;
-
-  const handlePressIn = () => {
-    if (isDisabled) return;
-    Animated.spring(scaleAnim, {
-      toValue: 0.975,
-      useNativeDriver: true,
-      speed: 40,
-      bounciness: 4,
-    }).start();
-  };
-
-  const handlePressOut = () => {
-    Animated.spring(scaleAnim, {
-      toValue: 1,
-      useNativeDriver: true,
-      speed: 40,
-      bounciness: 4,
-    }).start();
-  };
 
   const handlePress = () => {
     if (isDisabled) return;
@@ -113,49 +94,56 @@ export function Button({
   };
 
   return (
-    <Animated.View style={[fullWidth && styles.fullWidth, { transform: [{ scale: scaleAnim }] }, style]}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={label}
-        accessibilityState={{ disabled: isDisabled, busy: loading }}
-        onPress={handlePress}
-        onPressIn={handlePressIn}
-        onPressOut={handlePressOut}
-        disabled={isDisabled}
-        style={[
-          styles.base,
-          sizeStyles[size],
-          fullWidth && styles.fullWidth,
-          {
-            backgroundColor: bgMap[variant],
-            borderColor: borderMap[variant],
-            borderWidth: variant === 'secondary' || variant === 'subtle' ? 1 : 0,
-            opacity: isDisabled ? 0.5 : 1,
-          },
-          variant === 'primary' && !isDisabled ? getShadow(colors, 'sm') : undefined,
-        ]}
-      >
-        {loading ? (
+    <PressableScale
+      containerStyle={[fullWidth && styles.fullWidth, style]}
+      activeScale={0.965}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled: isDisabled, busy: loading }}
+      onPress={handlePress}
+      disabled={isDisabled}
+      style={[
+        styles.base,
+        sizeStyles[size],
+        fullWidth && styles.fullWidth,
+        {
+          backgroundColor: bgMap[variant],
+          borderColor: borderMap[variant],
+          borderWidth: variant === 'secondary' || variant === 'subtle' ? 1 : 0,
+          opacity: isDisabled ? 0.5 : 1,
+        },
+        variant === 'primary' && !isDisabled
+          ? [{ experimental_backgroundImage: gradients.brand }, getShadow(colors, 'md')]
+          : undefined,
+      ]}
+    >
+      {loading ? (
+        <Animated.View key="loading" entering={ZoomIn.duration(180)} exiting={ZoomOut.duration(120)}>
           <ActivityIndicator color={textColor} size="small" />
-        ) : (
-          <View style={styles.content}>
-            {leftIcon ? <View style={styles.iconSlot}>{renderIcon(leftIcon)}</View> : null}
-            <AppText
-              variant="button"
-              style={[
-                { color: textColor },
-                size === 'sm' && { fontSize: 13, lineHeight: 18 },
-                size === 'lg' && { fontSize: 16, lineHeight: 22 },
-              ]}
-              numberOfLines={1}
-            >
-              {label}
-            </AppText>
-            {rightIcon ? <View style={styles.iconSlot}>{renderIcon(rightIcon)}</View> : null}
-          </View>
-        )}
-      </Pressable>
-    </Animated.View>
+        </Animated.View>
+      ) : (
+        <Animated.View
+          key="content"
+          entering={FadeIn.duration(180)}
+          exiting={FadeOut.duration(100)}
+          style={styles.content}
+        >
+          {leftIcon ? <View style={styles.iconSlot}>{renderIcon(leftIcon)}</View> : null}
+          <AppText
+            variant="button"
+            style={[
+              { color: textColor },
+              size === 'sm' && { fontSize: 13, lineHeight: 18 },
+              size === 'lg' && { fontSize: 16, lineHeight: 22 },
+            ]}
+            numberOfLines={1}
+          >
+            {label}
+          </AppText>
+          {rightIcon ? <View style={styles.iconSlot}>{renderIcon(rightIcon)}</View> : null}
+        </Animated.View>
+      )}
+    </PressableScale>
   );
 }
 
@@ -213,16 +201,18 @@ export function IconButton({
   };
 
   return (
-    <Pressable
+    <PressableScale
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? icon}
       disabled={disabled}
+      activeScale={0.88}
+      containerStyle={style}
       onPress={() => {
         if (disabled) return;
         lightImpact();
         onPress();
       }}
-      style={({ pressed }) => [
+      style={[
         styles.iconButton,
         {
           width: dim,
@@ -231,20 +221,22 @@ export function IconButton({
           backgroundColor: bgMap[variant],
           borderColor: variant === 'surface' ? colors.border : 'transparent',
           borderWidth: variant === 'surface' ? 1 : 0,
-          opacity: disabled ? 0.45 : pressed ? 0.8 : 1,
+          opacity: disabled ? 0.45 : 1,
         },
-        style,
       ]}
     >
       <Ionicons name={icon} size={iconSize} color={iconColorMap[variant]} />
       {badgeCount && badgeCount > 0 ? (
-        <View style={[styles.badgeDot, { backgroundColor: colors.danger, borderColor: colors.surface }]}>
+        <Animated.View
+          entering={ZoomIn.springify().damping(12)}
+          style={[styles.badgeDot, { backgroundColor: colors.danger, borderColor: colors.surface }]}
+        >
           <AppText variant="label" style={{ color: colors.onPrimary, fontSize: 10, lineHeight: 12 }}>
             {badgeCount > 9 ? '9+' : badgeCount}
           </AppText>
-        </View>
+        </Animated.View>
       ) : null}
-    </Pressable>
+    </PressableScale>
   );
 }
 

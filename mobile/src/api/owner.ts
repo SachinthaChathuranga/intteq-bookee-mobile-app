@@ -13,6 +13,7 @@ export interface Branch {
   name: string;
   address: string | Record<string, unknown> | null;
   phone: string | null;
+  cover_image_url?: string | null;
   is_active: boolean;
   working_hours?: WorkingHoursDay[];
   created_at?: string;
@@ -35,6 +36,7 @@ export interface BarberDetail {
   user_id: string;
   name: string;
   phone: string;
+  avatar_url?: string | null;
   commission_type: 'PERCENTAGE' | 'FIXED';
   commission_value: number;
   is_active: boolean;
@@ -135,6 +137,35 @@ export async function updateService(branchId: string, serviceId: string, input: 
 }
 
 // Salon barber & invite endpoints
+export interface IncomePeriod {
+  income: number;
+  tips: number;
+  count: number;
+}
+
+export interface OwnerBarberToday {
+  barber_id: string;
+  name: string | null;
+  avatar_url: string | null;
+  is_active: boolean;
+  shift_status: 'ACTIVE' | 'PAUSED' | null;
+  income: number;
+  count: number;
+  commission: number;
+}
+
+export interface OwnerSummary {
+  today: IncomePeriod;
+  yesterday: IncomePeriod;
+  week: IncomePeriod;
+  month: IncomePeriod;
+  active_services_count: number;
+  barbers: OwnerBarberToday[];
+}
+
+export async function fetchOwnerSummary(branchId: string): Promise<OwnerSummary> {
+  return await apiRequest<OwnerSummary>(`/salon/branches/${branchId}/owner-summary`);
+}
 export async function fetchBarbersAndInvites(branchId: string): Promise<{ barbers: BarberDetail[]; invites: InviteDetail[] }> {
   return await apiRequest<{ barbers: BarberDetail[]; invites: InviteDetail[] }>(`/salon/branches/${branchId}/barbers`);
 }

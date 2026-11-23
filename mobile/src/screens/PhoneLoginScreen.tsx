@@ -20,6 +20,7 @@ import type { RootStackParamList } from '../navigation/types';
 import { useTheme } from '../theme/ThemeProvider';
 import { Badge } from '../ui/Badge';
 import { IconButton } from '../ui/Button';
+import { AUTH_HERO_IMAGE, AppImage } from '../ui/photos';
 import { radius, spacing } from '../ui/tokens';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'PhoneLogin'>;
@@ -69,31 +70,46 @@ export function PhoneLoginScreen({ navigation }: Props) {
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.topSection}>
-            <View style={styles.topBar}>
-              <View style={styles.brandRow}>
-                <View style={[styles.brandIcon, { backgroundColor: colors.primary }]}>
-                  <Ionicons name="cut" size={20} color={colors.onPrimary} />
+            <AppImage
+              source={AUTH_HERO_IMAGE}
+              scrim="strong"
+              borderRadius={radius.xxl}
+              style={styles.heroBanner}
+            >
+              <View style={styles.topBar}>
+                <View style={[styles.brandGlassPill, { backgroundColor: colors.glass }]}>
+                  <View style={[styles.brandIcon, { backgroundColor: colors.primary }]}>
+                    <Ionicons name="cut" size={16} color={colors.onPrimary} />
+                  </View>
+                  <AppText
+                    variant="bodyBold"
+                    style={{ color: colors.onGlass, fontWeight: '700' }}
+                  >
+                    {appConfig.name}
+                  </AppText>
                 </View>
-                <AppText variant="heading3">{appConfig.name}</AppText>
+                <IconButton
+                  icon="language-outline"
+                  size="sm"
+                  variant="surface"
+                  accessibilityLabel={t('profile.language')}
+                  onPress={() => navigation.navigate('LanguageSelect')}
+                />
               </View>
-              <IconButton
-                icon="language-outline"
-                size="sm"
-                variant="surface"
-                accessibilityLabel={t('profile.language')}
-                onPress={() => navigation.navigate('LanguageSelect')}
-              />
-            </View>
 
-            <View style={styles.headerBlock}>
-              <Badge label={t('login.stepTag')} tone="primary" size="sm" />
-              <AppText variant="largeHeading">
-                {t('login.title', { appName: appConfig.name })}
-              </AppText>
-              <AppText variant="body" style={{ color: colors.textSecondary }}>
-                {t('login.subtitle')}
-              </AppText>
-            </View>
+              <View style={styles.headerBlock}>
+                <Badge label={t('login.stepTag')} tone="primary" size="sm" />
+                <AppText
+                  variant="heading1"
+                  style={{ color: colors.onGlass, fontWeight: '800' }}
+                >
+                  {t('login.title', { appName: appConfig.name })}
+                </AppText>
+                <AppText variant="bodySmall" style={{ color: colors.onGlassMuted }}>
+                  {t('login.subtitle')}
+                </AppText>
+              </View>
+            </AppImage>
 
             <View style={styles.formCard}>
               <TextField
@@ -157,25 +173,35 @@ const styles = StyleSheet.create({
   topSection: {
     gap: spacing.xl,
   },
+  heroBanner: {
+    width: '100%',
+    height: 248,
+    padding: spacing.xl,
+    justifyContent: 'space-between',
+  },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  brandRow: {
+  brandGlassPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
+    paddingLeft: 6,
+    paddingRight: spacing.md,
+    paddingVertical: 5,
+    borderRadius: radius.full,
   },
   brandIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: radius.sm + 2,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
   },
   headerBlock: {
-    gap: spacing.sm,
+    gap: 6,
   },
   formCard: {
     gap: spacing.md,

@@ -9,24 +9,24 @@ import { BranchEditScreen } from '../../screens/workspaces/BranchEditScreen';
 import { BranchListScreen } from '../../screens/workspaces/BranchListScreen';
 import { InviteBarberScreen } from '../../screens/workspaces/InviteBarberScreen';
 import { OwnerHomeScreen } from '../../screens/workspaces/OwnerHomeScreen';
-import { OwnerLiveFloorScreen } from '../../screens/workspaces/OwnerLiveFloorScreen';
 import { ServiceEditScreen } from '../../screens/workspaces/ServiceEditScreen';
 import { ServiceListScreen } from '../../screens/workspaces/ServiceListScreen';
-import { useWorkspaceStore } from '../../store/workspaceStore';
 import { useTheme } from '../../theme/ThemeProvider';
 import type { OwnerStackParamList, OwnerTabParamList } from '../types';
 
 const Stack = createNativeStackNavigator<OwnerStackParamList>();
 const Tab = createBottomTabNavigator<OwnerTabParamList>();
 
-function ExitPlaceholder() {
-  return null;
-}
+const TAB_ICONS: Record<keyof OwnerTabParamList, [keyof typeof Ionicons.glyphMap, keyof typeof Ionicons.glyphMap]> = {
+  OverviewTab: ['grid', 'grid-outline'],
+  BranchesTab: ['business', 'business-outline'],
+  ServicesTab: ['cut', 'cut-outline'],
+  BarbersTab: ['people', 'people-outline'],
+};
 
 function OwnerTabs() {
   const { colors } = useTheme();
   const t = useT();
-  const clearWorkspace = useWorkspaceStore((s) => s.clearWorkspace);
   const insets = useSafeAreaInsets();
   const bottomPad = Math.max(insets.bottom, Platform.OS === 'ios' ? 20 : 10);
 
@@ -50,35 +50,15 @@ function OwnerTabs() {
           marginTop: 2,
         },
         tabBarIcon: ({ focused, color }) => {
-          let iconName: keyof typeof Ionicons.glyphMap = 'stats-chart-outline';
-
-          if (route.name === 'OverviewTab') {
-            iconName = focused ? 'stats-chart' : 'stats-chart-outline';
-          } else if (route.name === 'LiveFloorTab') {
-            iconName = focused ? 'pulse' : 'pulse-outline';
-          } else if (route.name === 'BranchesTab') {
-            iconName = focused ? 'business' : 'business-outline';
-          } else if (route.name === 'ServicesTab') {
-            iconName = focused ? 'cut' : 'cut-outline';
-          } else if (route.name === 'BarbersTab') {
-            iconName = focused ? 'people' : 'people-outline';
-          } else if (route.name === 'ExitTab') {
-            iconName = 'exit-outline';
-          }
-
-          return <Ionicons name={iconName} size={22} color={color} />;
+          const [active, inactive] = TAB_ICONS[route.name];
+          return <Ionicons name={focused ? active : inactive} size={22} color={color} />;
         },
       })}
     >
       <Tab.Screen
         name="OverviewTab"
         component={OwnerHomeScreen as any}
-        options={{ title: t('nav.overview') }}
-      />
-      <Tab.Screen
-        name="LiveFloorTab"
-        component={OwnerLiveFloorScreen}
-        options={{ title: t('nav.floor') }}
+        options={{ title: t('nav.dashboard') }}
       />
       <Tab.Screen
         name="BranchesTab"
@@ -94,17 +74,6 @@ function OwnerTabs() {
         name="BarbersTab"
         component={BarberListScreen as any}
         options={{ title: t('nav.barbers') }}
-      />
-      <Tab.Screen
-        name="ExitTab"
-        component={ExitPlaceholder}
-        options={{ title: t('nav.exitWorkspace') }}
-        listeners={{
-          tabPress: (e) => {
-            e.preventDefault();
-            clearWorkspace();
-          },
-        }}
       />
     </Tab.Navigator>
   );

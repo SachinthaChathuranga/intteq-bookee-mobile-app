@@ -39,6 +39,7 @@ import {
   startShift,
 } from './shiftRepo.js';
 import { assignGeneralQueueEntry, getBranchLiveFloor } from './liveFloorRepo.js';
+import { getOwnerSummary } from './ownerSummaryRepo.js';
 import { searchSalonBranches } from './searchRepo.js';
 import { calculateWaitTimes, createWalkIn } from './walkInRepo.js';
 import {
@@ -122,6 +123,20 @@ salonRouter.get('/branches/:branchId/barbers', async (req, res, next) => {
     const barbers = await findBarbersByBranchId(branchId);
     const invites = await findInvitesByBranchId(branchId);
     res.json({ barbers, invites });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// --- Owner: Income dashboard summary (today / yesterday / week / month + per-barber today) ---
+salonRouter.get('/branches/:branchId/owner-summary', async (req, res, next) => {
+  try {
+    const userId = (req as unknown as AuthedRequest).userId;
+    const branchId = String(req.params.branchId);
+    if (!branchId || !(await isBranchOwnedByUser(branchId, userId))) {
+      throw new HttpError(404, 'BRANCH_NOT_FOUND');
+    }
+    res.json(await getOwnerSummary(branchId));
   } catch (err) {
     next(err);
   }

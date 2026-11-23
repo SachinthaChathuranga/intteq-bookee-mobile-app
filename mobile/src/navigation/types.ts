@@ -16,6 +16,7 @@ export type CustomerStackParamList = {
     businessName?: string;
     address?: string;
     phone?: string | null;
+    coverImageUrl?: string | null;
     workingHours?: SalonSearchWorkingHour[];
     preselectedBarberId?: string;
     preselectedBarberName?: string;
@@ -26,17 +27,14 @@ export type CustomerStackParamList = {
 
 export type OwnerTabParamList = {
   OverviewTab: undefined;
-  LiveFloorTab: undefined;
   BranchesTab: undefined;
   ServicesTab: undefined;
   BarbersTab: undefined;
-  ExitTab: undefined;
 };
 
 export type OwnerStackParamList = {
-  OwnerTabs: undefined;
+  OwnerTabs: { screen?: keyof OwnerTabParamList } | undefined;
   OwnerHome: undefined;
-  LiveFloor: undefined;
   BranchList: undefined;
   BranchEdit: { branchId?: string } | undefined;
   ServiceList: undefined;

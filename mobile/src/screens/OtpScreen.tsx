@@ -75,7 +75,8 @@ export function OtpScreen({ route, navigation }: Props) {
           roles: me.roles,
         });
       } catch {
-        // non-fatal
+        // non-fatal: continue as a customer if roles can't be fetched
+        useAuthStore.getState().setRoles([]);
       }
     } catch (err) {
       if (err instanceof ApiError && err.code === 'OTP_INVALID') {

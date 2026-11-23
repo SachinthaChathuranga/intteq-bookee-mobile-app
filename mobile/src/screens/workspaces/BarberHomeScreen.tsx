@@ -32,9 +32,11 @@ import { AppText } from '../../components/AppText';
 import { useT } from '../../i18n';
 import type { BarberStackParamList } from '../../navigation/types';
 import { WorkspaceHeader } from '../../navigation/workspaces/WorkspaceHeader';
+import { useAuthStore } from '../../store/authStore';
 import { useWorkspaceStore } from '../../store/workspaceStore';
 import { useTheme } from '../../theme/ThemeProvider';
 import {
+  AppImage,
   Avatar,
   Badge,
   BottomSheet,
@@ -48,7 +50,9 @@ import {
   Screen,
   SectionHeader,
   StatusBadge,
+  WORKSPACE_COVERS,
   haptics,
+  radius,
   spacing,
   useToast,
 } from '../../ui';
@@ -60,6 +64,7 @@ export function BarberHomeScreen({ navigation }: Props) {
   const { colors } = useTheme();
   const { showToast } = useToast();
   const queryClient = useQueryClient();
+  const user = useAuthStore((s) => s.user);
   const activeWorkspace = useWorkspaceStore((s) => s.activeWorkspace);
   const branchId = activeWorkspace?.branch_id;
 
@@ -302,94 +307,133 @@ export function BarberHomeScreen({ navigation }: Props) {
             />
           }
         >
-          {/* Shift Controls Card */}
-          <Card variant="elevated" padding="lg">
-            <View style={styles.rowBetween}>
-              <View style={{ flex: 1, gap: 4 }}>
-                <StatusBadge label={shiftStatusLabel} tone={shiftStatusTone} />
-                {shift ? (
-                  <AppText variant="caption" style={{ color: colors.textMuted, marginTop: 2 }}>
-                    {new Date(shift.start_at).toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
-                  </AppText>
-                ) : null}
-              </View>
-              <Button
-                label={t('barber.devTestCustomer')}
-                variant="subtle"
-                size="sm"
-                fullWidth={false}
-                loading={devEnqueueMutation.isPending}
-                onPress={() => devEnqueueMutation.mutate()}
-              />
-            </View>
-
-            <View style={styles.shiftActionsGrid}>
-              {!shift || shift.status === 'ENDED' ? (
-                <Button
-                  label={t('shift.start')}
-                  variant="primary"
-                  leftIcon="play"
-                  onPress={() => startMutation.mutate()}
-                  loading={startMutation.isPending}
-                />
-              ) : (
-                <>
-                  <View style={styles.flexItem}>
-                    {shift.status === 'ACTIVE' ? (
-                      <Button
-                        label={t('shift.pause')}
-                        variant="secondary"
-                        size="sm"
-                        leftIcon="pause"
-                        onPress={() => pauseMutation.mutate()}
-                        loading={pauseMutation.isPending}
-                      />
-                    ) : (
-                      <Button
-                        label={t('shift.resume')}
-                        variant="primary"
-                        size="sm"
-                        leftIcon="play"
-                        onPress={() => resumeMutation.mutate()}
-                        loading={resumeMutation.isPending}
-                      />
-                    )}
+          {/* Editorial Barber Shift Hero */}
+          <Card variant="ink" padding="none" style={styles.shiftHeroCard}>
+            <AppImage
+              source={WORKSPACE_COVERS.barber}
+              scrim="strong"
+              style={styles.shiftHeroBg}
+            >
+              <View style={styles.shiftHeroTop}>
+                <View style={styles.rowCenter}>
+                  <Avatar
+                    name={user?.name || user?.phone}
+                    uri={user?.avatar_url}
+                    size="lg"
+                    status={
+                      shift?.status === 'ACTIVE'
+                        ? 'online'
+                        : shift?.status === 'PAUSED'
+                          ? 'paused'
+                          : 'offline'
+                    }
+                  />
+                  <View style={{ flex: 1, gap: 3 }}>
+                    <AppText
+                      variant="heading2"
+                      numberOfLines={1}
+                      style={{ color: colors.onInk, fontWeight: '800' }}
+                    >
+                      {user?.name || t('workspace.barber.title')}
+                    </AppText>
+                    {activeWorkspace?.branch_name ? (
+                      <AppText
+                        variant="caption"
+                        numberOfLines={1}
+                        style={{ color: colors.onInkMuted }}
+                      >
+                        {activeWorkspace.branch_name}
+                      </AppText>
+                    ) : null}
+                    <View style={styles.shiftMetaRow}>
+                      <StatusBadge label={shiftStatusLabel} tone={shiftStatusTone} size="sm" />
+                      {shift ? (
+                        <AppText variant="caption" style={{ color: colors.onInkMuted }}>
+                          {new Date(shift.start_at).toLocaleTimeString([], {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </AppText>
+                      ) : null}
+                    </View>
                   </View>
-                  <View style={styles.flexItem}>
-                    <Button
-                      label={t('shift.end')}
-                      variant="danger"
-                      size="sm"
-                      leftIcon="stop"
-                      onPress={() => endMutation.mutate()}
-                      loading={endMutation.isPending}
-                    />
-                  </View>
-                </>
-              )}
-            </View>
+                </View>
 
-            {waiting.length > 0 && shift && shift.status !== 'ENDED' ? (
-              <View style={{ marginTop: spacing.sm }}>
                 <Button
-                  label={t('queue.autoReassignAll')}
-                  variant="ghost"
+                  label={t('barber.devTestCustomer')}
+                  variant="subtle"
                   size="sm"
-                  leftIcon="swap-horizontal-outline"
-                  onPress={() => autoReassignMutation.mutate()}
-                  loading={autoReassignMutation.isPending}
+                  fullWidth={false}
+                  loading={devEnqueueMutation.isPending}
+                  onPress={() => devEnqueueMutation.mutate()}
                 />
               </View>
-            ) : null}
 
-            {errorMsg ? (
-              <AppText variant="error" style={{ marginTop: spacing.xs }}>
-                {errorMsg}
-              </AppText>
-            ) : null}
+              <View style={styles.shiftActionsGrid}>
+                {!shift || shift.status === 'ENDED' ? (
+                  <Button
+                    label={t('shift.start')}
+                    variant="primary"
+                    leftIcon="play"
+                    onPress={() => startMutation.mutate()}
+                    loading={startMutation.isPending}
+                  />
+                ) : (
+                  <>
+                    <View style={styles.flexItem}>
+                      {shift.status === 'ACTIVE' ? (
+                        <Button
+                          label={t('shift.pause')}
+                          variant="secondary"
+                          size="sm"
+                          leftIcon="pause"
+                          onPress={() => pauseMutation.mutate()}
+                          loading={pauseMutation.isPending}
+                        />
+                      ) : (
+                        <Button
+                          label={t('shift.resume')}
+                          variant="primary"
+                          size="sm"
+                          leftIcon="play"
+                          onPress={() => resumeMutation.mutate()}
+                          loading={resumeMutation.isPending}
+                        />
+                      )}
+                    </View>
+                    <View style={styles.flexItem}>
+                      <Button
+                        label={t('shift.end')}
+                        variant="danger"
+                        size="sm"
+                        leftIcon="stop"
+                        onPress={() => endMutation.mutate()}
+                        loading={endMutation.isPending}
+                      />
+                    </View>
+                  </>
+                )}
+              </View>
+
+              {waiting.length > 0 && shift && shift.status !== 'ENDED' ? (
+                <View style={{ marginTop: spacing.xs }}>
+                  <Button
+                    label={t('queue.autoReassignAll')}
+                    variant="ghost"
+                    size="sm"
+                    leftIcon="swap-horizontal-outline"
+                    onPress={() => autoReassignMutation.mutate()}
+                    loading={autoReassignMutation.isPending}
+                  />
+                </View>
+              ) : null}
+
+              {errorMsg ? (
+                <AppText variant="error" style={{ marginTop: spacing.xs }}>
+                  {errorMsg}
+                </AppText>
+              ) : null}
+            </AppImage>
           </Card>
 
           {/* Currently Serving Section */}
@@ -467,21 +511,29 @@ export function BarberHomeScreen({ navigation }: Props) {
                 }
               />
             ) : (
-              <Card variant="outlined" padding="lg">
-                <View style={{ alignItems: 'center', gap: spacing.md }}>
-                  <AppText variant="bodySmall" style={{ color: colors.textSecondary, textAlign: 'center' }}>
-                    {t('barber.idleCurrentlyServing')}
-                  </AppText>
-                  <Button
-                    label={t('queue.callNext')}
-                    variant="primary"
-                    size="lg"
-                    leftIcon="megaphone-outline"
-                    disabled={!shift || shift.status !== 'ACTIVE' || (waiting.length === 0 && generalCount === 0)}
-                    loading={callNextMutation.isPending}
-                    onPress={() => callNextMutation.mutate()}
-                  />
+              <Card variant="elevated" padding="xl" style={styles.idleServingCard}>
+                <View style={[styles.idleIconCircle, { backgroundColor: colors.primaryLight }]}>
+                  <Ionicons name="cut-outline" size={26} color={colors.primary} />
                 </View>
+                <AppText
+                  variant="body"
+                  style={{ color: colors.textSecondary, textAlign: 'center' }}
+                >
+                  {t('barber.idleCurrentlyServing')}
+                </AppText>
+                <Button
+                  label={t('queue.callNext')}
+                  variant="primary"
+                  size="lg"
+                  leftIcon="megaphone-outline"
+                  disabled={
+                    !shift ||
+                    shift.status !== 'ACTIVE' ||
+                    (waiting.length === 0 && generalCount === 0)
+                  }
+                  loading={callNextMutation.isPending}
+                  onPress={() => callNextMutation.mutate()}
+                />
               </Card>
             )}
           </View>
@@ -601,7 +653,14 @@ export function BarberHomeScreen({ navigation }: Props) {
                     key={b.barber_id}
                     title={b.name || b.phone}
                     subtitle={b.phone}
-                    leftElement={<Avatar name={b.name || b.phone} size="sm" status="online" />}
+                    leftElement={
+                      <Avatar
+                        name={b.name || b.phone}
+                        uri={b.avatar_url}
+                        size="sm"
+                        status="online"
+                      />
+                    }
                     onPress={() => {
                       if (reassignEntry) {
                         reassignMutation.mutate({
@@ -647,6 +706,33 @@ const styles = StyleSheet.create({
     gap: spacing.xl,
     paddingBottom: spacing.xxl,
   },
+  shiftHeroCard: {
+    borderRadius: radius.xxl,
+    overflow: 'hidden',
+  },
+  shiftHeroBg: {
+    width: '100%',
+    padding: spacing.xl,
+    gap: spacing.md,
+  },
+  shiftHeroTop: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  rowCenter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    flex: 1,
+  },
+  shiftMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginTop: 2,
+  },
   rowBetween: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -656,13 +742,24 @@ const styles = StyleSheet.create({
   shiftActionsGrid: {
     flexDirection: 'row',
     gap: spacing.sm,
-    marginTop: spacing.md,
+    marginTop: spacing.xs,
   },
   flexItem: {
     flex: 1,
   },
   sectionBlock: {
     gap: spacing.md,
+  },
+  idleServingCard: {
+    alignItems: 'center',
+    gap: spacing.md,
+  },
+  idleIconCircle: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   servingActionsCol: {
     gap: spacing.sm,

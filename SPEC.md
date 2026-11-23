@@ -58,14 +58,15 @@ Web pages (Live Salon Board for TV, SMS queue-tracking link) are **Phase 2**.
 | **Barber** | Own shift, queue, appointments, earnings | Own queue |
 | **Customer** | Own bookings, queue position, profile | Customer home |
 
-### 3.1 Everyone starts as a customer
-- **Every user — including owners, barbers, receptionists and super admins — lands in the Customer app after login** and sees the same customer screens (search salons, book, join queue, etc.). Staff can book haircuts like anyone else.
-- **Profile → "My Workspaces"** lists every staff role the user holds, e.g.:
+### 3.1 Staff land on their dashboard; everyone can use the customer app
+- **Staff (super admin, owner, barber, receptionist) land on their workspace dashboard right after login** (decided 2026-11-20). If a user holds several roles, the first match in this order opens: Super Admin → Owner → Barber → Receptionist.
+- Plain customers (no staff role) land in the Customer app.
+- From any workspace, **"Customer App"** (header action) switches to the customer screens (search salons, book, join queue, etc.). Staff can book haircuts like anyone else.
+- From the Customer app, staff get back via the **dashboard button on Customer home** or **Profile → "My Workspaces"**, which lists every staff role the user holds, e.g.:
   - `Owner — Kasun's Salon`
   - `Barber — Kasun's Salon (Colombo branch)`
   - `Receptionist — Kasun's Salon (Kandy branch)`
 - Tapping a workspace opens that role's dashboard (its own navigation stack / tab bar).
-- Every workspace has a clear **"Back to customer app"** action.
 - Users with no staff role simply don't see the "My Workspaces" section.
 
 ### 3.2 Rules
@@ -118,8 +119,7 @@ Web pages (Live Salon Board for TV, SMS queue-tracking link) are **Phase 2**.
 - Top-earning barber (week / month).
 - Most popular services by volume and revenue.
 
-**Live floor (in-app)**
-- All barbers' queues and status at a glance for the selected branch, live.
+**Live floor** — moved to Phase 2 (decided 2026-11-20). The owner workspace has no live-floor tab in Phase 1; the owner dashboard shows who is on shift and today's per-barber earnings instead. (The receptionist's all-barbers live queue, §4.3, stays.)
 
 ### 4.2 Barber
 
@@ -398,7 +398,7 @@ Field types are indicative. All tables have `id`, `createdAt`, `updatedAt`.
 Design rule: each role sees only what it needs; **max 3 taps to any core feature** from that workspace's home.
 
 **Shared / onboarding**
-- Splash → Language select (first launch) → Phone login → OTP → (first time) Name → **Customer home**
+- Splash → Language select (first launch) → Phone login → OTP → (first time) Name → **Staff dashboard** (staff) or **Customer home** (everyone else) — §3.1
 
 **Customer app** (everyone)
 - Home (search bar, favourite salons/barbers, active queue card)
@@ -433,7 +433,6 @@ Design rule: each role sees only what it needs; **max 3 taps to any core feature
 - Petty cash & expenses (opening petty cash, add expense, closing petty cash, summaries)
 - Branches (list, create/edit, hours, services & prices)
 - Barbers (list with live status, invite, commission, shift history, payouts, deactivate)
-- Live floor (all queues at a glance)
 - Reports (trend chart, top barber, popular services)
 - Back to customer app
 
@@ -450,6 +449,7 @@ Design rule: each role sees only what it needs; **max 3 taps to any core feature
 
 ### Decided (2026-10-12)
 - Shift end: no waiting customers → end freely. Waiting customers → reassign, or barber calls / requests the customer to cancel. Barber can't cancel for them.
+- (2026-11-20) Staff land on their dashboard after login (§3.1). Owner live floor moved to Phase 2.
 - Appointments are confirmed instantly; no barber approval.
 - Brand colour blue, defined in `src/theme/palette.ts`.
 - SMS provider: notify.lk.
@@ -459,6 +459,7 @@ Design rule: each role sees only what it needs; **max 3 taps to any core feature
 
 ## 12. Phase 2 (do NOT build now)
 
+- **Owner: Live floor** — all barbers' queues and status at a glance for the selected branch, live (moved from Phase 1 on 2026-11-20).
 - **Web: Live Salon Board** — read-only TV/tablet page showing every barber's live status (e.g. `Kasun — Serving now (2 waiting)`).
 - **Web: Queue tracking page** — SMS link sent to verified walk-ins to follow their queue position in a browser.
 - Loyalty points (earn per Rs. spent, redeem for discounts, owner-set rates)

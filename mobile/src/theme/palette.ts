@@ -1,14 +1,17 @@
 /**
  * Raw colour palette — SINGLE SOURCE OF RAW COLOURS.
  * Do not import this file outside `src/theme/colors.ts`.
- * Components must always read semantic tokens from `useTheme().colors`.
+ * Components must always read semantic tokens from `useTheme().colors` / `useTheme().gradients`.
+ *
+ * Identity: "Royal Blue & Slate Ink" — SPEC §9.2 brand colour blue
+ * with full light and dark theme support.
  */
 export const palette = {
   white: '#FFFFFF',
   black: '#000000',
   transparent: 'transparent',
 
-  // Brand Primary — Sophisticated Royal Blue
+  // Brand — Blue (SPEC §9.2). Light uses 600, dark uses 400.
   blue50: '#EFF6FF',
   blue100: '#DBEAFE',
   blue200: '#BFDBFE',
@@ -21,75 +24,135 @@ export const palette = {
   blue900: '#1E3A8A',
   blue950: '#172554',
 
-  // Secondary / Indigo Accent
-  indigo50: '#EEF2FF',
-  indigo100: '#E0E7FF',
-  indigo400: '#818CF8',
-  indigo500: '#6366F1',
-  indigo600: '#4F46E5',
-  indigo900: '#312E81',
+  // Aliases so any token references stay consistent on Blue
+  plum50: '#EFF6FF',
+  plum100: '#DBEAFE',
+  plum200: '#BFDBFE',
+  plum300: '#93C5FD',
+  plum400: '#60A5FA',
+  plum500: '#3B82F6',
+  plum600: '#2563EB',
+  plum700: '#1D4ED8',
+  plum800: '#1E40AF',
+  plum900: '#1E3A8A',
+  plum950: '#172554',
 
-  // Neutral Slate Scale (Light & Dark UI surfaces, borders, text)
-  slate50: '#F8FAFC',
-  slate100: '#F1F5F9',
-  slate200: '#E2E8F0',
-  slate300: '#CBD5E1',
-  slate400: '#94A3B8',
-  slate500: '#64748B',
-  slate600: '#475569',
-  slate700: '#334155',
-  slate800: '#1E293B',
-  slate850: '#162032',
-  slate900: '#0F172A',
-  slate950: '#090E1A',
+  azure50: '#EFF6FF',
+  azure100: '#DBEAFE',
+  azure200: '#BFDBFE',
+  azure300: '#93C5FD',
+  azure400: '#60A5FA',
+  azure500: '#3B82F6',
+  azure600: '#2563EB',
+  azure700: '#1D4ED8',
+  azure800: '#1E40AF',
+  azure900: '#1E3A8A',
+  azure950: '#172554',
 
-  // Semantic — Emerald (Success)
+  // Ink / Slate with a cool blue undertone
+  ink950: '#020617',
+  ink900: '#0F172A',
+  ink850: '#162033',
+  ink800: '#1E293B',
+  ink750: '#283548',
+  ink700: '#334155',
+  ink600: '#475569',
+  ink500: '#64748B',
+  ink400: '#94A3B8',
+  ink300: '#CBD5E1',
+  ink200: '#E2E8F0',
+  ink100: '#F1F5F9',
+
+  // Light Slate surfaces
+  porcelain0: '#FFFFFF',
+  porcelain50: '#F8FAFC',
+  porcelain100: '#F1F5F9',
+  porcelain150: '#E9EEF5',
+  porcelain200: '#E2E8F0',
+  porcelain300: '#CBD5E1',
+
+  // Brass / Amber — ratings & highlights
+  brass300: '#ECC866',
+  brass400: '#DFAE3A',
+  brass500: '#C4912A',
+  brass600: '#A3741F',
+  brass50: '#FDF8EC',
+
+  // Semantic — Emerald (success / open / in service / cash)
   emerald50: '#ECFDF5',
   emerald100: '#D1FAE5',
+  emerald200: '#A7F3D0',
+  emerald300: '#6EE7B7',
   emerald400: '#34D399',
   emerald500: '#10B981',
   emerald600: '#059669',
   emerald700: '#047857',
-  emerald900: '#064E3B',
-  emerald950: '#022C22',
+  emerald800: '#065F46',
 
-  // Semantic — Amber (Warning / Ratings)
+  // Semantic — Amber (warning / pending / no phone / in chair)
   amber50: '#FFFBEB',
   amber100: '#FEF3C7',
+  amber200: '#FDE68A',
+  amber300: '#FCD34D',
   amber400: '#FBBF24',
   amber500: '#F59E0B',
   amber600: '#D97706',
   amber700: '#B45309',
-  amber900: '#78350F',
-  amber950: '#451A03',
+  amber800: '#92400E',
 
-  // Semantic — Rose / Red (Error / Destructive)
-  red50: '#FEF2F2',
-  red100: '#FEE2E2',
-  red400: '#F87171',
-  red500: '#EF4444',
-  red600: '#DC2626',
-  red700: '#B91C1C',
-  red900: '#7F1D1D',
-  red950: '#450A0A',
+  // Semantic — Rose / Pink (danger / closed / favorite heart)
+  rose50: '#FFF1F2',
+  rose100: '#FFE4E6',
+  rose200: '#FECDD3',
+  rose400: '#FB7185',
+  rose500: '#F43F5E',
+  rose600: '#E11D48',
+  rose700: '#BE123C',
+  pink600: '#DB2777',
+  pink800: '#9D174D',
 
-  // Semantic — Sky (Info)
+  // Semantic — Sky (info / Men's audience / Barber role pill)
   sky50: '#F0F9FF',
-  sky100: '#E0F2FE',
+  sky200: '#BAE6FD',
   sky400: '#38BDF8',
-  sky500: '#0EA5E9',
   sky600: '#0284C7',
+  sky700: '#0369A1',
   sky900: '#0C4A6E',
-  sky950: '#082F49',
 
-  // Overlays & Alpha Tints
-  overlayLight: 'rgba(15, 23, 42, 0.45)',
-  overlayDark: 'rgba(2, 6, 23, 0.72)',
-  blueAlpha10: 'rgba(37, 99, 235, 0.10)',
-  blueAlpha15: 'rgba(59, 130, 246, 0.16)',
-  blueAlpha25: 'rgba(59, 130, 246, 0.28)',
-  emeraldAlpha15: 'rgba(16, 185, 129, 0.16)',
-  amberAlpha15: 'rgba(245, 158, 11, 0.16)',
-  redAlpha15: 'rgba(239, 68, 68, 0.16)',
-  skyAlpha15: 'rgba(14, 165, 233, 0.16)',
+  // Semantic — Indigo/Cyan accent for secondary badges (replacing purple with deep blue/indigo)
+  purple50: '#EEF2FF',
+  purple200: '#C7D2FE',
+  purple400: '#818CF8',
+  purple600: '#4F46E5',
+  purple700: '#4338CA',
+  purple950: '#1E1B4B',
+
+  // Alpha tints & overlays
+  inkAlpha0: 'rgba(2, 6, 23, 0)',
+  porcelainAlpha0: 'rgba(248, 250, 252, 0)',
+  inkAlpha20: 'rgba(2, 6, 23, 0.20)',
+  inkAlpha45: 'rgba(2, 6, 23, 0.50)',
+  inkAlpha60: 'rgba(2, 6, 23, 0.65)',
+  inkAlpha72: 'rgba(2, 6, 23, 0.78)',
+  inkAlpha88: 'rgba(2, 6, 23, 0.90)',
+  whiteAlpha05: 'rgba(255, 255, 255, 0.05)',
+  whiteAlpha08: 'rgba(255, 255, 255, 0.10)',
+  whiteAlpha14: 'rgba(255, 255, 255, 0.15)',
+  whiteAlpha22: 'rgba(255, 255, 255, 0.22)',
+  whiteAlpha72: 'rgba(255, 255, 255, 0.72)',
+  whiteAlpha86: 'rgba(255, 255, 255, 0.90)',
+  azureAlpha10: 'rgba(37, 99, 235, 0.10)',
+  azureAlpha16: 'rgba(96, 165, 250, 0.18)',
+  azureAlpha30: 'rgba(96, 165, 250, 0.34)',
+  emeraldAlpha16: 'rgba(16, 185, 129, 0.18)',
+  emeraldAlpha30: 'rgba(16, 185, 129, 0.34)',
+  amberAlpha16: 'rgba(245, 158, 11, 0.18)',
+  amberAlpha30: 'rgba(245, 158, 11, 0.34)',
+  roseAlpha16: 'rgba(244, 63, 94, 0.18)',
+  roseAlpha30: 'rgba(244, 63, 94, 0.34)',
+  skyAlpha16: 'rgba(14, 165, 233, 0.18)',
+  skyAlpha30: 'rgba(14, 165, 233, 0.34)',
+  purpleAlpha16: 'rgba(79, 70, 229, 0.18)',
+  purpleAlpha30: 'rgba(79, 70, 229, 0.34)',
+  brassAlpha16: 'rgba(223, 174, 58, 0.18)',
 } as const;

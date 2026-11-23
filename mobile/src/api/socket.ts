@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
-import { API_URL } from '../config/app';
+import { API_URL } from '../config/api';
 import { useAuthStore } from '../store/authStore';
 
 export function useQueueSocket(branchId: string | null | undefined, onEvent?: () => void) {

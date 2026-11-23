@@ -28,6 +28,7 @@ import { WorkspaceHeader } from '../../navigation/workspaces/WorkspaceHeader';
 import { useWorkspaceStore } from '../../store/workspaceStore';
 import { useTheme } from '../../theme/ThemeProvider';
 import {
+  AppImage,
   Avatar,
   Badge,
   Button,
@@ -36,12 +37,12 @@ import {
   ConfirmationDialog,
   Divider,
   EmptyState,
-  FinancialSummaryCard,
   QueueTicketCard,
   Screen,
   SectionHeader,
   SkeletonCard,
   StatusBadge,
+  WORKSPACE_COVERS,
   haptics,
   radius,
   spacing,
@@ -159,29 +160,83 @@ export function ReceptionistHomeScreen({ navigation }: Props) {
             />
           }
         >
-          {/* Live Metrics + Walk-In Action */}
-          <View style={styles.metricsSection}>
-            <View style={styles.metricsRow}>
-              <FinancialSummaryCard
-                icon="people-outline"
-                label={t('owner.waitingQueueMetric')}
-                value={String(floor?.total_waiting_count ?? 0)}
-                tone="primary"
+          {/* Editorial Reception Floor Hero + Walk-In Action */}
+          <Card variant="ink" padding="none" style={styles.heroCard}>
+            <AppImage
+              source={WORKSPACE_COVERS.reception}
+              scrim="strong"
+              style={styles.heroBg}
+            >
+              <View style={styles.rowBetween}>
+                <View style={{ flex: 1, gap: 2 }}>
+                  <AppText
+                    variant="label"
+                    style={{ color: colors.accent, fontWeight: '800', letterSpacing: 1 }}
+                  >
+                    {activeWorkspace?.branch_name || t('floor.title')}
+                  </AppText>
+                  <AppText
+                    variant="heading1"
+                    style={{ color: colors.onInk, fontWeight: '800' }}
+                  >
+                    {t('floor.title')}
+                  </AppText>
+                </View>
+                <StatusBadge
+                  label={`${floor?.active_barbers_count ?? 0} ${t('shift.active')}`}
+                  tone={(floor?.active_barbers_count ?? 0) > 0 ? 'success' : 'neutral'}
+                  size="sm"
+                />
+              </View>
+
+              <View style={styles.heroMetricsRow}>
+                <View style={[styles.heroStatPill, { backgroundColor: colors.glass }]}>
+                  <Ionicons name="people-outline" size={20} color={colors.accent} />
+                  <View style={{ flex: 1 }}>
+                    <AppText
+                      variant="heading2"
+                      style={{ color: colors.onGlass, fontWeight: '800' }}
+                    >
+                      {String(floor?.total_waiting_count ?? 0)}
+                    </AppText>
+                    <AppText
+                      variant="caption"
+                      numberOfLines={1}
+                      style={{ color: colors.onGlassMuted }}
+                    >
+                      {t('owner.waitingQueueMetric')}
+                    </AppText>
+                  </View>
+                </View>
+
+                <View style={[styles.heroStatPill, { backgroundColor: colors.glass }]}>
+                  <Ionicons name="cut-outline" size={20} color={colors.success} />
+                  <View style={{ flex: 1 }}>
+                    <AppText
+                      variant="heading2"
+                      style={{ color: colors.onGlass, fontWeight: '800' }}
+                    >
+                      {String(floor?.active_barbers_count ?? 0)}
+                    </AppText>
+                    <AppText
+                      variant="caption"
+                      numberOfLines={1}
+                      style={{ color: colors.onGlassMuted }}
+                    >
+                      {t('owner.activeBarbersMetric')}
+                    </AppText>
+                  </View>
+                </View>
+              </View>
+
+              <Button
+                label={t('walkin.title')}
+                size="lg"
+                leftIcon="person-add-outline"
+                onPress={() => navigation.navigate('AddWalkIn')}
               />
-              <FinancialSummaryCard
-                icon="cut-outline"
-                label={t('owner.activeBarbersMetric')}
-                value={String(floor?.active_barbers_count ?? 0)}
-                tone="success"
-              />
-            </View>
-            <Button
-              label={t('walkin.title')}
-              size="lg"
-              leftIcon="person-add-outline"
-              onPress={() => navigation.navigate('AddWalkIn')}
-            />
-          </View>
+            </AppImage>
+          </Card>
 
           {/* General Queue Section */}
           <View style={styles.sectionBlock}>
@@ -303,7 +358,7 @@ export function ReceptionistHomeScreen({ navigation }: Props) {
                         <Avatar
                           name={b.name || b.phone}
                           uri={b.avatar_url}
-                          size="md"
+                          size="lg"
                           status={
                             b.shift_status === 'ACTIVE'
                               ? 'online'
@@ -462,12 +517,26 @@ const styles = StyleSheet.create({
     gap: spacing.xl,
     paddingBottom: spacing.xxl,
   },
-  metricsSection: {
-    gap: spacing.md,
+  heroCard: {
+    borderRadius: radius.xxl,
+    overflow: 'hidden',
   },
-  metricsRow: {
+  heroBg: {
+    width: '100%',
+    padding: spacing.xl,
+    gap: spacing.lg,
+  },
+  heroMetricsRow: {
     flexDirection: 'row',
     gap: spacing.md,
+  },
+  heroStatPill: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    padding: spacing.md,
+    borderRadius: radius.lg,
   },
   sectionBlock: {
     gap: spacing.md,
@@ -484,7 +553,7 @@ const styles = StyleSheet.create({
   rowCenter: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.sm + 2,
+    gap: spacing.md,
     flex: 1,
   },
   rowGapSm: {

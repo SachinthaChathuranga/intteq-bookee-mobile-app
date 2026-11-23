@@ -107,7 +107,8 @@ export function BarberListScreen({ navigation }: Props) {
                     <View style={styles.cardRow}>
                       <Avatar
                         name={barber.name || barber.phone}
-                        size="md"
+                        uri={barber.avatar_url}
+                        size="lg"
                         status={barber.is_active ? 'online' : 'offline'}
                       />
                       <View style={{ flex: 1, gap: 4 }}>

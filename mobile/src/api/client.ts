@@ -1,4 +1,4 @@
-import { API_URL } from '../config/app';
+import { API_URL } from '../config/api';
 import { useAuthStore } from '../store/authStore';
 
 export class ApiError extends Error {

@@ -1,0 +1,3 @@
+invite owner  flow you need to change no need to commision structure and commission value,
+
+owner need add barbers there branches and select services for barbers and branch, one cannot work multiple branch at same time. 

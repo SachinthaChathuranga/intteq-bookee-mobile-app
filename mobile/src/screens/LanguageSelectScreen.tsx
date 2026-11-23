@@ -11,6 +11,7 @@ import { useSettingsStore } from '../store/settingsStore';
 import { useTheme } from '../theme/ThemeProvider';
 import { Badge } from '../ui/Badge';
 import { selectionFeedback } from '../ui/haptics';
+import { AUTH_HERO_IMAGE, AppImage } from '../ui/photos';
 import { getShadow, radius, spacing } from '../ui/tokens';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'LanguageSelect'>;
@@ -36,20 +37,34 @@ export function LanguageSelectScreen({ navigation }: Props) {
     <Screen>
       <View style={styles.container}>
         <View style={styles.topSection}>
-          <View style={styles.brandHeader}>
-            <View style={[styles.brandIcon, { backgroundColor: colors.primary }]}>
-              <Ionicons name="cut" size={22} color={colors.onPrimary} />
+          <AppImage
+            source={AUTH_HERO_IMAGE}
+            scrim="strong"
+            borderRadius={radius.xxl}
+            style={styles.heroBanner}
+          >
+            <View style={[styles.brandGlassPill, { backgroundColor: colors.glass }]}>
+              <View style={[styles.brandIcon, { backgroundColor: colors.primary }]}>
+                <Ionicons name="cut" size={16} color={colors.onPrimary} />
+              </View>
+              <AppText variant="bodyBold" style={{ color: colors.onGlass, fontWeight: '700' }}>
+                {appConfig.name}
+              </AppText>
             </View>
-            <AppText variant="heading2">{appConfig.name}</AppText>
-          </View>
 
-          <View style={styles.headerText}>
-            <Badge label={t('language.stepTag')} tone="primary" size="sm" />
-            <AppText variant="largeHeading">{t('language.title')}</AppText>
-            <AppText variant="body" style={{ color: colors.textSecondary }}>
-              {t('language.subtitle')}
-            </AppText>
-          </View>
+            <View style={styles.headerText}>
+              <Badge label={t('language.stepTag')} tone="primary" size="sm" />
+              <AppText
+                variant="heading1"
+                style={{ color: colors.onGlass, fontWeight: '800' }}
+              >
+                {t('language.title')}
+              </AppText>
+              <AppText variant="bodySmall" style={{ color: colors.onGlassMuted }}>
+                {t('language.subtitle')}
+              </AppText>
+            </View>
+          </AppImage>
 
           <View style={styles.optionsList}>
             {SUPPORTED_LANGUAGES.map((lang) => {
@@ -141,20 +156,31 @@ const styles = StyleSheet.create({
   topSection: {
     gap: spacing.xl,
   },
-  brandHeader: {
+  heroBanner: {
+    width: '100%',
+    height: 220,
+    padding: spacing.xl,
+    justifyContent: 'space-between',
+  },
+  brandGlassPill: {
+    alignSelf: 'flex-start',
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.sm + 2,
+    gap: spacing.sm,
+    paddingLeft: 6,
+    paddingRight: spacing.md,
+    paddingVertical: 5,
+    borderRadius: radius.full,
   },
   brandIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: radius.md,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
   },
   headerText: {
-    gap: spacing.sm,
+    gap: 6,
   },
   optionsList: {
     gap: spacing.md,

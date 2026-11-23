@@ -5,7 +5,6 @@ import { fetchMe, logout, seedWorkspacesDev, updateMe } from '../../api/auth';
 import { acceptInvite } from '../../api/owner';
 import { AppText } from '../../components/AppText';
 import { Button } from '../../components/Button';
-import { Card } from '../../components/Card';
 import { Screen } from '../../components/Screen';
 import { TextField } from '../../components/TextField';
 import { SUPPORTED_LANGUAGES, useT, type Language } from '../../i18n';
@@ -15,15 +14,18 @@ import { useSettingsStore, type ThemePreference } from '../../store/settingsStor
 import { useWorkspaceStore } from '../../store/workspaceStore';
 import { useTheme } from '../../theme/ThemeProvider';
 import {
+  AppImage,
   Avatar,
   Badge,
   BottomSheet,
+  Card,
   ConfirmationDialog,
   Divider,
   IconButton,
   Input,
   ScreenHeader,
   SectionHeader,
+  WORKSPACE_COVERS,
   haptics,
   radius,
   spacing,
@@ -173,12 +175,16 @@ export function ProfileScreen() {
         <ScreenHeader title={t('profile.title')} />
 
         {/* Profile Hero Card */}
-        <Card style={styles.heroCard}>
+        <Card variant="ink" style={styles.heroCard}>
           <View style={styles.heroRow}>
-            <Avatar name={user?.name} size="xl" status="online" />
+            <Avatar name={user?.name} uri={user?.avatar_url} size="xl" status="online" />
             <View style={styles.heroInfo}>
               <View style={styles.nameRow}>
-                <AppText variant="heading1" numberOfLines={1} style={{ flex: 1 }}>
+                <AppText
+                  variant="heading1"
+                  numberOfLines={1}
+                  style={{ flex: 1, color: colors.onInk }}
+                >
                   {user?.name || '—'}
                 </AppText>
                 <IconButton
@@ -193,8 +199,8 @@ export function ProfileScreen() {
                 />
               </View>
               <View style={styles.phoneRow}>
-                <Ionicons name="call-outline" size={14} color={colors.textMuted} />
-                <AppText variant="bodySmall" style={{ color: colors.textSecondary }}>
+                <Ionicons name="call-outline" size={14} color={colors.onInkMuted} />
+                <AppText variant="bodySmall" style={{ color: colors.onInkMuted }}>
                   {user?.phone}
                 </AppText>
               </View>
@@ -220,6 +226,12 @@ export function ProfileScreen() {
                   .filter(Boolean)
                   .join(' • ');
                 const iconName = ROLE_ICONS[r.role] ?? 'briefcase-outline';
+                const workspacePhoto =
+                  r.role === 'BARBER'
+                    ? WORKSPACE_COVERS.barber
+                    : r.role === 'RECEPTIONIST'
+                      ? WORKSPACE_COVERS.reception
+                      : WORKSPACE_COVERS.owner;
 
                 return (
                   <Card
@@ -230,17 +242,14 @@ export function ProfileScreen() {
                     }}
                   >
                     <View style={styles.workspaceRow}>
-                      <View
-                        style={[
-                          styles.workspaceIconBox,
-                          {
-                            backgroundColor: colors.primaryLight,
-                            borderColor: colors.primaryBorder,
-                          },
-                        ]}
+                      <AppImage
+                        source={workspacePhoto}
+                        scrim="strong"
+                        borderRadius={radius.lg}
+                        style={styles.workspacePhotoBox}
                       >
-                        <Ionicons name={iconName} size={22} color={colors.primary} />
-                      </View>
+                        <Ionicons name={iconName} size={20} color={colors.onGlass} />
+                      </AppImage>
                       <View style={{ flex: 1, gap: 2 }}>
                         <AppText variant="heading3">{t(roleKey)}</AppText>
                         {subtitle ? (
@@ -252,7 +261,7 @@ export function ProfileScreen() {
                       <View
                         style={[
                           styles.enterCircle,
-                          { backgroundColor: colors.inputBackground },
+                          { backgroundColor: colors.primaryLight },
                         ]}
                       >
                         <Ionicons name="arrow-forward" size={16} color={colors.primary} />
@@ -480,11 +489,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.md,
   },
-  workspaceIconBox: {
-    width: 48,
-    height: 48,
-    borderRadius: radius.md,
-    borderWidth: 1,
+  workspacePhotoBox: {
+    width: 54,
+    height: 54,
     alignItems: 'center',
     justifyContent: 'center',
   },

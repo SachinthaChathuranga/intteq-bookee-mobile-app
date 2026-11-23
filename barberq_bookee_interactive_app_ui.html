@@ -1,0 +1,3441 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BarberQ / Bookee — Interactive Mobile App UI</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Instrument Sans"', 'system-ui', 'sans-serif'],
+            display: ['"Bricolage Grotesque"', '"Instrument Sans"', 'system-ui', 'sans-serif'],
+          },
+          colors: {
+            /* "indigo" slot -> Velvet plum (brand) */
+            indigo: {
+              50:'#faf3fb',100:'#f3e4f6',200:'#e6c7ec',300:'#d39ddd',400:'#b968c7',
+              500:'#9b3fab',600:'#7e2a90',700:'#66227a',800:'#541d63',900:'#451a50',950:'#2b0b33'
+            },
+            /* "slate" slot -> ink with a plum undertone */
+            slate: {
+              50:'#f7f6fa',100:'#eeedf4',200:'#e1deea',300:'#c6c2d4',400:'#9792ab',
+              500:'#6f6a86',600:'#56516c',700:'#403b55',800:'#2b2742',900:'#1b1830',950:'#100e20'
+            },
+            /* brass for stars + highlights */
+            amber: {
+              50:'#fdf8ec',100:'#faefcf',200:'#f4de9d',300:'#ecc866',400:'#dfae3a',
+              500:'#c4912a',600:'#a3741f',700:'#815a1c',800:'#6b491c',900:'#5a3d1b'
+            }
+          },
+          boxShadow: {
+            '2xs': '0 1px 1px rgba(27,24,48,.04)',
+            'xs':  '0 1px 2px rgba(27,24,48,.06), 0 1px 1px rgba(27,24,48,.03)',
+            'sm':  '0 1px 3px rgba(27,24,48,.07), 0 2px 6px -2px rgba(27,24,48,.06)',
+            'md':  '0 6px 16px -4px rgba(27,24,48,.12), 0 2px 6px -2px rgba(27,24,48,.06)',
+            'lg':  '0 14px 28px -8px rgba(27,24,48,.18), 0 4px 10px -4px rgba(27,24,48,.08)',
+            'xl':  '0 20px 40px -12px rgba(27,24,48,.28), 0 6px 14px -6px rgba(27,24,48,.12)',
+            '2xl': '0 40px 80px -20px rgba(16,14,32,.55)'
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    :root {
+      --plum-600: #7e2a90;
+      --plum-400: #b968c7;
+      --ink-950: #100e20;
+      --ease-out: cubic-bezier(.22, 1, .36, 1);
+      --ease-spring: cubic-bezier(.34, 1.56, .64, 1);
+      --font-display: "Bricolage Grotesque", "Instrument Sans", system-ui, sans-serif;
+    }
+
+    @property --pa { syntax: '<number>'; inherits: false; initial-value: 0; }
+
+    html { -webkit-tap-highlight-color: transparent; }
+
+    /* ---------- Scrollbars (unchanged behaviour) ---------- */
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    .mobile-scroll::-webkit-scrollbar { width: 4px; }
+    .mobile-scroll::-webkit-scrollbar-track { background: transparent; }
+    .mobile-scroll::-webkit-scrollbar-thumb { background: rgba(111, 106, 134, 0.35); border-radius: 9999px; }
+    #mobile-scroll-area { scroll-behavior: smooth; overscroll-behavior: contain; }
+
+    /* ---------- Entrance keyframes ---------- */
+    @keyframes slideUp {
+      from { transform: translateY(100%); }
+      to   { transform: translateY(0); }
+    }
+    .animate-sheet { animation: slideUp .42s cubic-bezier(.32, .72, 0, 1) both; }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(10px) scale(.995); }
+      to   { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .animate-fade { animation: fadeIn .38s var(--ease-out) both; }
+
+    @keyframes bqFade { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes bqToast {
+      from { opacity: 0; transform: translateY(18px) scale(.94); }
+      to   { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    @keyframes bqDrop {
+      from { opacity: 0; transform: translateY(-14px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes bqFrameIn {
+      from { opacity: 0; transform: translateY(36px) scale(.97); }
+      to   { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    @keyframes bqPole { to { background-position: 24px 0, 0 0; } }
+    @keyframes bqPop {
+      0% { transform: scale(.7); }
+      60% { transform: scale(1.18); }
+      100% { transform: scale(1); }
+    }
+    @keyframes bqGrow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+    @keyframes bqGlow {
+      0%, 100% { opacity: .55; transform: scale(1); }
+      50% { opacity: .85; transform: scale(1.08); }
+    }
+    @keyframes bqPulse {
+      0% { box-shadow: 0 0 0 0 rgba(52, 211, 153, .55); }
+      100% { box-shadow: 0 0 0 7px rgba(52, 211, 153, 0); }
+    }
+
+    /* ---------- Page backdrop ---------- */
+    body[class] {
+      background-color: var(--ink-950);
+      background-image:
+        radial-gradient(60% 50% at 50% 40%, rgba(126, 42, 144, .38), transparent 70%),
+        repeating-linear-gradient(135deg, rgba(255, 255, 255, .028) 0 14px, transparent 14px 28px);
+      color: #1b1830;
+      font-family: "Instrument Sans", system-ui, sans-serif;
+      font-optical-sizing: auto;
+      overflow-x: hidden;
+    }
+    body[class]::selection, body[class] *::selection { background: #e6c7ec; color: #2b0b33; }
+
+    /* ---------- Display type ---------- */
+    .font-extrabold, h1, h2, h3 {
+      font-family: var(--font-display);
+      letter-spacing: -0.012em;
+    }
+    .uppercase { text-transform: none; }
+    .tracking-wider, .tracking-wide { letter-spacing: .005em; }
+
+    /* ---------- The orchestrated load-in (the one big moment) ---------- */
+    body.bq-ready > div:first-of-type { animation: bqDrop .6s var(--ease-out) both; }
+    body.bq-ready #mobile-frame { animation: bqFrameIn .9s var(--ease-out) .12s both; }
+
+    /* ---------- Phone frame ---------- */
+    #mobile-frame {
+      box-shadow:
+        0 0 0 1px rgba(255, 255, 255, .08),
+        0 50px 90px -30px rgba(0, 0, 0, .75),
+        0 20px 40px -20px rgba(126, 42, 144, .45);
+    }
+    @media (min-width: 640px) {
+      #mobile-frame { border-color: #0b0a17; }
+    }
+
+    /* ---------- Top switcher ---------- */
+    body > div:first-of-type > div {
+      background: rgba(255, 255, 255, .92);
+      border-color: rgba(255, 255, 255, .25);
+      box-shadow: 0 10px 30px -12px rgba(0, 0, 0, .6);
+      backdrop-filter: blur(10px);
+    }
+
+    /* ---------- Status bar + header: glass ---------- */
+    #app-top-header {
+      background: rgba(255, 255, 255, .86);
+      backdrop-filter: blur(14px) saturate(1.3);
+      border-bottom-color: rgba(86, 81, 108, .12);
+    }
+    #mobile-frame > div.bg-white:first-child { background: rgba(255, 255, 255, .9); }
+
+    /* ---------- Barber-pole stripe on brand surfaces ---------- */
+    [class*="bg-indigo-600"]:not([class*="bg-gradient"]):not(.fixed-plain) {
+      background-image:
+        linear-gradient(45deg,
+          rgba(255, 255, 255, calc(var(--pa) * .2)) 25%, transparent 25%,
+          transparent 50%, rgba(255, 255, 255, calc(var(--pa) * .2)) 50%,
+          rgba(255, 255, 255, calc(var(--pa) * .2)) 75%, transparent 75%),
+        linear-gradient(180deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, 0) 60%);
+      background-size: 24px 24px, 100% 100%;
+      transition: --pa .35s ease, background-color .2s ease, box-shadow .25s ease, scale .18s var(--ease-out);
+    }
+    button[class*="bg-indigo-600"]:hover,
+    button[class*="bg-indigo-600"]:focus-visible,
+    [onclick]:hover span[class*="bg-indigo-600"] {
+      --pa: 1;
+      animation: bqPole 1.1s linear infinite;
+    }
+    /* always-on for the brand mark, active role tab and active booking step */
+    #app-top-header > div > div[class*="bg-indigo-600"],
+    [id^="role-btn-"][class*="bg-indigo-600"],
+    [id^="fsb-step-pill-"][class*="bg-indigo-600"] {
+      --pa: .7;
+      animation: bqPole 2.4s linear infinite;
+    }
+    body:not(.bq-ready) #app-top-header > div > div[class*="bg-indigo-600"] { animation: none; }
+    [class*="bg-indigo-600"][class*="text-white"]:not(.rounded-full) { box-shadow: 0 6px 14px -6px rgba(126, 42, 144, .55); }
+
+    /* ---------- Cards: softer depth, ink-tinted borders ---------- */
+    #mobile-scroll-area [class*="rounded-3xl"][class*="border"],
+    #mobile-scroll-area [class*="rounded-2xl"][class*="bg-white"][class*="border"] {
+      border-color: rgba(86, 81, 108, .12);
+      box-shadow: 0 1px 2px rgba(27, 24, 48, .05), 0 8px 20px -12px rgba(27, 24, 48, .14);
+      transition: box-shadow .3s var(--ease-out), translate .3s var(--ease-out), scale .18s var(--ease-out);
+    }
+    #mobile-scroll-area [onclick].cursor-pointer:hover {
+      translate: 0 -2px;
+      box-shadow: 0 2px 4px rgba(27, 24, 48, .06), 0 18px 32px -14px rgba(126, 42, 144, .28);
+    }
+    #mobile-scroll-area, main { background-color: #f7f6fa; }
+    #mobile-frame.bg-slate-50 { background-image: radial-gradient(120% 40% at 50% 0%, rgba(185, 104, 199, .10), transparent 70%); }
+
+    /* ---------- Press feedback (uses `scale`, never fights Tailwind transforms) ---------- */
+    button, [onclick] { transition: scale .18s var(--ease-out), background-color .2s ease, color .2s ease, border-color .2s ease, box-shadow .25s ease; }
+    button:active, [onclick].cursor-pointer:active { scale: .965; }
+    button:focus-visible, [onclick]:focus-visible {
+      outline: 2px solid var(--plum-400);
+      outline-offset: 2px;
+    }
+
+    /* ---------- Inputs ---------- */
+    input, select, textarea { transition: box-shadow .25s ease, border-color .2s ease, background-color .2s ease; }
+    input:focus, select:focus, textarea:focus { box-shadow: 0 0 0 4px rgba(126, 42, 144, .14); }
+    #cust-search:focus { background-color: #fff; }
+
+    /* ---------- Bottom nav: sliding stripe indicator ---------- */
+    nav[id^="bnav-"] {
+      background: rgba(255, 255, 255, .88);
+      backdrop-filter: blur(14px) saturate(1.3);
+      border-top-color: rgba(86, 81, 108, .12);
+    }
+    #bnav-customer button, #bnav-owner button { position: relative; transition: color .25s ease, scale .18s var(--ease-out); }
+    #bnav-customer button[class*="text-indigo-600"]::before,
+    #bnav-owner button[class*="text-indigo-600"]::before {
+      content: "";
+      position: absolute; top: -7px; left: 50%;
+      width: 26px; height: 3px; margin-left: -13px;
+      border-radius: 0 0 4px 4px;
+      background-color: var(--plum-600);
+      background-image: linear-gradient(45deg,
+        rgba(255,255,255,.45) 25%, transparent 25%, transparent 50%,
+        rgba(255,255,255,.45) 50%, rgba(255,255,255,.45) 75%, transparent 75%);
+      background-size: 8px 8px;
+      transform-origin: center;
+      animation: bqGrow .38s var(--ease-out) both;
+    }
+    #bnav-customer button[class*="text-indigo-600"] svg,
+    #bnav-owner button[class*="text-indigo-600"] svg { animation: bqPop .45s var(--ease-spring) both; }
+
+    /* ---------- Sheets, overlays, toast ---------- */
+    [id^="sheet-"]:not(.hidden) { animation: bqFade .28s ease both; backdrop-filter: blur(6px); background-color: rgba(16, 14, 32, .5); }
+    [id^="sheet-"] > div { border-top-color: transparent; box-shadow: 0 -20px 50px -10px rgba(16, 14, 32, .35); }
+    #toast-box:not(.hidden) {
+      animation: bqToast .5s var(--ease-spring) both;
+      background: linear-gradient(135deg, #2b2742, #100e20);
+      box-shadow: 0 18px 36px -12px rgba(16, 14, 32, .6);
+      border: 1px solid rgba(255, 255, 255, .08);
+    }
+    #toast-box:not(.hidden) > span:first-child { animation: bqPulse 1.2s ease-out 2; }
+
+    /* ---------- Status dots (Open / live) get a quiet pulse ---------- */
+    span.bg-emerald-400.rounded-full.w-2, span.bg-emerald-500.rounded-full.w-2 { animation: bqPulse 2s ease-out infinite; }
+
+    /* ---------- Reduced motion ---------- */
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: .01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: .01ms !important;
+        scroll-behavior: auto !important;
+      }
+    }
+
+  </style>
+</head>
+<body class="bg-slate-200/90 text-slate-900 font-sans antialiased selection:bg-indigo-100 selection:text-indigo-900 min-h-screen flex flex-col items-center justify-center py-2 sm:py-4 gap-3">
+
+  <!-- ======================================================================= -->
+  <!-- TOP ROLE SWITCHER BAR (OUTSIDE PHONE FRAME FOR EASY TESTING)            -->
+  <!-- ======================================================================= -->
+  <div class="w-full max-w-[390px] px-2 sm:px-0">
+    <div class="bg-white/95 backdrop-blur border border-slate-300/80 rounded-2xl p-1.5 shadow-sm flex items-center justify-between gap-1">
+      <button onclick="switchRole('customer')" id="role-btn-customer" class="flex-1 py-1.5 px-2 rounded-xl text-[11px] font-bold transition bg-indigo-600 text-white shadow-xs">
+        Customer
+      </button>
+      <button onclick="switchRole('owner')" id="role-btn-owner" class="flex-1 py-1.5 px-2 rounded-xl text-[11px] font-semibold transition text-slate-600 hover:bg-slate-100">
+        Salon Owner
+      </button>
+      <button onclick="switchRole('receptionist')" id="role-btn-receptionist" class="flex-1 py-1.5 px-2 rounded-xl text-[11px] font-semibold transition text-slate-600 hover:bg-slate-100">
+        Receptionist
+      </button>
+      <button onclick="switchRole('barber')" id="role-btn-barber" class="flex-1 py-1.5 px-2 rounded-xl text-[11px] font-semibold transition text-slate-600 hover:bg-slate-100">
+        Barber
+      </button>
+    </div>
+  </div>
+
+  <!-- ======================================================================= -->
+  <!-- REALISTIC MOBILE DEVICE FRAME (390px x 844px)                           -->
+  <!-- ======================================================================= -->
+  <div id="mobile-frame" class="relative w-full sm:w-[390px] h-[calc(100vh-64px)] sm:h-[844px] bg-slate-50 sm:rounded-[44px] sm:border-[10px] sm:border-slate-900 sm:shadow-2xl overflow-hidden flex flex-col">
+
+    <!-- Status Bar -->
+    <div class="bg-white px-5 pt-2.5 pb-1 flex items-center justify-between text-[11px] font-bold text-slate-800 shrink-0 select-none">
+      <span>9:41</span>
+      <div class="w-24 h-4 bg-slate-900 rounded-full hidden sm:block"></div>
+      <div class="flex items-center gap-1.5 text-slate-700">
+        <i data-lucide="wifi" class="w-3.5 h-3.5"></i>
+        <i data-lucide="battery-full" class="w-4 h-4"></i>
+      </div>
+    </div>
+
+    <!-- App Top Header -->
+    <header id="app-top-header" class="bg-white border-b border-slate-200/80 px-4 py-2.5 flex items-center justify-between shrink-0 z-20">
+      <div class="flex items-center gap-2">
+        <div class="w-8 h-8 rounded-xl bg-indigo-600 flex items-center justify-center text-white font-extrabold text-sm shadow-xs">
+          B
+        </div>
+        <div>
+          <div class="flex items-center gap-1.5">
+            <span id="header-title" class="font-extrabold text-sm tracking-tight text-slate-900">BarberQ</span>
+            <span id="header-badge" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200/80">Customer</span>
+          </div>
+          <p id="header-subtitle" class="text-[11px] text-slate-500">Ayubowan, Nimal Perera</p>
+        </div>
+      </div>
+
+      <div id="header-right-slot"></div>
+    </header>
+
+    <!-- ===================================================================== -->
+    <!-- MAIN SCROLLABLE CONTENT AREA                                          -->
+    <!-- ===================================================================== -->
+    <main id="mobile-scroll-area" class="flex-1 overflow-y-auto mobile-scroll bg-slate-50 pb-24">
+
+      <!-- ******************************************************************* -->
+      <!-- 1. CUSTOMER MODE                                                    -->
+      <!-- ******************************************************************* -->
+      <div id="mode-customer" class="space-y-4">
+
+        <!-- 1A. EXPLORE (HOME) SCREEN -->
+        <div id="cust-screen-explore" class="p-4 space-y-4 animate-fade">
+          <!-- Next Appointment Banner -->
+          <div id="cust-next-banner"></div>
+
+          <!-- Search Box -->
+          <div class="relative">
+            <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+            <input id="cust-search" type="text" oninput="renderCustomerExplore()" placeholder="Search salons, branches, or locations..." class="w-full bg-white border border-slate-200 focus:border-indigo-500 focus:outline-none rounded-2xl pl-10 pr-4 py-2.5 text-xs text-slate-900 placeholder-slate-400 shadow-2xs" />
+          </div>
+
+          <!-- Audience Filter Pills -->
+          <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            <button onclick="setCustAudience('ALL')" data-caud="ALL" class="caud-pill px-3.5 py-1.5 rounded-xl text-xs font-bold bg-slate-900 text-white shrink-0 transition">All</button>
+            <button onclick="setCustAudience('MENS')" data-caud="MENS" class="caud-pill px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-white text-slate-600 border border-slate-200 shrink-0 transition">Men's</button>
+            <button onclick="setCustAudience('LADIES')" data-caud="LADIES" class="caud-pill px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-white text-slate-600 border border-slate-200 shrink-0 transition">Ladies'</button>
+            <button onclick="setCustAudience('BOTH')" data-caud="BOTH" class="caud-pill px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-white text-slate-600 border border-slate-200 shrink-0 transition">Unisex</button>
+          </div>
+
+          <!-- Salon Cards Feed -->
+          <div class="flex items-center justify-between">
+            <h2 class="text-xs font-extrabold uppercase tracking-wider text-slate-500">Salons & Branches</h2>
+            <span id="cust-salon-count" class="text-[11px] font-semibold text-slate-500">3 Branches</span>
+          </div>
+
+          <div id="cust-salon-cards" class="space-y-4"></div>
+        </div>
+
+        <!-- 1B. BOOKINGS SCREEN -->
+        <div id="cust-screen-bookings" class="hidden p-4 space-y-4 animate-fade">
+          <div class="flex items-center justify-between">
+            <div>
+              <h2 class="text-base font-extrabold text-slate-900">My Bookings</h2>
+              <p class="text-[11px] text-slate-500">Scheduled salon time-slot appointments</p>
+            </div>
+            <div class="flex bg-slate-200/80 p-0.5 rounded-xl">
+              <button onclick="setCustBookingTab('UPCOMING')" id="cbk-tab-UPCOMING" class="px-3 py-1 rounded-lg text-[11px] font-bold bg-white text-slate-900 shadow-2xs">Upcoming</button>
+              <button onclick="setCustBookingTab('PAST')" id="cbk-tab-PAST" class="px-3 py-1 rounded-lg text-[11px] font-semibold text-slate-600">Past</button>
+            </div>
+          </div>
+
+          <div id="cust-bookings-list" class="space-y-3"></div>
+        </div>
+
+        <!-- 1C. PROFILE SCREEN (WITH FAVORITES NAVIGATION CARD) -->
+        <div id="cust-screen-profile" class="hidden p-4 space-y-4 animate-fade">
+          <!-- Profile Identity Card -->
+          <div class="bg-white border border-slate-200 rounded-2xl p-4 flex items-center gap-3.5 shadow-2xs">
+            <div class="w-14 h-14 rounded-2xl bg-indigo-600 text-white font-extrabold text-lg flex items-center justify-center shadow-sm">
+              NP
+            </div>
+            <div class="flex-1 min-w-0">
+              <h2 class="text-sm font-extrabold text-slate-900">Nimal Perera</h2>
+              <p class="text-xs text-slate-500">+94 77 000 0100</p>
+              <span class="inline-block mt-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">Verified Member</span>
+            </div>
+          </div>
+
+          <!-- Prominent "My Favorites" Navigation Button Card -->
+          <button onclick="openCustomerFavoritesScreen()" class="w-full bg-gradient-to-r from-rose-500 to-pink-600 text-white rounded-2xl p-4 shadow-sm flex items-center justify-between text-left active:scale-[0.99] transition">
+            <div class="flex items-center gap-3">
+              <div class="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center">
+                <i data-lucide="heart" class="w-5 h-5 fill-white text-white"></i>
+              </div>
+              <div>
+                <div class="text-sm font-extrabold">My Favorites</div>
+                <div id="profile-fav-summary" class="text-[11px] text-rose-100">2 Favorite Salons • 2 Favorite Barbers</div>
+              </div>
+            </div>
+            <i data-lucide="chevron-right" class="w-5 h-5 text-white/90"></i>
+          </button>
+
+          <!-- Account Preferences -->
+          <div class="bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100 overflow-hidden shadow-2xs">
+            <div class="p-3.5 flex items-center justify-between">
+              <div class="flex items-center gap-2.5">
+                <i data-lucide="globe" class="w-4 h-4 text-indigo-600"></i>
+                <span class="text-xs font-semibold text-slate-800">App Language</span>
+              </div>
+              <span class="text-xs font-bold text-slate-500">English / සිංහල</span>
+            </div>
+            <div class="p-3.5 flex items-center justify-between">
+              <div class="flex items-center gap-2.5">
+                <i data-lucide="bell" class="w-4 h-4 text-indigo-600"></i>
+                <span class="text-xs font-semibold text-slate-800">Appointment Reminders</span>
+              </div>
+              <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">SMS + Push ON</span>
+            </div>
+            <div class="p-3.5 flex items-center justify-between">
+              <div class="flex items-center gap-2.5">
+                <i data-lucide="shield-check" class="w-4 h-4 text-indigo-600"></i>
+                <span class="text-xs font-semibold text-slate-800">Saved Payment Preference</span>
+              </div>
+              <span class="text-xs font-semibold text-slate-500">Pay at Salon</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 1D. DEDICATED FAVORITES SCREEN (Navigated from Profile) -->
+        <div id="cust-screen-favorites" class="hidden p-4 space-y-5 animate-fade">
+          <div class="flex items-center gap-2.5">
+            <button onclick="closeCustomerFavoritesScreen()" class="w-8 h-8 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-slate-700 hover:bg-slate-100">
+              <i data-lucide="arrow-left" class="w-4 h-4"></i>
+            </button>
+            <div>
+              <h2 class="text-sm font-extrabold text-slate-900">My Favorites</h2>
+              <p class="text-[11px] text-slate-500">Your saved salons & trusted barbers</p>
+            </div>
+          </div>
+
+          <div class="space-y-2.5">
+            <h3 class="text-xs font-extrabold uppercase tracking-wider text-slate-500">Favorite Salons</h3>
+            <div id="fav-salons-container" class="space-y-2.5"></div>
+          </div>
+
+          <div class="space-y-2.5">
+            <h3 class="text-xs font-extrabold uppercase tracking-wider text-slate-500">Favorite Barbers</h3>
+            <div id="fav-barbers-container" class="space-y-2.5"></div>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- ******************************************************************* -->
+      <!-- 2. SALON OWNER MODE                                                 -->
+      <!-- ******************************************************************* -->
+      <div id="mode-owner" class="hidden space-y-4">
+
+        <!-- 2A. OWNER DASHBOARD TAB -->
+        <div id="owner-screen-dashboard" class="p-4 space-y-4 animate-fade">
+          <!-- Branch & Date Filter Pills (Opens Bottom Form Sheets) -->
+          <div class="grid grid-cols-2 gap-2">
+            <button onclick="openOwnerDashBranchSheet()" class="bg-white border border-slate-200 rounded-xl px-3 py-2 flex items-center justify-between text-left shadow-2xs hover:border-indigo-300">
+              <div class="min-w-0">
+                <div class="text-[10px] font-semibold text-slate-400">Branch Filter</div>
+                <div id="owner-dash-branch-label" class="text-xs font-bold text-slate-900 truncate">All Branches</div>
+              </div>
+              <i data-lucide="chevrons-up-down" class="w-3.5 h-3.5 text-slate-400 shrink-0"></i>
+            </button>
+
+            <button onclick="openOwnerDashDateSheet()" class="bg-white border border-slate-200 rounded-xl px-3 py-2 flex items-center justify-between text-left shadow-2xs hover:border-indigo-300">
+              <div class="min-w-0">
+                <div class="text-[10px] font-semibold text-slate-400">Date Range</div>
+                <div id="owner-dash-date-label" class="text-xs font-bold text-slate-900 truncate">Today</div>
+              </div>
+              <i data-lucide="calendar" class="w-3.5 h-3.5 text-slate-400 shrink-0"></i>
+            </button>
+          </div>
+
+          <!-- KPI Summary Cards (Total Income, Total Bookings, Active Barbers) -->
+          <div class="bg-gradient-to-br from-slate-900 to-indigo-950 rounded-2xl p-4 text-white shadow-md space-y-3.5">
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] font-semibold text-indigo-200">Total Income</span>
+              <span id="owner-kpi-period-pill" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white/10 text-emerald-300">All Branches • Today</span>
+            </div>
+            <div id="owner-kpi-income" class="text-2xl font-extrabold tracking-tight">Rs. 24,800</div>
+
+            <div class="grid grid-cols-2 gap-2.5 pt-3 border-t border-white/10">
+              <div class="bg-white/5 rounded-xl p-2.5">
+                <div class="text-[10px] text-indigo-200">Total Bookings</div>
+                <div id="owner-kpi-bookings" class="text-base font-extrabold mt-0.5">12</div>
+              </div>
+              <div class="bg-white/5 rounded-xl p-2.5">
+                <div class="text-[10px] text-indigo-200">Active Barbers</div>
+                <div id="owner-kpi-barbers" class="text-base font-extrabold text-emerald-300 mt-0.5">4</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Primary CTA: Open Floor Desk -->
+          <button onclick="switchOwnerTab('desk')" class="w-full py-3 px-4 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-sm flex items-center justify-between transition">
+            <span class="flex items-center gap-2">
+              <i data-lucide="layout-grid" class="w-4 h-4"></i>
+              Open Floor Desk & Manage Chairs
+            </span>
+            <i data-lucide="arrow-right" class="w-4 h-4"></i>
+          </button>
+
+          <!-- Quick Actions Row: + Add Service, + Add Staff, + Add Branch -->
+          <div class="grid grid-cols-3 gap-2">
+            <button onclick="switchOwnerTab('catalog'); setOwnerCatalogSub('CATALOG');" class="bg-white border border-slate-200 hover:border-indigo-300 rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 text-center shadow-2xs transition">
+              <div class="w-7 h-7 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">
+                <i data-lucide="scissors" class="w-3.5 h-3.5"></i>
+              </div>
+              <span class="text-[11px] font-bold text-slate-800">+ Add Service</span>
+            </button>
+            <button onclick="switchOwnerTab('catalog'); setOwnerCatalogSub('TEAM'); openAddStaffSheet();" class="bg-white border border-slate-200 hover:border-emerald-300 rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 text-center shadow-2xs transition">
+              <div class="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
+                <i data-lucide="user-plus" class="w-3.5 h-3.5"></i>
+              </div>
+              <span class="text-[11px] font-bold text-slate-800">+ Add Staff</span>
+            </button>
+            <button onclick="switchOwnerTab('branches'); openNewBranchSheet();" class="bg-white border border-slate-200 hover:border-amber-300 rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 text-center shadow-2xs transition">
+              <div class="w-7 h-7 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center">
+                <i data-lucide="store" class="w-3.5 h-3.5"></i>
+              </div>
+              <span class="text-[11px] font-bold text-slate-800">+ Add Branch</span>
+            </button>
+          </div>
+
+          <!-- Recent Activities Feed -->
+          <div class="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2.5 shadow-2xs">
+            <div class="flex items-center justify-between">
+              <h3 class="text-xs font-extrabold text-slate-900">Recent Activities</h3>
+              <span class="text-[10px] font-semibold text-slate-400">Live Log</span>
+            </div>
+            <div id="owner-recent-activities" class="space-y-2"></div>
+          </div>
+
+          <!-- Completed Bookings History (No Tip!) -->
+          <div class="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2.5 shadow-2xs">
+            <div class="flex items-center justify-between">
+              <h3 class="text-xs font-extrabold text-slate-900">Completed Bookings</h3>
+              <span id="owner-completed-count-badge" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">0 Records</span>
+            </div>
+            <div id="owner-completed-bookings-list" class="space-y-2"></div>
+          </div>
+        </div>
+
+        <!-- 2B. OWNER FLOOR DESK TAB -->
+        <div id="owner-screen-desk" class="hidden p-4 space-y-4 animate-fade">
+          <div id="owner-desk-container"></div>
+        </div>
+
+        <!-- 2C. OWNER BRANCHES TAB -->
+        <div id="owner-screen-branches" class="hidden p-4 space-y-4 animate-fade">
+          <div class="flex items-center justify-between">
+            <div>
+              <h2 class="text-base font-extrabold text-slate-900">Salon Branches</h2>
+              <p class="text-[11px] text-slate-500">Tap a branch card for full portfolio & settings</p>
+            </div>
+            <button onclick="openNewBranchSheet()" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-2xs">
+              + Add Branch
+            </button>
+          </div>
+
+          <div id="owner-branches-list" class="space-y-3.5"></div>
+        </div>
+
+        <!-- 2D. OWNER CATALOG & TEAM TAB -->
+        <div id="owner-screen-catalog" class="hidden p-4 space-y-4 animate-fade">
+          <div class="flex items-center justify-between">
+            <div>
+              <h2 class="text-base font-extrabold text-slate-900">Catalog & Team</h2>
+              <p class="text-[11px] text-slate-500">Manage global services & staff assignments</p>
+            </div>
+          </div>
+
+          <!-- Sub-Tab Switcher -->
+          <div class="grid grid-cols-2 gap-1.5 bg-slate-200/80 p-1 rounded-xl">
+            <button onclick="setOwnerCatalogSub('CATALOG')" id="oc-sub-CATALOG" class="py-1.5 rounded-lg text-xs font-bold bg-white text-slate-900 shadow-2xs transition">
+              Catalog (Services)
+            </button>
+            <button onclick="setOwnerCatalogSub('TEAM')" id="oc-sub-TEAM" class="py-1.5 rounded-lg text-xs font-semibold text-slate-600 transition">
+              Team (Staff)
+            </button>
+          </div>
+
+          <!-- CATALOG SUB-PANEL -->
+          <div id="owner-subpanel-CATALOG" class="space-y-3.5">
+            <!-- Add Category -->
+            <div class="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2 shadow-2xs">
+              <div class="text-xs font-bold text-slate-800">Service Categories</div>
+              <div class="flex gap-2">
+                <input id="new-cat-input" type="text" placeholder="e.g. Hair, Beard, Massage, Facial..." class="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none" />
+                <button onclick="addOwnerCategory()" class="px-3.5 py-2 rounded-xl bg-slate-900 text-white font-bold text-xs shrink-0">+ Add</button>
+              </div>
+              <div id="owner-cat-pills" class="flex flex-wrap gap-1.5 pt-1"></div>
+            </div>
+
+            <!-- Add Master Service -->
+            <div class="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2.5 shadow-2xs">
+              <div class="text-xs font-bold text-slate-800">Add Master Service</div>
+              <input id="new-srv-name" type="text" placeholder="Service name (e.g. Keratin Smooth Therapy)" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none" />
+              <div class="grid grid-cols-3 gap-2">
+                <select id="new-srv-cat" class="bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"></select>
+                <input id="new-srv-price" type="number" placeholder="Price Rs." class="bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none" />
+                <input id="new-srv-dur" type="number" placeholder="Mins" class="bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none" />
+              </div>
+              <button onclick="addOwnerMasterService()" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs transition">
+                + Save Master Service
+              </button>
+            </div>
+
+            <!-- Master Services List -->
+            <div id="owner-services-list" class="space-y-2"></div>
+          </div>
+
+          <!-- TEAM SUB-PANEL -->
+          <div id="owner-subpanel-TEAM" class="hidden space-y-3">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold text-slate-700">Barbers & Receptionists</span>
+              <button onclick="openAddStaffSheet()" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-2xs">
+                + Add Staff
+              </button>
+            </div>
+            <div class="bg-amber-50 border border-amber-200/80 rounded-xl px-3 py-2 text-[11px] text-amber-800 flex items-center gap-2">
+              <i data-lucide="info" class="w-4 h-4 shrink-0 text-amber-600"></i>
+              <span>Each staff member can only be assigned to <strong>one branch per day</strong>.</span>
+            </div>
+            <div id="owner-team-list" class="space-y-2.5"></div>
+          </div>
+        </div>
+
+        <!-- 2E. OWNER PROFILE TAB -->
+        <div id="owner-screen-profile" class="hidden p-4 space-y-4 animate-fade">
+          <div class="bg-white border border-slate-200 rounded-2xl p-4 flex items-center gap-3.5 shadow-2xs">
+            <div class="w-14 h-14 rounded-2xl bg-slate-900 text-white font-extrabold text-lg flex items-center justify-center">
+              KJ
+            </div>
+            <div>
+              <h2 class="text-sm font-extrabold text-slate-900">Kasun Jayasuriya</h2>
+              <p class="text-xs text-slate-500">Salon Business Owner • +94 77 000 0200</p>
+              <span class="inline-block mt-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700">Velvet Blade Group</span>
+            </div>
+          </div>
+
+          <div class="bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100 overflow-hidden shadow-2xs text-xs">
+            <div class="p-3.5 flex items-center justify-between">
+              <span class="font-semibold text-slate-700">Active Branches</span>
+              <span id="owner-prof-branches" class="font-extrabold text-slate-900">3 Branches</span>
+            </div>
+            <div class="p-3.5 flex items-center justify-between">
+              <span class="font-semibold text-slate-700">Total Staff Members</span>
+              <span id="owner-prof-staff" class="font-extrabold text-slate-900">5 Staff</span>
+            </div>
+            <div class="p-3.5 flex items-center justify-between">
+              <span class="font-semibold text-slate-700">Desk Assisted Mode</span>
+              <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">Enabled</span>
+            </div>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- ******************************************************************* -->
+      <!-- 3. RECEPTIONIST MODE (LOCKED TO ASSIGNED BRANCH, NO BRANCH PICKER)  -->
+      <!-- ******************************************************************* -->
+      <div id="mode-receptionist" class="hidden p-4 space-y-4 animate-fade">
+        <div id="receptionist-desk-container"></div>
+      </div>
+
+      <!-- ******************************************************************* -->
+      <!-- 4. BARBER MODE (OWN SCHEDULE + ADD WALK-IN + COMPLETE WORK)         -->
+      <!-- ******************************************************************* -->
+      <div id="mode-barber" class="hidden p-4 space-y-4 animate-fade">
+        <div id="barber-workspace-container"></div>
+      </div>
+
+    </main>
+
+    <!-- ===================================================================== -->
+    <!-- FULL-SCREEN OVERLAY 1: CUSTOMER SALON BOOKING SCREEN (NOT A SHEET!)   -->
+    <!-- ===================================================================== -->
+    <div id="fullscreen-salon-booking" class="hidden absolute inset-0 z-30 bg-slate-50 flex flex-col animate-fade">
+      <!-- Top Hero Cover Photo with Overlay Controls -->
+      <div id="fsb-hero" class="relative h-48 shrink-0 bg-slate-900 overflow-hidden">
+        <!-- Cover Visual injected by JS -->
+        <div id="fsb-hero-art" class="absolute inset-0"></div>
+        <div class="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-900/35 to-slate-950/40"></div>
+
+        <!-- Top Bar over Hero -->
+        <div class="relative z-10 px-4 pt-3 flex items-center justify-between">
+          <button onclick="closeFullScreenSalonBooking()" class="w-9 h-9 rounded-full bg-white/90 backdrop-blur text-slate-900 flex items-center justify-center shadow-sm">
+            <i data-lucide="arrow-left" class="w-4 h-4"></i>
+          </button>
+
+          <div class="flex items-center gap-2">
+            <!-- Unobtrusive Portfolio & Info Pill Button -->
+            <button onclick="openFullScreenSalonPortfolio()" class="px-3 py-1.5 rounded-full bg-white/95 backdrop-blur text-slate-900 font-bold text-[11px] shadow-sm flex items-center gap-1.5 hover:bg-white transition">
+              <i data-lucide="images" class="w-3.5 h-3.5 text-indigo-600"></i>
+              <span>Salon Portfolio & Info</span>
+            </button>
+            <button onclick="toggleBookingBranchFavorite()" id="fsb-fav-btn" class="w-9 h-9 rounded-full bg-white/90 backdrop-blur text-rose-500 flex items-center justify-center shadow-sm">
+              <i data-lucide="heart" class="w-4 h-4"></i>
+            </button>
+          </div>
+        </div>
+
+        <!-- Bottom Title Info on Hero -->
+        <div class="absolute bottom-3 left-4 right-4 z-10 text-white">
+          <div class="flex items-center gap-1.5 mb-1">
+            <span id="fsb-aud-badge" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-500 text-white">Unisex</span>
+            <span id="fsb-status-badge" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500 text-white">Open Today</span>
+            <span id="fsb-rating" class="text-[11px] font-bold text-amber-300 ml-1">★ 4.9</span>
+          </div>
+          <h2 id="fsb-title" class="text-base font-extrabold leading-tight">Velvet Blade — Colombo 03</h2>
+          <p id="fsb-subtitle" class="text-[11px] text-slate-200 truncate">Colombo 03 • Galle Road</p>
+        </div>
+      </div>
+
+      <!-- 3-Step Indicator Bar -->
+      <div class="bg-white border-b border-slate-200 px-4 py-2.5 shrink-0">
+        <div class="grid grid-cols-3 gap-1.5 text-center text-[11px] font-bold">
+          <button onclick="goToBookingStep(1)" id="fsb-step-pill-1" class="py-1.5 rounded-xl bg-indigo-600 text-white">1. Barber</button>
+          <button onclick="goToBookingStep(2)" id="fsb-step-pill-2" class="py-1.5 rounded-xl bg-slate-100 text-slate-500">2. Services</button>
+          <button onclick="goToBookingStep(3)" id="fsb-step-pill-3" class="py-1.5 rounded-xl bg-slate-100 text-slate-500">3. Time Slot</button>
+        </div>
+      </div>
+
+      <!-- Scrollable Step Content -->
+      <div class="flex-1 overflow-y-auto mobile-scroll p-4 space-y-3">
+        <!-- Step 1: Select Barber -->
+        <div id="fsb-panel-1" class="space-y-2.5">
+          <div class="flex items-center justify-between">
+            <h3 class="text-xs font-extrabold text-slate-800">Select Barber / Stylist</h3>
+            <span class="text-[10px] text-slate-500">♥ Favorites pinned on top</span>
+          </div>
+          <div id="fsb-barbers-list" class="space-y-2"></div>
+        </div>
+
+        <!-- Step 2: Select Services by Category -->
+        <div id="fsb-panel-2" class="hidden space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="text-xs font-extrabold text-slate-800">Choose Services</h3>
+            <span class="text-[10px] text-slate-500">Tap to add multiple</span>
+          </div>
+          <div id="fsb-cat-tabs" class="flex gap-1.5 overflow-x-auto no-scrollbar"></div>
+          <div id="fsb-services-list" class="space-y-2"></div>
+        </div>
+
+        <!-- Step 3: Select Date & Time Slot -->
+        <div id="fsb-panel-3" class="hidden space-y-3.5">
+          <div>
+            <label class="text-xs font-extrabold text-slate-800 block mb-1.5">Select Date</label>
+            <div id="fsb-dates-row" class="flex gap-1.5 overflow-x-auto no-scrollbar"></div>
+          </div>
+          <div>
+            <label class="text-xs font-extrabold text-slate-800 block mb-1.5">Available Time Slots</label>
+            <div id="fsb-slots-grid" class="grid grid-cols-3 gap-2"></div>
+          </div>
+
+          <div class="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-1.5 text-xs shadow-2xs">
+            <div class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Booking Summary</div>
+            <div class="flex justify-between"><span class="text-slate-500">Branch:</span><span id="fsb-sum-branch" class="font-bold text-slate-900"></span></div>
+            <div class="flex justify-between"><span class="text-slate-500">Barber:</span><span id="fsb-sum-barber" class="font-bold text-slate-900"></span></div>
+            <div class="flex justify-between"><span class="text-slate-500">Services:</span><span id="fsb-sum-services" class="font-semibold text-slate-800 text-right max-w-[65%]"></span></div>
+            <div class="flex justify-between"><span class="text-slate-500">Date & Slot:</span><span id="fsb-sum-slot" class="font-bold text-indigo-600"></span></div>
+            <div class="pt-2 border-t border-slate-100 flex justify-between items-center">
+              <span class="text-slate-500 font-semibold">Total Payable:</span>
+              <span id="fsb-sum-total" class="text-sm font-extrabold text-emerald-600"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom Sticky Action Bar -->
+      <div class="bg-white border-t border-slate-200 px-4 py-3 flex items-center justify-between gap-2 shrink-0">
+        <div>
+          <div class="text-[10px] text-slate-400 font-medium">Selected Total</div>
+          <div id="fsb-footer-total" class="text-xs font-extrabold text-slate-900">Rs. 0 • 0 mins</div>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="fsb-btn-back" onclick="prevFullBookingStep()" class="hidden px-3.5 py-2.5 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs">Back</button>
+          <button id="fsb-btn-next" onclick="nextFullBookingStep()" class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-sm">
+            Next: Services →
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- FULL-SCREEN OVERLAY 2: SALON PORTFOLIO & BRANCH INFO SCREEN           -->
+    <!-- ===================================================================== -->
+    <div id="fullscreen-salon-portfolio" class="hidden absolute inset-0 z-40 bg-slate-50 flex flex-col animate-fade">
+      <!-- Top Bar -->
+      <div class="bg-white border-b border-slate-200 px-4 py-3 flex items-center justify-between shrink-0">
+        <div class="flex items-center gap-2.5">
+          <button onclick="closeFullScreenSalonPortfolio()" class="w-8 h-8 rounded-xl bg-slate-100 text-slate-800 flex items-center justify-center">
+            <i data-lucide="arrow-left" class="w-4 h-4"></i>
+          </button>
+          <div>
+            <h3 id="fsp-header-name" class="text-xs font-extrabold text-slate-900">Salon Portfolio</h3>
+            <p class="text-[10px] text-slate-500">Photos, Services, Team & Branches</p>
+          </div>
+        </div>
+        <button onclick="closeFullScreenSalonPortfolio()" class="px-3 py-1.5 rounded-xl bg-indigo-600 text-white font-bold text-[11px]">
+          Book Slot
+        </button>
+      </div>
+
+      <!-- Scrollable Portfolio Content -->
+      <div id="fsp-body" class="flex-1 overflow-y-auto mobile-scroll p-4 space-y-4">
+        <!-- Populated dynamically via JS -->
+      </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- FULL-SCREEN OVERLAY 3: OWNER BRANCH DETAIL & MANAGEMENT VIEW          -->
+    <!-- ===================================================================== -->
+    <div id="fullscreen-owner-branch-detail" class="hidden absolute inset-0 z-30 bg-slate-50 flex flex-col animate-fade">
+      <div class="bg-white border-b border-slate-200 px-4 py-3 flex items-center justify-between shrink-0">
+        <div class="flex items-center gap-2.5">
+          <button onclick="closeOwnerBranchDetail()" class="w-8 h-8 rounded-xl bg-slate-100 text-slate-800 flex items-center justify-center">
+            <i data-lucide="arrow-left" class="w-4 h-4"></i>
+          </button>
+          <div>
+            <h3 id="obd-header-title" class="text-xs font-extrabold text-slate-900">Branch Details</h3>
+            <p class="text-[10px] text-slate-500">Full configuration & portfolio</p>
+          </div>
+        </div>
+      </div>
+
+      <div id="obd-body" class="flex-1 overflow-y-auto mobile-scroll p-4 space-y-4">
+        <!-- Populated via JS -->
+      </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- BOTTOM NAVIGATION: CUSTOMER (3 TABS: Explore, Bookings, Profile)      -->
+    <!-- ===================================================================== -->
+    <nav id="bnav-customer" class="bg-white border-t border-slate-200 px-2 py-1.5 grid grid-cols-3 shrink-0 z-20">
+      <button onclick="switchCustomerTab('explore')" id="cnav-explore" class="flex flex-col items-center justify-center py-1 text-indigo-600">
+        <i data-lucide="compass" class="w-5 h-5"></i>
+        <span class="text-[10px] font-bold mt-0.5">Explore</span>
+      </button>
+      <button onclick="switchCustomerTab('bookings')" id="cnav-bookings" class="flex flex-col items-center justify-center py-1 text-slate-400">
+        <i data-lucide="calendar-check" class="w-5 h-5"></i>
+        <span class="text-[10px] font-semibold mt-0.5">Bookings</span>
+      </button>
+      <button onclick="switchCustomerTab('profile')" id="cnav-profile" class="flex flex-col items-center justify-center py-1 text-slate-400">
+        <i data-lucide="user" class="w-5 h-5"></i>
+        <span class="text-[10px] font-semibold mt-0.5">Profile</span>
+      </button>
+    </nav>
+
+    <!-- ===================================================================== -->
+    <!-- BOTTOM NAVIGATION: SALON OWNER (5 TABS)                               -->
+    <!-- ===================================================================== -->
+    <nav id="bnav-owner" class="hidden bg-white border-t border-slate-200 px-1 py-1.5 grid grid-cols-5 shrink-0 z-20">
+      <button onclick="switchOwnerTab('dashboard')" id="onav-dashboard" class="flex flex-col items-center justify-center py-1 text-indigo-600">
+        <i data-lucide="layout-dashboard" class="w-4 h-4"></i>
+        <span class="text-[9px] font-bold mt-0.5">Dashboard</span>
+      </button>
+      <button onclick="switchOwnerTab('desk')" id="onav-desk" class="flex flex-col items-center justify-center py-1 text-slate-400">
+        <i data-lucide="clipboard-check" class="w-4 h-4"></i>
+        <span class="text-[9px] font-semibold mt-0.5">Floor Desk</span>
+      </button>
+      <button onclick="switchOwnerTab('branches')" id="onav-branches" class="flex flex-col items-center justify-center py-1 text-slate-400">
+        <i data-lucide="store" class="w-4 h-4"></i>
+        <span class="text-[9px] font-semibold mt-0.5">Branches</span>
+      </button>
+      <button onclick="switchOwnerTab('catalog')" id="onav-catalog" class="flex flex-col items-center justify-center py-1 text-slate-400">
+        <i data-lucide="layers" class="w-4 h-4"></i>
+        <span class="text-[9px] font-semibold mt-0.5">Catalog & Team</span>
+      </button>
+      <button onclick="switchOwnerTab('profile')" id="onav-profile" class="flex flex-col items-center justify-center py-1 text-slate-400">
+        <i data-lucide="user-cog" class="w-4 h-4"></i>
+        <span class="text-[9px] font-semibold mt-0.5">Profile</span>
+      </button>
+    </nav>
+
+    <!-- ===================================================================== -->
+    <!-- BOTTOM BAR: RECEPTIONIST & BARBER MODES                               -->
+    <!-- ===================================================================== -->
+    <nav id="bnav-receptionist" class="hidden bg-white border-t border-slate-200 px-4 py-2 flex items-center justify-between shrink-0 z-20">
+      <div class="text-[11px] font-bold text-slate-700">Assigned: <span id="rec-nav-branch-name" class="text-indigo-600">Colombo 03</span></div>
+      <button onclick="openWalkInSheet('receptionist')" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-2xs flex items-center gap-1">
+        <i data-lucide="user-plus" class="w-3.5 h-3.5"></i> Add Walk-In
+      </button>
+    </nav>
+
+    <nav id="bnav-barber" class="hidden bg-white border-t border-slate-200 px-4 py-2 flex items-center justify-between shrink-0 z-20">
+      <div class="text-[11px] font-bold text-slate-700">My Chair Today</div>
+      <button onclick="openWalkInSheet('barber')" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-2xs flex items-center gap-1">
+        <i data-lucide="user-plus" class="w-3.5 h-3.5"></i> Add Walk-In
+      </button>
+    </nav>
+
+    <!-- ===================================================================== -->
+    <!-- BOTTOM SHEET: GENERIC BRANCH SELECTOR (NO NATIVE DROPDOWNS!)          -->
+    <!-- ===================================================================== -->
+    <div id="sheet-branch-picker" class="hidden absolute inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] flex flex-col justify-end">
+      <div class="bg-white rounded-t-3xl shadow-2xl border-t border-slate-200 p-4 space-y-3 animate-sheet">
+        <div class="w-10 h-1 bg-slate-200 rounded-full mx-auto"></div>
+        <div class="flex items-center justify-between">
+          <h3 id="bp-sheet-title" class="text-sm font-extrabold text-slate-900">Select Salon Branch</h3>
+          <button onclick="closeBranchPickerSheet()" class="w-7 h-7 rounded-full bg-slate-100 text-slate-500 text-xs font-bold">✕</button>
+        </div>
+        <div id="bp-sheet-options" class="space-y-2 max-h-72 overflow-y-auto mobile-scroll"></div>
+      </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- BOTTOM SHEET: OWNER DASHBOARD DATE RANGE PICKER                       -->
+    <!-- ===================================================================== -->
+    <div id="sheet-date-picker" class="hidden absolute inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] flex flex-col justify-end">
+      <div class="bg-white rounded-t-3xl shadow-2xl border-t border-slate-200 p-4 space-y-3 animate-sheet">
+        <div class="w-10 h-1 bg-slate-200 rounded-full mx-auto"></div>
+        <div class="flex items-center justify-between">
+          <h3 class="text-sm font-extrabold text-slate-900">Filter by Date</h3>
+          <button onclick="closeDatePickerSheet()" class="w-7 h-7 rounded-full bg-slate-100 text-slate-500 text-xs font-bold">✕</button>
+        </div>
+        <div class="space-y-2">
+          <button onclick="selectOwnerDashDate('TODAY', 'Today')" class="w-full p-3 rounded-xl border border-slate-200 hover:border-indigo-500 text-left text-xs font-bold text-slate-900 flex items-center justify-between">
+            <span>Today (Nov 23)</span>
+            <span class="text-[10px] text-indigo-600">Default</span>
+          </button>
+          <button onclick="selectOwnerDashDate('WEEK', 'This Week')" class="w-full p-3 rounded-xl border border-slate-200 hover:border-indigo-500 text-left text-xs font-bold text-slate-900">
+            This Week (Last 7 Days)
+          </button>
+          <button onclick="selectOwnerDashDate('MONTH', 'This Month')" class="w-full p-3 rounded-xl border border-slate-200 hover:border-indigo-500 text-left text-xs font-bold text-slate-900">
+            This Month (November)
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- BOTTOM SHEET: ASSIGN SERVICES TO BRANCH                               -->
+    <!-- ===================================================================== -->
+    <div id="sheet-assign-services" class="hidden absolute inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] flex flex-col justify-end">
+      <div class="bg-white rounded-t-3xl shadow-2xl border-t border-slate-200 max-h-[86%] flex flex-col animate-sheet">
+        <div class="px-4 pt-2.5 pb-3 border-b border-slate-100">
+          <div class="w-10 h-1 bg-slate-200 rounded-full mx-auto mb-2"></div>
+          <div class="flex items-center justify-between">
+            <div>
+              <span class="text-[10px] font-bold uppercase tracking-wider text-indigo-600">Branch Menu</span>
+              <h3 id="as-title" class="text-sm font-extrabold text-slate-900">Assign Services</h3>
+            </div>
+            <button onclick="closeAssignServicesSheet()" class="w-7 h-7 rounded-full bg-slate-100 text-slate-500 text-xs font-bold">✕</button>
+          </div>
+        </div>
+        <div id="as-list" class="p-4 overflow-y-auto mobile-scroll flex-1 space-y-3"></div>
+        <div class="p-4 border-t border-slate-200">
+          <button onclick="closeAssignServicesSheet()" class="w-full py-2.5 rounded-xl bg-indigo-600 text-white font-bold text-xs">Done & Save Branch Menu</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- BOTTOM SHEET: ASSIGN BARBERS TO BRANCH                                -->
+    <!-- ===================================================================== -->
+    <div id="sheet-assign-barbers" class="hidden absolute inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] flex flex-col justify-end">
+      <div class="bg-white rounded-t-3xl shadow-2xl border-t border-slate-200 max-h-[85%] flex flex-col animate-sheet">
+        <div class="px-4 pt-2.5 pb-3 border-b border-slate-100">
+          <div class="w-10 h-1 bg-slate-200 rounded-full mx-auto mb-2"></div>
+          <div class="flex items-center justify-between">
+            <div>
+              <span class="text-[10px] font-bold uppercase tracking-wider text-emerald-600">Branch Roster</span>
+              <h3 id="ab-title" class="text-sm font-extrabold text-slate-900">Assign Barbers</h3>
+            </div>
+            <button onclick="closeAssignBarbersSheet()" class="w-7 h-7 rounded-full bg-slate-100 text-slate-500 text-xs font-bold">✕</button>
+          </div>
+          <p class="text-[11px] text-slate-500 mt-0.5">Assigning a barber moves them to this branch for today (1 branch/day limit).</p>
+        </div>
+        <div id="ab-list" class="p-4 overflow-y-auto mobile-scroll flex-1 space-y-2"></div>
+        <div class="p-4 border-t border-slate-200">
+          <button onclick="closeAssignBarbersSheet()" class="w-full py-2.5 rounded-xl bg-emerald-600 text-white font-bold text-xs">Done & Update Roster</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- BOTTOM SHEET: ADD NEW STAFF (BARBER OR RECEPTIONIST + INVITE/PHONE)   -->
+    <!-- ===================================================================== -->
+    <div id="sheet-add-staff" class="hidden absolute inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] flex flex-col justify-end">
+      <div class="bg-white rounded-t-3xl shadow-2xl border-t border-slate-200 p-4 space-y-3 animate-sheet">
+        <div class="w-10 h-1 bg-slate-200 rounded-full mx-auto"></div>
+        <div class="flex items-center justify-between">
+          <h3 class="text-sm font-extrabold text-slate-900">Add Team Member</h3>
+          <button onclick="closeAddStaffSheet()" class="w-7 h-7 rounded-full bg-slate-100 text-slate-500 text-xs font-bold">✕</button>
+        </div>
+
+        <input id="st-name" type="text" placeholder="Full Name (e.g. Kasun Silva)" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none" />
+        <input id="st-phone" type="text" placeholder="Phone Number (e.g. 077 555 1234)" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none" />
+
+        <!-- Role Selector: Barber or Receptionist -->
+        <div>
+          <label class="text-[11px] font-bold text-slate-600 block mb-1">Select Staff Role</label>
+          <div class="grid grid-cols-2 gap-2">
+            <button type="button" onclick="setNewStaffRole('BARBER')" id="st-role-BARBER" class="py-2 rounded-xl border border-indigo-600 bg-indigo-50 text-indigo-700 font-bold text-xs">
+              Barber / Stylist
+            </button>
+            <button type="button" onclick="setNewStaffRole('RECEPTIONIST')" id="st-role-RECEPTIONIST" class="py-2 rounded-xl border border-slate-200 bg-slate-50 text-slate-600 font-semibold text-xs">
+              Receptionist
+            </button>
+          </div>
+        </div>
+
+        <input id="st-specialty" type="text" placeholder="Specialty (e.g. Fade & Beard or Front Desk)" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none" />
+
+        <!-- Smartphone Toggle -->
+        <label class="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-xl p-3 cursor-pointer">
+          <div>
+            <div class="text-xs font-bold text-slate-900">Has Own Smartphone</div>
+            <div id="st-phone-hint" class="text-[10px] text-indigo-600 font-medium">Sends an invite link — staff must accept to join</div>
+          </div>
+          <input id="st-has-phone" type="checkbox" checked onchange="updateAddStaffPhoneHint()" class="w-4 h-4 accent-indigo-600 rounded" />
+        </label>
+
+        <button onclick="confirmAddStaff()" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs">
+          Save & Send Invite
+        </button>
+      </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- BOTTOM SHEET: CREATE NEW BRANCH                                       -->
+    <!-- ===================================================================== -->
+    <div id="sheet-new-branch" class="hidden absolute inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] flex flex-col justify-end">
+      <div class="bg-white rounded-t-3xl shadow-2xl border-t border-slate-200 p-4 space-y-3 animate-sheet">
+        <div class="w-10 h-1 bg-slate-200 rounded-full mx-auto"></div>
+        <div class="flex items-center justify-between">
+          <h3 class="text-sm font-extrabold text-slate-900">Create New Salon Branch</h3>
+          <button onclick="closeNewBranchSheet()" class="w-7 h-7 rounded-full bg-slate-100 text-slate-500 text-xs font-bold">✕</button>
+        </div>
+        <input id="nb-name" type="text" placeholder="Branch Name (e.g. Velvet Blade — Wattala)" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900" />
+        <input id="nb-area" type="text" placeholder="Location / Address (e.g. Negombo Road, Wattala)" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900" />
+        <textarea id="nb-desc" rows="2" placeholder="Branch description..." class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900"></textarea>
+        <div>
+          <label class="text-[11px] font-bold text-slate-600 block mb-1">Target Audience</label>
+          <div class="grid grid-cols-3 gap-2">
+            <button type="button" onclick="setNewBranchAud('MENS')" data-nba="MENS" class="nba-btn py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">Men's</button>
+            <button type="button" onclick="setNewBranchAud('LADIES')" data-nba="LADIES" class="nba-btn py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">Ladies'</button>
+            <button type="button" onclick="setNewBranchAud('BOTH')" data-nba="BOTH" class="nba-btn py-2 rounded-xl border border-indigo-600 bg-indigo-50 text-xs font-bold text-indigo-700">Unisex</button>
+          </div>
+        </div>
+        <button onclick="confirmCreateBranch()" class="w-full py-2.5 rounded-xl bg-indigo-600 text-white font-bold text-xs">Create Branch</button>
+      </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- BOTTOM SHEET: ADD WALK-IN CUSTOMER (OWNER / RECEPTIONIST / BARBER)    -->
+    <!-- ===================================================================== -->
+    <div id="sheet-walkin" class="hidden absolute inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] flex flex-col justify-end">
+      <div class="bg-white rounded-t-3xl shadow-2xl border-t border-slate-200 p-4 space-y-3 animate-sheet">
+        <div class="w-10 h-1 bg-slate-200 rounded-full mx-auto"></div>
+        <div class="flex items-center justify-between">
+          <div>
+            <span class="text-[10px] font-bold uppercase tracking-wider text-emerald-600">Walk-In Registration</span>
+            <h3 class="text-sm font-extrabold text-slate-900">Add Walk-In Customer</h3>
+          </div>
+          <button onclick="closeWalkInSheet()" class="w-7 h-7 rounded-full bg-slate-100 text-slate-500 text-xs font-bold">✕</button>
+        </div>
+
+        <input id="wi-cust-name" type="text" placeholder="Customer Name (e.g. Nuwan Fernando)" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900" />
+
+        <!-- Barber Selection (Hidden/Locked if Barber adds walk-in for themselves) -->
+        <div id="wi-barber-wrapper">
+          <label class="text-[11px] font-bold text-slate-600 block mb-1">Assign Barber</label>
+          <div id="wi-barber-pills" class="flex flex-wrap gap-1.5"></div>
+        </div>
+
+        <div>
+          <label class="text-[11px] font-bold text-slate-600 block mb-1">Select Service</label>
+          <div id="wi-service-pills" class="space-y-1.5 max-h-40 overflow-y-auto mobile-scroll"></div>
+        </div>
+
+        <button onclick="confirmAddWalkIn()" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs">
+          + Add Walk-In to Schedule
+        </button>
+      </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- BOTTOM SHEET: COMPLETE WORK & PAYMENT (NO TIP FIELD!)                 -->
+    <!-- ===================================================================== -->
+    <div id="sheet-complete-work" class="hidden absolute inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] flex flex-col justify-end">
+      <div class="bg-white rounded-t-3xl shadow-2xl border-t border-slate-200 p-4 space-y-3.5 animate-sheet">
+        <div class="w-10 h-1 bg-slate-200 rounded-full mx-auto"></div>
+        <div class="flex items-center justify-between">
+          <div>
+            <span class="text-[10px] font-bold uppercase tracking-wider text-emerald-600">Complete Service</span>
+            <h3 id="cw-cust-name" class="text-sm font-extrabold text-slate-900">Customer Name</h3>
+          </div>
+          <button onclick="closeCompleteWorkSheet()" class="w-7 h-7 rounded-full bg-slate-100 text-slate-500 text-xs font-bold">✕</button>
+        </div>
+
+        <div class="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-1.5 text-xs">
+          <div class="flex justify-between">
+            <span class="text-slate-500">Barber:</span>
+            <span id="cw-barber-name" class="font-bold text-slate-900"></span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-slate-500">Services:</span>
+            <span id="cw-services" class="font-semibold text-slate-700 text-right max-w-[65%]"></span>
+          </div>
+        </div>
+
+        <div>
+          <label class="text-[11px] font-bold text-slate-600 block mb-1">Final Service Amount (Rs.)</label>
+          <input id="cw-amount" type="number" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-sm font-extrabold text-slate-900" />
+        </div>
+
+        <div>
+          <label class="text-[11px] font-bold text-slate-600 block mb-1.5">Payment Method</label>
+          <div class="grid grid-cols-3 gap-2">
+            <button type="button" onclick="setCwPayment('CASH')" data-cwpay="CASH" class="cwpay-btn py-2.5 rounded-xl border border-emerald-600 bg-emerald-50 text-emerald-700 font-bold text-xs">Cash</button>
+            <button type="button" onclick="setCwPayment('CARD')" data-cwpay="CARD" class="cwpay-btn py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-600 font-semibold text-xs">Card</button>
+            <button type="button" onclick="setCwPayment('TRANSFER')" data-cwpay="TRANSFER" class="cwpay-btn py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-600 font-semibold text-xs">Transfer</button>
+          </div>
+        </div>
+
+        <button onclick="confirmCompleteWork()" class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-sm">
+          ✓ Complete Booking & Collect Payment
+        </button>
+      </div>
+    </div>
+
+    <!-- Toast Notification -->
+    <div id="toast-box" class="hidden absolute bottom-20 left-4 right-4 z-50 bg-slate-900 text-white text-xs font-semibold px-3.5 py-2.5 rounded-2xl shadow-xl flex items-center gap-2">
+      <span class="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>
+      <span id="toast-msg" class="truncate">Done</span>
+    </div>
+
+  </div>
+
+  <script>
+    // =========================================================================
+    // APPLICATION DATA & STATE
+    // =========================================================================
+    const state = {
+      role: 'customer', // 'customer' | 'owner' | 'receptionist' | 'barber'
+      customerTab: 'explore', // 'explore' | 'bookings' | 'profile'
+      custAudience: 'ALL',
+      custBookingTab: 'UPCOMING',
+
+      ownerTab: 'dashboard', // 'dashboard' | 'desk' | 'branches' | 'catalog' | 'profile'
+      ownerCatalogSub: 'CATALOG', // 'CATALOG' | 'TEAM'
+      ownerDashBranchId: 'ALL', // 'ALL' or branchId
+      ownerDashDateKey: 'TODAY',
+      ownerDashDateLabel: 'Today',
+      ownerDeskBranchId: 'br-1', // Specific branch (never ALL)
+
+      receptionistBranchId: 'br-1', // Locked branch for Receptionist
+      loggedInBarberId: 'st-1', // Amal Perera
+
+      categories: [
+        { id: 'cat-1', name: 'Hair' },
+        { id: 'cat-2', name: 'Beard' },
+        { id: 'cat-3', name: 'Massage' },
+        { id: 'cat-4', name: 'Packages' }
+      ],
+
+      masterServices: [
+        {
+          id: 'srv-1',
+          categoryId: 'cat-1',
+          name: 'Skin Fade & Precision Cut',
+          price: 1500,
+          duration: 30,
+          imgGradient: 'from-indigo-500 to-blue-600',
+          imgLabel: 'Haircut Style'
+        },
+        {
+          id: 'srv-2',
+          categoryId: 'cat-1',
+          name: 'Ladies Layer Cut & Blow Dry',
+          price: 2800,
+          duration: 45,
+          imgGradient: 'from-pink-500 to-rose-600',
+          imgLabel: 'Blow Dry'
+        },
+        {
+          id: 'srv-3',
+          categoryId: 'cat-2',
+          name: 'Royal Hot Towel Beard Sculpt',
+          price: 850,
+          duration: 20,
+          imgGradient: 'from-amber-500 to-orange-600',
+          imgLabel: 'Beard Trim'
+        },
+        {
+          id: 'srv-4',
+          categoryId: 'cat-3',
+          name: 'Ayurvedic Head & Neck Massage',
+          price: 1600,
+          duration: 25,
+          imgGradient: 'from-emerald-500 to-teal-600',
+          imgLabel: 'Head Spa'
+        },
+        {
+          id: 'srv-5',
+          categoryId: 'cat-4',
+          name: 'Executive Grooming Package (Hair + Beard + Massage)',
+          price: 3500,
+          duration: 65,
+          imgGradient: 'from-violet-600 to-purple-700',
+          imgLabel: 'VIP Combo'
+        }
+      ],
+
+      // Staff Pool (Barbers & Receptionists, 1 branch per day max)
+      staff: [
+        {
+          id: 'st-1',
+          name: 'Amal Perera',
+          phone: '077 000 0300',
+          role: 'BARBER',
+          specialty: 'Master Fade & Beard Artist',
+          hasSmartphone: true,
+          inviteStatus: 'ACCEPTED', // 'ACCEPTED' | 'PENDING' | 'NO_PHONE'
+          assignedBranchId: 'br-1',
+          isFavorite: true
+        },
+        {
+          id: 'st-2',
+          name: 'Saman Kumara',
+          phone: '071 222 3344',
+          role: 'BARBER',
+          specialty: 'Classic Cut & Head Massage',
+          hasSmartphone: false,
+          inviteStatus: 'NO_PHONE',
+          assignedBranchId: 'br-1',
+          isFavorite: true
+        },
+        {
+          id: 'st-3',
+          name: 'Nethmi Fernando',
+          phone: '076 888 9900',
+          role: 'BARBER',
+          specialty: 'Ladies Hair & Bridal Styling',
+          hasSmartphone: true,
+          inviteStatus: 'ACCEPTED',
+          assignedBranchId: 'br-3',
+          isFavorite: false
+        },
+        {
+          id: 'st-4',
+          name: 'Tharindu Silva',
+          phone: '',
+          role: 'BARBER',
+          specialty: 'Scissor Cut & Beard Care',
+          hasSmartphone: false,
+          inviteStatus: 'NO_PHONE',
+          assignedBranchId: 'br-2',
+          isFavorite: false
+        },
+        {
+          id: 'st-5',
+          name: 'Samanthi De Silva',
+          phone: '077 000 0400',
+          role: 'RECEPTIONIST',
+          specialty: 'Front Desk & Bookings',
+          hasSmartphone: true,
+          inviteStatus: 'ACCEPTED',
+          assignedBranchId: 'br-1',
+          isFavorite: false
+        }
+      ],
+
+      branches: [
+        {
+          id: 'br-1',
+          groupName: 'Velvet Blade',
+          name: 'Velvet Blade — Colombo 03',
+          area: 'No. 42, Galle Road, Colombo 03',
+          audience: 'BOTH', // 'MENS' | 'LADIES' | 'BOTH'
+          isOpenToday: true,
+          openHours: 'Mon – Sun • 9:00 AM – 8:30 PM',
+          rating: 4.9,
+          isFavorite: true,
+          description: 'Flagship unisex grooming studio in Colombo 03 featuring private styling suites, hot-towel beard rituals, and relaxing Ayurvedic head spa treatments.',
+          coverGradient: 'from-slate-800 via-indigo-900 to-slate-900',
+          galleryGradients: [
+            { title: 'Main Styling Lounge', grad: 'from-indigo-600 to-slate-800' },
+            { title: 'VIP Beard Station', grad: 'from-amber-600 to-stone-800' },
+            { title: 'Head Massage Suite', grad: 'from-emerald-600 to-teal-900' }
+          ],
+          assignedServiceIds: ['srv-1', 'srv-2', 'srv-3', 'srv-4', 'srv-5']
+        },
+        {
+          id: 'br-2',
+          groupName: 'Velvet Blade',
+          name: 'Velvet Blade — Kandy',
+          area: 'No. 118, Peradeniya Road, Kandy',
+          audience: 'MENS',
+          isOpenToday: true,
+          openHours: 'Tue – Sun • 9:30 AM – 8:00 PM',
+          rating: 4.8,
+          isFavorite: false,
+          description: 'Dedicated men’s barbershop in Kandy specializing in precision skin fades, classic scissor work, and traditional hot-towel shaves.',
+          coverGradient: 'from-sky-900 via-slate-800 to-zinc-900',
+          galleryGradients: [
+            { title: 'Kandy Barbershop Floor', grad: 'from-sky-600 to-slate-800' },
+            { title: 'Classic Chair Zone', grad: 'from-slate-600 to-zinc-900' }
+          ],
+          assignedServiceIds: ['srv-1', 'srv-3', 'srv-4', 'srv-5']
+        },
+        {
+          id: 'br-3',
+          groupName: 'Velvet Blade',
+          name: 'Velvet Blade — Negombo',
+          area: 'No. 19, Lewis Place, Negombo',
+          audience: 'LADIES',
+          isOpenToday: false, // Closed Today example!
+          openHours: 'Wed – Mon • 9:00 AM – 7:30 PM',
+          rating: 4.9,
+          isFavorite: true,
+          description: 'Exclusive ladies’ hair & wellness sanctuary in Negombo offering precision cuts, blow-dry styling, keratin treatments, and rejuvenating head massages.',
+          coverGradient: 'from-rose-900 via-pink-800 to-purple-950',
+          galleryGradients: [
+            { title: 'Ladies Styling Studio', grad: 'from-pink-500 to-rose-800' },
+            { title: 'Bridal & Spa Room', grad: 'from-purple-600 to-indigo-900' }
+          ],
+          assignedServiceIds: ['srv-2', 'srv-4']
+        }
+      ],
+
+      bookings: [
+        {
+          id: 'bk-101',
+          branchId: 'br-1',
+          barberId: 'st-2', // Saman Kumara (No Smartphone)
+          customerName: 'Kavindu Silva',
+          dateKey: 'TODAY',
+          dateLabel: 'Today',
+          timeSlot: '3:30 PM',
+          serviceNames: ['Skin Fade & Precision Cut', 'Royal Hot Towel Beard Sculpt'],
+          amount: 2350,
+          duration: 50,
+          status: 'IN_CHAIR', // 'UPCOMING' | 'IN_CHAIR' | 'COMPLETED' | 'CANCELLED'
+          paymentMethod: null,
+          isWalkIn: false
+        },
+        {
+          id: 'bk-102',
+          branchId: 'br-1',
+          barberId: 'st-1', // Amal Perera
+          customerName: 'Nimal Perera',
+          dateKey: 'TODAY',
+          dateLabel: 'Today',
+          timeSlot: '4:30 PM',
+          serviceNames: ['Executive Grooming Package (Hair + Beard + Massage)'],
+          amount: 3500,
+          duration: 65,
+          status: 'UPCOMING',
+          paymentMethod: null,
+          isWalkIn: false
+        },
+        {
+          id: 'bk-103',
+          branchId: 'br-1',
+          barberId: 'st-2', // Saman Kumara
+          customerName: 'Roshan Mendis',
+          dateKey: 'TODAY',
+          dateLabel: 'Today',
+          timeSlot: '5:00 PM',
+          serviceNames: ['Ayurvedic Head & Neck Massage'],
+          amount: 1600,
+          duration: 25,
+          status: 'UPCOMING',
+          paymentMethod: null,
+          isWalkIn: true
+        },
+        {
+          id: 'bk-104',
+          branchId: 'br-1',
+          barberId: 'st-1',
+          customerName: 'Dinesh Jayawardena',
+          dateKey: 'TODAY',
+          dateLabel: 'Today',
+          timeSlot: '11:30 AM',
+          serviceNames: ['Skin Fade & Precision Cut'],
+          amount: 1500,
+          duration: 30,
+          status: 'COMPLETED',
+          paymentMethod: 'CASH',
+          isWalkIn: false
+        },
+        {
+          id: 'bk-105',
+          branchId: 'br-2',
+          barberId: 'st-4',
+          customerName: 'Charith Bandara',
+          dateKey: 'TODAY',
+          dateLabel: 'Today',
+          timeSlot: '1:00 PM',
+          serviceNames: ['Executive Grooming Package (Hair + Beard + Massage)'],
+          amount: 3500,
+          duration: 65,
+          status: 'COMPLETED',
+          paymentMethod: 'CARD',
+          isWalkIn: false
+        },
+        {
+          id: 'bk-106',
+          branchId: 'br-1',
+          barberId: 'st-1',
+          customerName: 'Nimal Perera',
+          dateKey: 'WEEK',
+          dateLabel: 'Nov 19',
+          timeSlot: '2:00 PM',
+          serviceNames: ['Skin Fade & Precision Cut', 'Royal Hot Towel Beard Sculpt'],
+          amount: 2350,
+          duration: 50,
+          status: 'COMPLETED',
+          paymentMethod: 'TRANSFER',
+          isWalkIn: false
+        }
+      ],
+
+      recentActivities: [
+        { id: 'act-1', text: 'Completed Skin Fade (Rs. 1,500 • Cash) for Dinesh Jayawardena', branch: 'Colombo 03', time: '18m ago', icon: 'check-circle-2', color: 'text-emerald-600' },
+        { id: 'act-2', text: 'Walk-in added for Saman Kumara (Desk Managed) at 5:00 PM', branch: 'Colombo 03', time: '42m ago', icon: 'user-plus', color: 'text-indigo-600' },
+        { id: 'act-3', text: 'Branch status set to Closed Today', branch: 'Negombo', time: '2h ago', icon: 'store', color: 'text-amber-600' }
+      ],
+
+      // Full-screen Customer Booking State
+      bookingFlow: {
+        branchId: 'br-1',
+        step: 1,
+        barberId: 'ANY',
+        activeCatId: 'cat-1',
+        selectedServiceIds: [],
+        dateLabel: 'Today, Nov 23',
+        timeSlot: '4:00 PM'
+      },
+
+      // Active Modals/Sheets Context
+      ownerDetailBranchId: 'br-1',
+      assignTargetBranchId: 'br-1',
+      newStaffRole: 'BARBER',
+      newBranchAud: 'BOTH',
+      walkInContext: {
+        role: 'owner',
+        branchId: 'br-1',
+        barberId: 'st-1',
+        serviceId: 'srv-1'
+      },
+      completingBookingId: null,
+      cwPayment: 'CASH'
+    };
+
+    // =========================================================================
+    // HELPERS
+    // =========================================================================
+    function refreshIcons() {
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function showToast(msg) {
+      const box = document.getElementById('toast-box');
+      document.getElementById('toast-msg').textContent = msg;
+      box.classList.remove('hidden');
+      clearTimeout(window._tTimer);
+      window._tTimer = setTimeout(() => box.classList.add('hidden'), 2600);
+    }
+
+    function audiencePill(aud) {
+      if (aud === 'MENS') return `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200">Men's</span>`;
+      if (aud === 'LADIES') return `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-pink-50 text-pink-700 border border-pink-200">Ladies'</span>`;
+      return `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">Unisex</span>`;
+    }
+
+    // =========================================================================
+    // TOP ROLE SWITCHER (4 ROLES)
+    // =========================================================================
+    function switchRole(role) {
+      state.role = role;
+
+      ['customer', 'owner', 'receptionist', 'barber'].forEach(r => {
+        const btn = document.getElementById(`role-btn-${r}`);
+        btn.className = r === role
+          ? 'flex-1 py-1.5 px-2 rounded-xl text-[11px] font-bold transition bg-indigo-600 text-white shadow-xs'
+          : 'flex-1 py-1.5 px-2 rounded-xl text-[11px] font-semibold transition text-slate-600 hover:bg-slate-100';
+      });
+
+      document.getElementById('mode-customer').classList.toggle('hidden', role !== 'customer');
+      document.getElementById('mode-owner').classList.toggle('hidden', role !== 'owner');
+      document.getElementById('mode-receptionist').classList.toggle('hidden', role !== 'receptionist');
+      document.getElementById('mode-barber').classList.toggle('hidden', role !== 'barber');
+
+      document.getElementById('bnav-customer').classList.toggle('hidden', role !== 'customer');
+      document.getElementById('bnav-owner').classList.toggle('hidden', role !== 'owner');
+      document.getElementById('bnav-receptionist').classList.toggle('hidden', role !== 'receptionist');
+      document.getElementById('bnav-barber').classList.toggle('hidden', role !== 'barber');
+
+      // Close any full-screen overlays when switching roles
+      document.getElementById('fullscreen-salon-booking').classList.add('hidden');
+      document.getElementById('fullscreen-salon-portfolio').classList.add('hidden');
+      document.getElementById('fullscreen-owner-branch-detail').classList.add('hidden');
+
+      const rightSlot = document.getElementById('header-right-slot');
+      rightSlot.innerHTML = '';
+
+      if (role === 'customer') {
+        document.getElementById('header-title').textContent = 'BarberQ';
+        document.getElementById('header-badge').textContent = 'Customer';
+        document.getElementById('header-subtitle').textContent = 'Ayubowan, Nimal Perera';
+        switchCustomerTab(state.customerTab);
+      } else if (role === 'owner') {
+        document.getElementById('header-title').textContent = 'Velvet Blade';
+        document.getElementById('header-badge').textContent = 'Owner';
+        document.getElementById('header-subtitle').textContent = 'Kasun Jayasuriya';
+        switchOwnerTab(state.ownerTab);
+      } else if (role === 'receptionist') {
+        const br = state.branches.find(b => b.id === state.receptionistBranchId) || state.branches[0];
+        document.getElementById('header-title').textContent = 'Reception Desk';
+        document.getElementById('header-badge').textContent = 'Receptionist';
+        document.getElementById('header-subtitle').textContent = `${br.name}`;
+        document.getElementById('rec-nav-branch-name').textContent = br.name.replace('Velvet Blade — ', '');
+        renderReceptionistDesk();
+      } else if (role === 'barber') {
+        const barber = state.staff.find(s => s.id === state.loggedInBarberId);
+        const br = state.branches.find(b => b.id === barber?.assignedBranchId);
+        document.getElementById('header-title').textContent = barber ? barber.name : 'Barber';
+        document.getElementById('header-badge').textContent = 'Barber';
+        document.getElementById('header-subtitle').textContent = br ? br.name : 'Unassigned';
+        renderBarberWorkspace();
+      }
+
+      refreshIcons();
+    }
+
+    // =========================================================================
+    // 1. CUSTOMER MODE LOGIC
+    // =========================================================================
+    function switchCustomerTab(tab) {
+      state.customerTab = tab;
+      document.getElementById('cust-screen-favorites').classList.add('hidden');
+      ['explore', 'bookings', 'profile'].forEach(t => {
+        document.getElementById(`cust-screen-${t}`).classList.toggle('hidden', t !== tab);
+        const nav = document.getElementById(`cnav-${t}`);
+        nav.className = t === tab
+          ? 'flex flex-col items-center justify-center py-1 text-indigo-600'
+          : 'flex flex-col items-center justify-center py-1 text-slate-400';
+      });
+
+      if (tab === 'explore') renderCustomerExplore();
+      if (tab === 'bookings') renderCustomerBookings();
+      if (tab === 'profile') renderCustomerProfile();
+      refreshIcons();
+    }
+
+    function setCustAudience(aud) {
+      state.custAudience = aud;
+      document.querySelectorAll('.caud-pill').forEach(btn => {
+        btn.className = btn.dataset.caud === aud
+          ? 'caud-pill px-3.5 py-1.5 rounded-xl text-xs font-bold bg-slate-900 text-white shrink-0 transition'
+          : 'caud-pill px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-white text-slate-600 border border-slate-200 shrink-0 transition';
+      });
+      renderCustomerExplore();
+    }
+
+    function toggleSalonFav(branchId, e) {
+      if (e) e.stopPropagation();
+      const br = state.branches.find(b => b.id === branchId);
+      if (!br) return;
+      br.isFavorite = !br.isFavorite;
+      renderCustomerExplore();
+      renderCustomerProfile();
+      if (!document.getElementById('cust-screen-favorites').classList.contains('hidden')) {
+        renderFavoritesScreen();
+      }
+      showToast(br.isFavorite ? `♥ Added ${br.name} to Favorites` : 'Removed from Favorites');
+    }
+
+    function toggleBarberFav(barberId, e) {
+      if (e) e.stopPropagation();
+      const bar = state.staff.find(s => s.id === barberId);
+      if (!bar) return;
+      bar.isFavorite = !bar.isFavorite;
+      renderCustomerProfile();
+      if (!document.getElementById('cust-screen-favorites').classList.contains('hidden')) {
+        renderFavoritesScreen();
+      }
+      if (!document.getElementById('fullscreen-salon-booking').classList.contains('hidden')) {
+        renderFullBookingBarbers();
+      }
+      if (!document.getElementById('fullscreen-salon-portfolio').classList.contains('hidden')) {
+        renderPortfolioContent();
+      }
+      showToast(bar.isFavorite ? `♥ ${bar.name} added to Favorites` : 'Removed from Favorite Barbers');
+    }
+
+    function renderCustomerExplore() {
+      // Next upcoming booking card
+      const nextBk = state.bookings.find(b => b.customerName === 'Nimal Perera' && (b.status === 'UPCOMING' || b.status === 'IN_CHAIR'));
+      const bannerEl = document.getElementById('cust-next-banner');
+      if (nextBk) {
+        const br = state.branches.find(b => b.id === nextBk.branchId);
+        const bar = state.staff.find(s => s.id === nextBk.barberId);
+        bannerEl.innerHTML = `
+          <div class="bg-gradient-to-r from-indigo-600 to-indigo-700 rounded-2xl p-3.5 text-white shadow-sm">
+            <div class="flex items-center justify-between">
+              <span class="text-[10px] font-bold uppercase tracking-wider text-indigo-200">Next Scheduled Slot</span>
+              <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white/15">${nextBk.dateLabel} • ${nextBk.timeSlot}</span>
+            </div>
+            <div class="text-sm font-extrabold mt-1">${br ? br.name : 'Salon'}</div>
+            <div class="text-[11px] text-indigo-100 mt-0.5 flex items-center justify-between">
+              <span>Barber: ${bar ? bar.name : 'Any Barber'}</span>
+              <button onclick="switchCustomerTab('bookings')" class="px-2.5 py-1 rounded-lg bg-white text-indigo-700 font-bold text-[10px]">Manage</button>
+            </div>
+          </div>
+        `;
+      } else {
+        bannerEl.innerHTML = '';
+      }
+
+      const q = document.getElementById('cust-search').value.trim().toLowerCase();
+      const filtered = state.branches.filter(br => {
+        const matchAud = state.custAudience === 'ALL' || br.audience === state.custAudience;
+        const matchQ = !q || br.name.toLowerCase().includes(q) || br.area.toLowerCase().includes(q);
+        return matchAud && matchQ;
+      });
+
+      document.getElementById('cust-salon-count').textContent = `${filtered.length} Branch${filtered.length === 1 ? '' : 'es'}`;
+
+      const container = document.getElementById('cust-salon-cards');
+      if (filtered.length === 0) {
+        container.innerHTML = `<div class="bg-white border border-slate-200 rounded-2xl p-6 text-center text-xs text-slate-500">No salons found matching your filter.</div>`;
+        return;
+      }
+
+      container.innerHTML = filtered.map(br => {
+        const branchBarbers = state.staff.filter(s => s.role === 'BARBER' && s.assignedBranchId === br.id);
+        const branchServices = state.masterServices.filter(s => br.assignedServiceIds.includes(s.id));
+
+        return `
+          <div onclick="openFullScreenSalonBooking('${br.id}')" class="cursor-pointer bg-white border border-slate-200 rounded-3xl overflow-hidden shadow-2xs hover:shadow-md transition active:scale-[0.99]">
+            <!-- Main Cover Photo Header -->
+            <div class="relative h-36 bg-gradient-to-br ${br.coverGradient} p-3.5 flex flex-col justify-between">
+              <!-- Decorative salon architectural lines -->
+              <div class="absolute inset-0 opacity-20 bg-[radial-gradient(circle_at_top_right,_var(--tw-gradient-stops))] from-white via-transparent to-transparent"></div>
+
+              <div class="relative z-10 flex items-center justify-between">
+                <div class="flex items-center gap-1.5">
+                  ${audiencePill(br.audience)}
+                  <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${br.isOpenToday ? 'bg-emerald-500 text-white' : 'bg-rose-500 text-white'}">
+                    ${br.isOpenToday ? 'Open Today' : 'Closed Today'}
+                  </span>
+                </div>
+
+                <button onclick="toggleSalonFav('${br.id}', event)" class="w-8 h-8 rounded-full bg-white/90 backdrop-blur flex items-center justify-center shadow-xs ${br.isFavorite ? 'text-rose-500' : 'text-slate-400'}">
+                  <i data-lucide="heart" class="w-4 h-4 ${br.isFavorite ? 'fill-rose-500' : ''}"></i>
+                </button>
+              </div>
+
+              <div class="relative z-10 text-white">
+                <div class="flex items-center justify-between">
+                  <h3 class="text-sm font-extrabold tracking-tight">${br.name}</h3>
+                  <span class="text-xs font-extrabold text-amber-300">★ ${br.rating}</span>
+                </div>
+                <p class="text-[11px] text-slate-200 truncate">${br.area}</p>
+              </div>
+            </div>
+
+            <!-- Card Footer: Barbers Avatars Preview + Book CTA -->
+            <div class="p-3.5 flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <div class="flex -space-x-2 shrink-0">
+                  ${branchBarbers.slice(0, 3).map(b => `
+                    <div class="w-7 h-7 rounded-full bg-indigo-100 border-2 border-white text-indigo-700 font-extrabold text-[10px] flex items-center justify-center" title="${b.name}">
+                      ${b.name.charAt(0)}
+                    </div>
+                  `).join('')}
+                </div>
+                <div class="text-[11px] text-slate-500 truncate">
+                  <span class="font-bold text-slate-800">${branchBarbers.length} Barbers</span> • ${branchServices.length} Services
+                </div>
+              </div>
+
+              <span class="px-3 py-1.5 rounded-xl bg-indigo-600 text-white font-bold text-[11px] shrink-0">
+                Book Slot →
+              </span>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      refreshIcons();
+    }
+
+    function setCustBookingTab(tab) {
+      state.custBookingTab = tab;
+      document.getElementById('cbk-tab-UPCOMING').className = tab === 'UPCOMING'
+        ? 'px-3 py-1 rounded-lg text-[11px] font-bold bg-white text-slate-900 shadow-2xs'
+        : 'px-3 py-1 rounded-lg text-[11px] font-semibold text-slate-600';
+      document.getElementById('cbk-tab-PAST').className = tab === 'PAST'
+        ? 'px-3 py-1 rounded-lg text-[11px] font-bold bg-white text-slate-900 shadow-2xs'
+        : 'px-3 py-1 rounded-lg text-[11px] font-semibold text-slate-600';
+      renderCustomerBookings();
+    }
+
+    function renderCustomerBookings() {
+      const list = state.bookings.filter(b => b.customerName === 'Nimal Perera' && (
+        state.custBookingTab === 'UPCOMING'
+          ? (b.status === 'UPCOMING' || b.status === 'IN_CHAIR')
+          : (b.status === 'COMPLETED' || b.status === 'CANCELLED')
+      ));
+
+      const container = document.getElementById('cust-bookings-list');
+      if (list.length === 0) {
+        container.innerHTML = `<div class="bg-white border border-slate-200 rounded-2xl p-6 text-center text-xs text-slate-500">No ${state.custBookingTab.toLowerCase()} bookings found.</div>`;
+        return;
+      }
+
+      container.innerHTML = list.map(b => {
+        const br = state.branches.find(x => x.id === b.branchId);
+        const bar = state.staff.find(x => x.id === b.barberId);
+        const canModify = b.status === 'UPCOMING';
+
+        return `
+          <div class="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2.5 shadow-2xs">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-extrabold text-indigo-600">${b.dateLabel} • ${b.timeSlot}</span>
+              <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${b.status === 'COMPLETED' ? 'bg-slate-100 text-slate-600' : b.status === 'CANCELLED' ? 'bg-rose-50 text-rose-600' : 'bg-emerald-50 text-emerald-700'}">
+                ${b.status}
+              </span>
+            </div>
+            <div>
+              <div class="text-sm font-extrabold text-slate-900">${br ? br.name : 'Salon'}</div>
+              <div class="text-[11px] text-slate-500">Barber: ${bar ? bar.name : 'Assigned Barber'}</div>
+            </div>
+            <div class="bg-slate-50 border border-slate-100 rounded-xl px-3 py-2 text-[11px] text-slate-700">
+              ${b.serviceNames.join(' + ')}
+            </div>
+            <div class="flex items-center justify-between pt-1">
+              <span class="text-xs font-extrabold text-slate-900">Rs. ${b.amount.toLocaleString()}</span>
+              ${canModify ? `
+                <div class="flex gap-1.5">
+                  <button onclick="rescheduleBooking('${b.id}')" class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-bold text-[11px]">Reschedule</button>
+                  <button onclick="cancelBooking('${b.id}')" class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-600 font-bold text-[11px]">Cancel</button>
+                </div>
+              ` : ''}
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function cancelBooking(id) {
+      const bk = state.bookings.find(b => b.id === id);
+      if (bk) bk.status = 'CANCELLED';
+      renderCustomerBookings();
+      showToast('Booking cancelled');
+    }
+
+    function rescheduleBooking(id) {
+      const bk = state.bookings.find(b => b.id === id);
+      if (bk) bk.timeSlot = bk.timeSlot === '4:30 PM' ? '5:30 PM' : '4:30 PM';
+      renderCustomerBookings();
+      showToast(`Rescheduled to ${bk.timeSlot}`);
+    }
+
+    function renderCustomerProfile() {
+      const favSalons = state.branches.filter(b => b.isFavorite).length;
+      const favBarbers = state.staff.filter(s => s.role === 'BARBER' && s.isFavorite).length;
+      document.getElementById('profile-fav-summary').textContent = `${favSalons} Favorite Salon${favSalons === 1 ? '' : 's'} • ${favBarbers} Favorite Barber${favBarbers === 1 ? '' : 's'}`;
+    }
+
+    function openCustomerFavoritesScreen() {
+      document.getElementById('cust-screen-profile').classList.add('hidden');
+      document.getElementById('cust-screen-favorites').classList.remove('hidden');
+      renderFavoritesScreen();
+      refreshIcons();
+    }
+
+    function closeCustomerFavoritesScreen() {
+      document.getElementById('cust-screen-favorites').classList.add('hidden');
+      document.getElementById('cust-screen-profile').classList.remove('hidden');
+      renderCustomerProfile();
+    }
+
+    function renderFavoritesScreen() {
+      const favSalons = state.branches.filter(b => b.isFavorite);
+      const favBarbers = state.staff.filter(s => s.role === 'BARBER' && s.isFavorite);
+
+      document.getElementById('fav-salons-container').innerHTML = favSalons.length === 0
+        ? `<div class="bg-white border border-slate-200 rounded-2xl p-4 text-center text-xs text-slate-500">No favorite salons saved yet.</div>`
+        : favSalons.map(br => `
+          <div class="bg-white border border-slate-200 rounded-2xl p-3 flex items-center justify-between gap-2 shadow-2xs">
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5">
+                <span class="text-xs font-extrabold text-slate-900 truncate">${br.name}</span>
+                ${audiencePill(br.audience)}
+              </div>
+              <div class="text-[11px] text-slate-500 truncate mt-0.5">${br.area}</div>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button onclick="toggleSalonFav('${br.id}', event)" class="w-8 h-8 rounded-xl bg-rose-50 text-rose-500 flex items-center justify-center">
+                <i data-lucide="heart" class="w-4 h-4 fill-rose-500"></i>
+              </button>
+              <button onclick="openFullScreenSalonBooking('${br.id}')" class="px-3 py-1.5 rounded-xl bg-indigo-600 text-white font-bold text-[11px]">Book</button>
+            </div>
+          </div>
+        `).join('');
+
+      document.getElementById('fav-barbers-container').innerHTML = favBarbers.length === 0
+        ? `<div class="bg-white border border-slate-200 rounded-2xl p-4 text-center text-xs text-slate-500">No favorite barbers saved yet.</div>`
+        : favBarbers.map(bar => {
+          const br = state.branches.find(b => b.id === bar.assignedBranchId);
+          return `
+            <div class="bg-white border border-slate-200 rounded-2xl p-3 flex items-center justify-between gap-2 shadow-2xs">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <div class="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-700 font-extrabold text-xs flex items-center justify-center shrink-0">${bar.name.charAt(0)}</div>
+                <div class="min-w-0">
+                  <div class="text-xs font-extrabold text-slate-900 truncate">${bar.name}</div>
+                  <div class="text-[10px] text-slate-500 truncate">${bar.specialty}</div>
+                  <div class="text-[10px] font-bold text-indigo-600 truncate">${br ? br.name : 'Unassigned'}</div>
+                </div>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button onclick="toggleBarberFav('${bar.id}', event)" class="w-8 h-8 rounded-xl bg-rose-50 text-rose-500 flex items-center justify-center">
+                  <i data-lucide="heart" class="w-4 h-4 fill-rose-500"></i>
+                </button>
+                ${br ? `<button onclick="openFullScreenSalonBooking('${br.id}', '${bar.id}')" class="px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-bold text-[11px]">Book</button>` : ''}
+              </div>
+            </div>
+          `;
+        }).join('');
+
+      refreshIcons();
+    }
+
+    // =========================================================================
+    // FULL-SCREEN SALON BOOKING & PORTFOLIO FLOW (CUSTOMER)
+    // =========================================================================
+    function openFullScreenSalonBooking(branchId, preselectedBarberId = 'ANY') {
+      const br = state.branches.find(b => b.id === branchId);
+      if (!br) return;
+
+      const branchServices = state.masterServices.filter(s => br.assignedServiceIds.includes(s.id));
+      state.bookingFlow = {
+        branchId: br.id,
+        step: 1,
+        barberId: preselectedBarberId,
+        activeCatId: branchServices[0]?.categoryId || 'cat-1',
+        selectedServiceIds: branchServices.length > 0 ? [branchServices[0].id] : [],
+        dateLabel: 'Today, Nov 23',
+        timeSlot: '4:00 PM'
+      };
+
+      // Hero visuals
+      document.getElementById('fsb-hero-art').className = `absolute inset-0 bg-gradient-to-br ${br.coverGradient}`;
+      document.getElementById('fsb-title').textContent = br.name;
+      document.getElementById('fsb-subtitle').textContent = br.area;
+      document.getElementById('fsb-aud-badge').textContent = br.audience === 'MENS' ? "Men's" : br.audience === 'LADIES' ? "Ladies'" : 'Unisex';
+      document.getElementById('fsb-status-badge').textContent = br.isOpenToday ? 'Open Today' : 'Closed Today';
+      document.getElementById('fsb-status-badge').className = `text-[10px] font-bold px-2 py-0.5 rounded-full ${br.isOpenToday ? 'bg-emerald-500 text-white' : 'bg-rose-500 text-white'}`;
+      document.getElementById('fsb-rating').textContent = `★ ${br.rating}`;
+      updateFsbFavButton();
+
+      goToBookingStep(1);
+      document.getElementById('fullscreen-salon-booking').classList.remove('hidden');
+      refreshIcons();
+    }
+
+    function closeFullScreenSalonBooking() {
+      document.getElementById('fullscreen-salon-booking').classList.add('hidden');
+      renderCustomerExplore();
+    }
+
+    function updateFsbFavButton() {
+      const br = state.branches.find(b => b.id === state.bookingFlow.branchId);
+      const btn = document.getElementById('fsb-fav-btn');
+      btn.innerHTML = `<i data-lucide="heart" class="w-4 h-4 ${br?.isFavorite ? 'fill-rose-500 text-rose-500' : 'text-slate-600'}"></i>`;
+      refreshIcons();
+    }
+
+    function toggleBookingBranchFavorite() {
+      toggleSalonFav(state.bookingFlow.branchId);
+      updateFsbFavButton();
+    }
+
+    function goToBookingStep(step) {
+      state.bookingFlow.step = step;
+      [1, 2, 3].forEach(i => {
+        document.getElementById(`fsb-panel-${i}`).classList.toggle('hidden', i !== step);
+        const pill = document.getElementById(`fsb-step-pill-${i}`);
+        if (i === step) pill.className = 'py-1.5 rounded-xl bg-indigo-600 text-white';
+        else if (i < step) pill.className = 'py-1.5 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200';
+        else pill.className = 'py-1.5 rounded-xl bg-slate-100 text-slate-500';
+      });
+
+      document.getElementById('fsb-btn-back').classList.toggle('hidden', step === 1);
+      const nextBtn = document.getElementById('fsb-btn-next');
+      if (step === 1) nextBtn.textContent = 'Next: Services →';
+      if (step === 2) nextBtn.textContent = 'Next: Time Slot →';
+      if (step === 3) nextBtn.textContent = 'Confirm Appointment';
+
+      if (step === 1) renderFullBookingBarbers();
+      if (step === 2) renderFullBookingServices();
+      if (step === 3) renderFullBookingSlots();
+      updateFullBookingTotals();
+      refreshIcons();
+    }
+
+    function prevFullBookingStep() {
+      if (state.bookingFlow.step > 1) goToBookingStep(state.bookingFlow.step - 1);
+    }
+
+    function nextFullBookingStep() {
+      if (state.bookingFlow.step === 1) {
+        goToBookingStep(2);
+      } else if (state.bookingFlow.step === 2) {
+        if (state.bookingFlow.selectedServiceIds.length === 0) {
+          showToast('Please select at least 1 service');
+          return;
+        }
+        goToBookingStep(3);
+      } else {
+        const br = state.branches.find(b => b.id === state.bookingFlow.branchId);
+        const branchBarbers = state.staff.filter(s => s.role === 'BARBER' && s.assignedBranchId === br.id);
+        let barberId = state.bookingFlow.barberId;
+        if (barberId === 'ANY') barberId = branchBarbers[0]?.id || 'st-1';
+
+        const picked = state.masterServices.filter(s => state.bookingFlow.selectedServiceIds.includes(s.id));
+        const total = picked.reduce((a, b) => a + b.price, 0);
+        const dur = picked.reduce((a, b) => a + b.duration, 0);
+
+        state.bookings.unshift({
+          id: 'bk-' + Date.now(),
+          branchId: br.id,
+          barberId,
+          customerName: 'Nimal Perera',
+          dateKey: 'TODAY',
+          dateLabel: state.bookingFlow.dateLabel.split(',')[0],
+          timeSlot: state.bookingFlow.timeSlot,
+          serviceNames: picked.map(s => s.name),
+          amount: total,
+          duration: dur,
+          status: 'UPCOMING',
+          paymentMethod: null,
+          isWalkIn: false
+        });
+
+        closeFullScreenSalonBooking();
+        showToast(`Appointment booked for ${state.bookingFlow.timeSlot}!`);
+      }
+    }
+
+    function renderFullBookingBarbers() {
+      const br = state.branches.find(b => b.id === state.bookingFlow.branchId);
+      const barbers = state.staff
+        .filter(s => s.role === 'BARBER' && s.assignedBranchId === br.id)
+        .sort((a, b) => (b.isFavorite === true) - (a.isFavorite === true));
+
+      const anyActive = state.bookingFlow.barberId === 'ANY';
+      let html = `
+        <div onclick="state.bookingFlow.barberId='ANY'; renderFullBookingBarbers();" class="cursor-pointer p-3.5 rounded-2xl border ${anyActive ? 'border-indigo-600 bg-indigo-50/70' : 'border-slate-200 bg-white'} flex items-center justify-between">
+          <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl bg-slate-100 text-slate-700 font-extrabold text-xs flex items-center justify-center">★</div>
+            <div>
+              <div class="text-xs font-extrabold text-slate-900">Any Available Barber</div>
+              <div class="text-[11px] text-slate-500">Earliest open chair at your selected time</div>
+            </div>
+          </div>
+          <div class="w-4 h-4 rounded-full border-2 ${anyActive ? 'border-indigo-600 bg-indigo-600' : 'border-slate-300'}"></div>
+        </div>
+      `;
+
+      html += barbers.map(b => {
+        const active = state.bookingFlow.barberId === b.id;
+        return `
+          <div onclick="state.bookingFlow.barberId='${b.id}'; renderFullBookingBarbers();" class="cursor-pointer p-3.5 rounded-2xl border ${active ? 'border-indigo-600 bg-indigo-50/70' : 'border-slate-200 bg-white'} flex items-center justify-between gap-2">
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-10 h-10 rounded-xl bg-indigo-100 text-indigo-700 font-extrabold text-xs flex items-center justify-center shrink-0">${b.name.charAt(0)}</div>
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5">
+                  <span class="text-xs font-extrabold text-slate-900 truncate">${b.name}</span>
+                  ${b.isFavorite ? '<span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-rose-50 text-rose-600">Favorite</span>' : ''}
+                </div>
+                <div class="text-[11px] text-slate-500 truncate">${b.specialty}</div>
+              </div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <button onclick="toggleBarberFav('${b.id}', event)" class="w-8 h-8 rounded-xl ${b.isFavorite ? 'bg-rose-50 text-rose-500' : 'bg-slate-100 text-slate-400'} flex items-center justify-center">
+                <i data-lucide="heart" class="w-3.5 h-3.5 ${b.isFavorite ? 'fill-rose-500' : ''}"></i>
+              </button>
+              <div class="w-4 h-4 rounded-full border-2 ${active ? 'border-indigo-600 bg-indigo-600' : 'border-slate-300'}"></div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      document.getElementById('fsb-barbers-list').innerHTML = html;
+      refreshIcons();
+    }
+
+    function renderFullBookingServices() {
+      const br = state.branches.find(b => b.id === state.bookingFlow.branchId);
+      const services = state.masterServices.filter(s => br.assignedServiceIds.includes(s.id));
+      const catIds = [...new Set(services.map(s => s.categoryId))];
+
+      if (catIds.length > 0 && !catIds.includes(state.bookingFlow.activeCatId)) {
+        state.bookingFlow.activeCatId = catIds[0];
+      }
+
+      document.getElementById('fsb-cat-tabs').innerHTML = catIds.map(cid => {
+        const cat = state.categories.find(c => c.id === cid);
+        const active = state.bookingFlow.activeCatId === cid;
+        return `<button onclick="state.bookingFlow.activeCatId='${cid}'; renderFullBookingServices();" class="px-3.5 py-1.5 rounded-xl text-xs font-bold shrink-0 ${active ? 'bg-indigo-600 text-white' : 'bg-white border border-slate-200 text-slate-600'}">${cat ? cat.name : 'Service'}</button>`;
+      }).join('');
+
+      const visible = services.filter(s => s.categoryId === state.bookingFlow.activeCatId);
+      document.getElementById('fsb-services-list').innerHTML = visible.map(s => {
+        const checked = state.bookingFlow.selectedServiceIds.includes(s.id);
+        return `
+          <div onclick="toggleFullBookingService('${s.id}')" class="cursor-pointer p-3.5 rounded-2xl border ${checked ? 'border-indigo-600 bg-indigo-50/70' : 'border-slate-200 bg-white'} flex items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-11 h-11 rounded-xl bg-gradient-to-br ${s.imgGradient} text-white text-[9px] font-bold flex items-center justify-center text-center p-1 shrink-0">
+                ${s.imgLabel}
+              </div>
+              <div class="min-w-0">
+                <div class="text-xs font-extrabold text-slate-900 truncate">${s.name}</div>
+                <div class="text-[11px] text-slate-500 mt-0.5">${s.duration} mins</div>
+              </div>
+            </div>
+            <div class="flex items-center gap-2.5 shrink-0">
+              <span class="text-xs font-extrabold text-emerald-600">Rs. ${s.price.toLocaleString()}</span>
+              <div class="w-5 h-5 rounded-md border ${checked ? 'bg-indigo-600 border-indigo-600 text-white' : 'border-slate-300'} flex items-center justify-center text-xs font-bold">
+                ${checked ? '✓' : ''}
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function toggleFullBookingService(srvId) {
+      const idx = state.bookingFlow.selectedServiceIds.indexOf(srvId);
+      if (idx > -1) state.bookingFlow.selectedServiceIds.splice(idx, 1);
+      else state.bookingFlow.selectedServiceIds.push(srvId);
+      renderFullBookingServices();
+      updateFullBookingTotals();
+    }
+
+    function renderFullBookingSlots() {
+      const dates = ['Today, Nov 23', 'Tomorrow, Nov 24', 'Wed, Nov 25', 'Thu, Nov 26'];
+      const slots = ['09:30 AM', '10:30 AM', '11:30 AM', '01:30 PM', '02:30 PM', '04:00 PM', '05:15 PM', '06:30 PM', '07:30 PM'];
+
+      document.getElementById('fsb-dates-row').innerHTML = dates.map(d => {
+        const active = state.bookingFlow.dateLabel === d;
+        return `<button onclick="state.bookingFlow.dateLabel='${d}'; renderFullBookingSlots();" class="px-3 py-1.5 rounded-xl text-[11px] font-bold shrink-0 ${active ? 'bg-slate-900 text-white' : 'bg-white border border-slate-200 text-slate-600'}">${d}</button>`;
+      }).join('');
+
+      document.getElementById('fsb-slots-grid').innerHTML = slots.map(t => {
+        const active = state.bookingFlow.timeSlot === t;
+        return `<button onclick="state.bookingFlow.timeSlot='${t}'; renderFullBookingSlots();" class="py-2.5 rounded-xl text-[11px] font-bold border ${active ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-200 bg-white text-slate-700'}">${t}</button>`;
+      }).join('');
+
+      const br = state.branches.find(b => b.id === state.bookingFlow.branchId);
+      const barber = state.bookingFlow.barberId === 'ANY'
+        ? { name: 'Any Available Barber' }
+        : state.staff.find(s => s.id === state.bookingFlow.barberId);
+      const picked = state.masterServices.filter(s => state.bookingFlow.selectedServiceIds.includes(s.id));
+      const total = picked.reduce((a, b) => a + b.price, 0);
+      const dur = picked.reduce((a, b) => a + b.duration, 0);
+
+      document.getElementById('fsb-sum-branch').textContent = br.name;
+      document.getElementById('fsb-sum-barber').textContent = barber ? barber.name : 'Any Barber';
+      document.getElementById('fsb-sum-services').textContent = picked.map(s => s.name).join(', ');
+      document.getElementById('fsb-sum-slot').textContent = `${state.bookingFlow.dateLabel} • ${state.bookingFlow.timeSlot}`;
+      document.getElementById('fsb-sum-total').textContent = `Rs. ${total.toLocaleString()} (${dur}m)`;
+    }
+
+    function updateFullBookingTotals() {
+      const picked = state.masterServices.filter(s => state.bookingFlow.selectedServiceIds.includes(s.id));
+      const total = picked.reduce((a, b) => a + b.price, 0);
+      const dur = picked.reduce((a, b) => a + b.duration, 0);
+      document.getElementById('fsb-footer-total').textContent = `Rs. ${total.toLocaleString()} • ${dur} mins`;
+    }
+
+    // SALON PORTFOLIO & INFO SCREEN
+    function openFullScreenSalonPortfolio() {
+      document.getElementById('fullscreen-salon-portfolio').classList.remove('hidden');
+      renderPortfolioContent();
+      refreshIcons();
+    }
+
+    function closeFullScreenSalonPortfolio() {
+      document.getElementById('fullscreen-salon-portfolio').classList.add('hidden');
+    }
+
+    function renderPortfolioContent() {
+      const br = state.branches.find(b => b.id === state.bookingFlow.branchId);
+      if (!br) return;
+
+      document.getElementById('fsp-header-name').textContent = br.name;
+      const services = state.masterServices.filter(s => br.assignedServiceIds.includes(s.id));
+      const barbers = state.staff.filter(s => s.role === 'BARBER' && s.assignedBranchId === br.id);
+      const otherBranches = state.branches.filter(b => b.groupName === br.groupName && b.id !== br.id);
+
+      document.getElementById('fsp-body').innerHTML = `
+        <!-- Cover + Gallery Strip -->
+        <div class="space-y-2">
+          <div class="h-40 rounded-2xl bg-gradient-to-br ${br.coverGradient} p-4 flex flex-col justify-end text-white relative overflow-hidden">
+            <div class="flex items-center gap-1.5 mb-1">
+              ${audiencePill(br.audience)}
+              <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white/20">★ ${br.rating}</span>
+            </div>
+            <h2 class="text-base font-extrabold">${br.name}</h2>
+            <p class="text-[11px] text-slate-200">${br.area}</p>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2">
+            ${br.galleryGradients.map(g => `
+              <div class="h-20 rounded-xl bg-gradient-to-br ${g.grad} p-2 flex items-end text-white text-[10px] font-bold shadow-2xs">
+                ${g.title}
+              </div>
+            `).join('')}
+          </div>
+        </div>
+
+        <!-- Description & Hours -->
+        <div class="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2.5 shadow-2xs">
+          <div class="text-xs font-extrabold text-slate-900">About This Branch</div>
+          <p class="text-xs text-slate-600 leading-relaxed">${br.description}</p>
+          <div class="pt-2 border-t border-slate-100 space-y-1.5 text-[11px]">
+            <div class="flex items-center gap-2 text-slate-700">
+              <i data-lucide="clock" class="w-3.5 h-3.5 text-indigo-600"></i>
+              <span class="font-semibold">${br.openHours}</span>
+            </div>
+            <div class="flex items-center gap-2 text-slate-700">
+              <i data-lucide="map-pin" class="w-3.5 h-3.5 text-rose-500"></i>
+              <span>${br.area}</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Service Portfolio Grid with Images -->
+        <div class="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2.5 shadow-2xs">
+          <div class="text-xs font-extrabold text-slate-900">Services & Style Gallery (${services.length})</div>
+          <div class="space-y-2">
+            ${services.map(s => `
+              <div class="flex items-center justify-between gap-2.5 p-2 rounded-xl bg-slate-50 border border-slate-100">
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <div class="w-11 h-11 rounded-xl bg-gradient-to-br ${s.imgGradient} text-white text-[9px] font-bold flex items-center justify-center text-center p-1 shrink-0">
+                    ${s.imgLabel}
+                  </div>
+                  <div class="min-w-0">
+                    <div class="text-xs font-bold text-slate-900 truncate">${s.name}</div>
+                    <div class="text-[10px] text-slate-500">${s.duration} mins</div>
+                  </div>
+                </div>
+                <span class="text-xs font-extrabold text-emerald-600 shrink-0">Rs. ${s.price.toLocaleString()}</span>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+
+        <!-- Barbers at this Branch -->
+        <div class="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2.5 shadow-2xs">
+          <div class="text-xs font-extrabold text-slate-900">Assigned Barbers (${barbers.length})</div>
+          <div class="space-y-2">
+            ${barbers.map(b => `
+              <div class="flex items-center justify-between">
+                <div class="flex items-center gap-2.5">
+                  <div class="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-700 font-extrabold text-xs flex items-center justify-center">${b.name.charAt(0)}</div>
+                  <div>
+                    <div class="text-xs font-bold text-slate-900">${b.name}</div>
+                    <div class="text-[10px] text-slate-500">${b.specialty}</div>
+                  </div>
+                </div>
+                <button onclick="toggleBarberFav('${b.id}', event)" class="w-8 h-8 rounded-xl ${b.isFavorite ? 'bg-rose-50 text-rose-500' : 'bg-slate-100 text-slate-400'} flex items-center justify-center">
+                  <i data-lucide="heart" class="w-3.5 h-3.5 ${b.isFavorite ? 'fill-rose-500' : ''}"></i>
+                </button>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+
+        <!-- Other Related Branches -->
+        <div class="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2.5 shadow-2xs">
+          <div class="text-xs font-extrabold text-slate-900">Other ${br.groupName} Branches</div>
+          <div class="space-y-2">
+            ${otherBranches.map(ob => `
+              <div onclick="closeFullScreenSalonPortfolio(); openFullScreenSalonBooking('${ob.id}');" class="cursor-pointer p-2.5 rounded-xl border border-slate-200 hover:border-indigo-400 flex items-center justify-between">
+                <div>
+                  <div class="flex items-center gap-1.5">
+                    <span class="text-xs font-bold text-slate-900">${ob.name}</span>
+                    ${audiencePill(ob.audience)}
+                  </div>
+                  <div class="text-[10px] text-slate-500 mt-0.5">${ob.area}</div>
+                </div>
+                <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `;
+      refreshIcons();
+    }
+
+    // =========================================================================
+    // 2. SALON OWNER MODE LOGIC
+    // =========================================================================
+    function switchOwnerTab(tab) {
+      state.ownerTab = tab;
+      ['dashboard', 'desk', 'branches', 'catalog', 'profile'].forEach(t => {
+        document.getElementById(`owner-screen-${t}`).classList.toggle('hidden', t !== tab);
+        const nav = document.getElementById(`onav-${t}`);
+        nav.className = t === tab
+          ? 'flex flex-col items-center justify-center py-1 text-indigo-600'
+          : 'flex flex-col items-center justify-center py-1 text-slate-400';
+      });
+
+      if (tab === 'dashboard') renderOwnerDashboard();
+      if (tab === 'desk') renderOwnerFloorDesk();
+      if (tab === 'branches') renderOwnerBranches();
+      if (tab === 'catalog') renderOwnerCatalogAndTeam();
+      if (tab === 'profile') renderOwnerProfile();
+      refreshIcons();
+    }
+
+    // Owner Dashboard Filtering (Branch & Date via Bottom Sheets)
+    function openOwnerDashBranchSheet() {
+      openBranchPickerSheet({
+        title: 'Filter Dashboard by Branch',
+        includeAll: true,
+        selectedId: state.ownerDashBranchId,
+        onSelect: (id) => {
+          state.ownerDashBranchId = id;
+          renderOwnerDashboard();
+        }
+      });
+    }
+
+    function openOwnerDashDateSheet() {
+      document.getElementById('sheet-date-picker').classList.remove('hidden');
+    }
+    function closeDatePickerSheet() {
+      document.getElementById('sheet-date-picker').classList.add('hidden');
+    }
+    function selectOwnerDashDate(key, label) {
+      state.ownerDashDateKey = key;
+      state.ownerDashDateLabel = label;
+      closeDatePickerSheet();
+      renderOwnerDashboard();
+    }
+
+    function renderOwnerDashboard() {
+      const branchObj = state.ownerDashBranchId === 'ALL'
+        ? null
+        : state.branches.find(b => b.id === state.ownerDashBranchId);
+
+      const branchLabel = branchObj ? branchObj.name.replace('Velvet Blade — ', '') : 'All Branches';
+      document.getElementById('owner-dash-branch-label').textContent = branchLabel;
+      document.getElementById('owner-dash-date-label').textContent = state.ownerDashDateLabel;
+      document.getElementById('owner-kpi-period-pill').textContent = `${branchLabel} • ${state.ownerDashDateLabel}`;
+
+      // Filter bookings by Branch & Date
+      const matchingBookings = state.bookings.filter(b => {
+        const matchBranch = state.ownerDashBranchId === 'ALL' || b.branchId === state.ownerDashBranchId;
+        const matchDate = state.ownerDashDateKey === 'MONTH'
+          ? true
+          : state.ownerDashDateKey === 'WEEK'
+            ? (b.dateKey === 'TODAY' || b.dateKey === 'WEEK')
+            : b.dateKey === 'TODAY';
+        return matchBranch && matchDate && b.status !== 'CANCELLED';
+      });
+
+      const completed = matchingBookings.filter(b => b.status === 'COMPLETED');
+      const totalIncome = completed.reduce((sum, b) => sum + b.amount, 0);
+
+      // Active Barbers count for selected branch/all
+      const activeBarbersCount = state.staff.filter(s =>
+        s.role === 'BARBER' && (state.ownerDashBranchId === 'ALL' ? Boolean(s.assignedBranchId) : s.assignedBranchId === state.ownerDashBranchId)
+      ).length;
+
+      document.getElementById('owner-kpi-income').textContent = `Rs. ${totalIncome.toLocaleString()}`;
+      document.getElementById('owner-kpi-bookings').textContent = matchingBookings.length;
+      document.getElementById('owner-kpi-barbers').textContent = activeBarbersCount;
+
+      // Recent Activities
+      document.getElementById('owner-recent-activities').innerHTML = state.recentActivities.slice(0, 4).map(act => `
+        <div class="flex items-start gap-2.5 text-xs py-1.5 border-b border-slate-100 last:border-none">
+          <i data-lucide="${act.icon}" class="w-4 h-4 ${act.color} shrink-0 mt-0.5"></i>
+          <div class="flex-1 min-w-0">
+            <div class="text-slate-800 font-medium leading-snug">${act.text}</div>
+            <div class="text-[10px] text-slate-400 mt-0.5">${act.branch} • ${act.time}</div>
+          </div>
+        </div>
+      `).join('');
+
+      // Completed Bookings History (with details, NO tip)
+      document.getElementById('owner-completed-count-badge').textContent = `${completed.length} Completed`;
+      const compEl = document.getElementById('owner-completed-bookings-list');
+      if (completed.length === 0) {
+        compEl.innerHTML = `<div class="text-center text-xs text-slate-400 py-4">No completed bookings for this filter yet.</div>`;
+      } else {
+        compEl.innerHTML = completed.map(c => {
+          const br = state.branches.find(b => b.id === c.branchId);
+          const bar = state.staff.find(s => s.id === c.barberId);
+          return `
+            <div class="p-3 rounded-xl bg-slate-50 border border-slate-100 space-y-1">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-extrabold text-slate-900">${c.customerName}</span>
+                <span class="text-xs font-extrabold text-emerald-600">Rs. ${c.amount.toLocaleString()}</span>
+              </div>
+              <div class="text-[11px] text-slate-600">${c.serviceNames.join(' + ')}</div>
+              <div class="flex items-center justify-between text-[10px] text-slate-500 pt-0.5">
+                <span>Barber: <strong>${bar ? bar.name : 'Staff'}</strong> • ${br ? br.name.replace('Velvet Blade — ', '') : ''}</span>
+                <span class="font-bold px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700">${c.paymentMethod || 'CASH'}</span>
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+
+      refreshIcons();
+    }
+
+    // OWNER BRANCHES TAB
+    function renderOwnerBranches() {
+      document.getElementById('owner-branches-list').innerHTML = state.branches.map(br => {
+        const barberCount = state.staff.filter(s => s.role === 'BARBER' && s.assignedBranchId === br.id).length;
+        return `
+          <div onclick="openOwnerBranchDetail('${br.id}')" class="cursor-pointer bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs space-y-3 hover:border-indigo-300 transition">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <div class="flex items-center gap-1.5">
+                  ${audiencePill(br.audience)}
+                  <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${br.isOpenToday ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'}">
+                    ${br.isOpenToday ? 'Open Today' : 'Closed Today'}
+                  </span>
+                </div>
+                <h3 class="text-sm font-extrabold text-slate-900 mt-1">${br.name}</h3>
+                <p class="text-[11px] text-slate-500">${br.area}</p>
+              </div>
+              <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400 shrink-0 mt-1"></i>
+            </div>
+
+            <!-- Type Pills + Open/Closed Today Toggle -->
+            <div onclick="event.stopPropagation()" class="flex items-center justify-between gap-2 pt-1">
+              <div class="flex items-center gap-1">
+                ${['MENS', 'LADIES', 'BOTH'].map(aud => `
+                  <button onclick="setBranchAudience('${br.id}', '${aud}')" class="px-2 py-1 rounded-lg text-[10px] font-bold border ${br.audience === aud ? 'border-indigo-600 bg-indigo-50 text-indigo-700' : 'border-slate-200 bg-slate-50 text-slate-500'}">
+                    ${aud === 'MENS' ? "Men's" : aud === 'LADIES' ? "Ladies'" : 'Both'}
+                  </button>
+                `).join('')}
+              </div>
+
+              <button onclick="toggleBranchOpenToday('${br.id}')" class="px-2.5 py-1 rounded-lg text-[10px] font-bold border ${br.isOpenToday ? 'border-rose-200 bg-rose-50 text-rose-700' : 'border-emerald-200 bg-emerald-50 text-emerald-700'}">
+                ${br.isOpenToday ? 'Set Closed Today' : 'Set Open Today'}
+              </button>
+            </div>
+
+            <!-- Assign Services & Assign Barbers Buttons -->
+            <div onclick="event.stopPropagation()" class="grid grid-cols-2 gap-2 pt-1">
+              <button onclick="openAssignServicesSheet('${br.id}')" class="py-2 px-3 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-bold text-xs">
+                Assign Services (${br.assignedServiceIds.length})
+              </button>
+              <button onclick="openAssignBarbersSheet('${br.id}')" class="py-2 px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-bold text-xs">
+                Assign Barbers (${barberCount})
+              </button>
+            </div>
+          </div>
+        `;
+      }).join('');
+      refreshIcons();
+    }
+
+    function setBranchAudience(branchId, aud) {
+      const br = state.branches.find(b => b.id === branchId);
+      if (!br) return;
+      br.audience = aud;
+      renderOwnerBranches();
+      if (!document.getElementById('fullscreen-owner-branch-detail').classList.contains('hidden')) {
+        renderOwnerBranchDetailContent();
+      }
+      showToast(`Branch type updated to ${aud === 'MENS' ? "Men's" : aud === 'LADIES' ? "Ladies'" : 'Unisex'}`);
+    }
+
+    function toggleBranchOpenToday(branchId) {
+      const br = state.branches.find(b => b.id === branchId);
+      if (!br) return;
+      br.isOpenToday = !br.isOpenToday;
+      state.recentActivities.unshift({
+        id: 'act-' + Date.now(),
+        text: `Branch status set to ${br.isOpenToday ? 'Open Today' : 'Closed Today'}`,
+        branch: br.name.replace('Velvet Blade — ', ''),
+        time: 'Just now',
+        icon: 'store',
+        color: br.isOpenToday ? 'text-emerald-600' : 'text-amber-600'
+      });
+      renderOwnerBranches();
+      if (!document.getElementById('fullscreen-owner-branch-detail').classList.contains('hidden')) {
+        renderOwnerBranchDetailContent();
+      }
+      showToast(`${br.name} is now ${br.isOpenToday ? 'OPEN' : 'CLOSED'} today`);
+    }
+
+    // OWNER BRANCH DETAIL VIEW (Clicking Branch Card)
+    function openOwnerBranchDetail(branchId) {
+      state.ownerDetailBranchId = branchId;
+      document.getElementById('fullscreen-owner-branch-detail').classList.remove('hidden');
+      renderOwnerBranchDetailContent();
+      refreshIcons();
+    }
+
+    function closeOwnerBranchDetail() {
+      document.getElementById('fullscreen-owner-branch-detail').classList.add('hidden');
+      renderOwnerBranches();
+    }
+
+    function renderOwnerBranchDetailContent() {
+      const br = state.branches.find(b => b.id === state.ownerDetailBranchId);
+      if (!br) return;
+
+      document.getElementById('obd-header-title').textContent = br.name;
+      const services = state.masterServices.filter(s => br.assignedServiceIds.includes(s.id));
+      const barbers = state.staff.filter(s => s.role === 'BARBER' && s.assignedBranchId === br.id);
+
+      document.getElementById('obd-body').innerHTML = `
+        <!-- Main Photo & Gallery -->
+        <div class="space-y-2">
+          <div class="h-36 rounded-2xl bg-gradient-to-br ${br.coverGradient} p-4 flex flex-col justify-end text-white">
+            <div class="flex items-center gap-1.5 mb-1">
+              ${audiencePill(br.audience)}
+              <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${br.isOpenToday ? 'bg-emerald-500 text-white' : 'bg-rose-500 text-white'}">
+                ${br.isOpenToday ? 'Open Today' : 'Closed Today'}
+              </span>
+            </div>
+            <h2 class="text-base font-extrabold">${br.name}</h2>
+            <p class="text-[11px] text-slate-200">${br.area}</p>
+          </div>
+          <div class="grid grid-cols-3 gap-2">
+            ${br.galleryGradients.map(g => `
+              <div class="h-16 rounded-xl bg-gradient-to-br ${g.grad} p-2 flex items-end text-white text-[10px] font-bold">${g.title}</div>
+            `).join('')}
+          </div>
+        </div>
+
+        <!-- Same Action Controls Inside Branch Detail -->
+        <div class="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2.5 shadow-2xs">
+          <div class="text-xs font-extrabold text-slate-900">Branch Controls</div>
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex gap-1">
+              ${['MENS', 'LADIES', 'BOTH'].map(aud => `
+                <button onclick="setBranchAudience('${br.id}', '${aud}')" class="px-2.5 py-1 rounded-lg text-[10px] font-bold border ${br.audience === aud ? 'border-indigo-600 bg-indigo-50 text-indigo-700' : 'border-slate-200 bg-slate-50 text-slate-500'}">
+                  ${aud === 'MENS' ? "Men's" : aud === 'LADIES' ? "Ladies'" : 'Both'}
+                </button>
+              `).join('')}
+            </div>
+            <button onclick="toggleBranchOpenToday('${br.id}')" class="px-2.5 py-1 rounded-lg text-[10px] font-bold border ${br.isOpenToday ? 'border-rose-200 bg-rose-50 text-rose-700' : 'border-emerald-200 bg-emerald-50 text-emerald-700'}">
+              ${br.isOpenToday ? 'Set Closed Today' : 'Set Open Today'}
+            </button>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <button onclick="openAssignServicesSheet('${br.id}')" class="py-2 rounded-xl bg-indigo-600 text-white font-bold text-xs">
+              Assign Services (${services.length})
+            </button>
+            <button onclick="openAssignBarbersSheet('${br.id}')" class="py-2 rounded-xl bg-emerald-600 text-white font-bold text-xs">
+              Assign Barbers (${barbers.length})
+            </button>
+          </div>
+        </div>
+
+        <!-- Description, Open Days & Location -->
+        <div class="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2 shadow-2xs text-xs">
+          <div class="font-extrabold text-slate-900">Description & Hours</div>
+          <p class="text-slate-600 leading-relaxed">${br.description}</p>
+          <div class="pt-2 border-t border-slate-100 space-y-1 text-[11px] text-slate-700">
+            <div><strong>Open Days & Time:</strong> ${br.openHours}</div>
+            <div><strong>Location:</strong> ${br.area}</div>
+          </div>
+        </div>
+
+        <!-- Services with Service Images -->
+        <div class="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2 shadow-2xs">
+          <div class="text-xs font-extrabold text-slate-900">Branch Services (${services.length})</div>
+          ${services.map(s => `
+            <div class="flex items-center justify-between gap-2.5 p-2 rounded-xl bg-slate-50">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <div class="w-10 h-10 rounded-xl bg-gradient-to-br ${s.imgGradient} text-white text-[9px] font-bold flex items-center justify-center text-center p-1 shrink-0">${s.imgLabel}</div>
+                <div class="min-w-0">
+                  <div class="text-xs font-bold text-slate-900 truncate">${s.name}</div>
+                  <div class="text-[10px] text-slate-500">${s.duration} mins</div>
+                </div>
+              </div>
+              <span class="text-xs font-extrabold text-emerald-600">Rs. ${s.price.toLocaleString()}</span>
+            </div>
+          `).join('')}
+        </div>
+      `;
+      refreshIcons();
+    }
+
+    // CATALOG & TEAM TAB
+    function setOwnerCatalogSub(sub) {
+      state.ownerCatalogSub = sub;
+      document.getElementById('owner-subpanel-CATALOG').classList.toggle('hidden', sub !== 'CATALOG');
+      document.getElementById('owner-subpanel-TEAM').classList.toggle('hidden', sub !== 'TEAM');
+      document.getElementById('oc-sub-CATALOG').className = sub === 'CATALOG'
+        ? 'py-1.5 rounded-lg text-xs font-bold bg-white text-slate-900 shadow-2xs transition'
+        : 'py-1.5 rounded-lg text-xs font-semibold text-slate-600 transition';
+      document.getElementById('oc-sub-TEAM').className = sub === 'TEAM'
+        ? 'py-1.5 rounded-lg text-xs font-bold bg-white text-slate-900 shadow-2xs transition'
+        : 'py-1.5 rounded-lg text-xs font-semibold text-slate-600 transition';
+      renderOwnerCatalogAndTeam();
+    }
+
+    function renderOwnerCatalogAndTeam() {
+      // Categories
+      document.getElementById('owner-cat-pills').innerHTML = state.categories.map(c =>
+        `<span class="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200">${c.name}</span>`
+      ).join('');
+
+      document.getElementById('new-srv-cat').innerHTML = state.categories.map(c =>
+        `<option value="${c.id}">${c.name}</option>`
+      ).join('');
+
+      // Master Services
+      document.getElementById('owner-services-list').innerHTML = state.masterServices.map(s => {
+        const cat = state.categories.find(c => c.id === s.categoryId);
+        const branchCount = state.branches.filter(b => b.assignedServiceIds.includes(s.id)).length;
+        return `
+          <div class="bg-white border border-slate-200 rounded-2xl p-3 flex items-center justify-between gap-2.5 shadow-2xs">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <div class="w-10 h-10 rounded-xl bg-gradient-to-br ${s.imgGradient} text-white text-[9px] font-bold flex items-center justify-center text-center p-1 shrink-0">${s.imgLabel}</div>
+              <div class="min-w-0">
+                <div class="text-xs font-extrabold text-slate-900 truncate">${s.name}</div>
+                <div class="text-[10px] text-slate-500">${cat ? cat.name : ''} • ${s.duration}m • In ${branchCount} branch${branchCount === 1 ? '' : 'es'}</div>
+              </div>
+            </div>
+            <span class="text-xs font-extrabold text-emerald-600 shrink-0">Rs. ${s.price.toLocaleString()}</span>
+          </div>
+        `;
+      }).join('');
+
+      // Team List (Barbers & Receptionists + Invite Status + Single Branch Assignment)
+      document.getElementById('owner-team-list').innerHTML = state.staff.map(st => {
+        const assignedBr = state.branches.find(b => b.id === st.assignedBranchId);
+        return `
+          <div class="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2.5 shadow-2xs">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="text-xs font-extrabold text-slate-900">${st.name}</span>
+                  <span class="text-[9px] font-bold px-2 py-0.5 rounded-full ${st.role === 'RECEPTIONIST' ? 'bg-purple-50 text-purple-700 border border-purple-200' : 'bg-sky-50 text-sky-700 border border-sky-200'}">
+                    ${st.role}
+                  </span>
+                </div>
+                <div class="text-[11px] text-slate-500 mt-0.5">${st.specialty} ${st.phone ? `• ${st.phone}` : ''}</div>
+              </div>
+
+              <!-- Device / Invite Status Pill -->
+              ${st.inviteStatus === 'PENDING'
+                ? `<span class="text-[9px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 shrink-0">Invite Pending</span>`
+                : st.inviteStatus === 'NO_PHONE'
+                  ? `<span class="text-[9px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 shrink-0">No Phone (Desk)</span>`
+                  : `<span class="text-[9px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">App Active</span>`
+              }
+            </div>
+
+            ${st.inviteStatus === 'PENDING' ? `
+              <div class="bg-amber-50/80 border border-amber-200 rounded-xl p-2 flex items-center justify-between text-[11px]">
+                <span class="text-amber-800">Waiting for ${st.name} to accept invite</span>
+                <button onclick="simulateAcceptInvite('${st.id}')" class="px-2 py-1 rounded-lg bg-amber-600 text-white font-bold text-[10px]">Simulate Accept</button>
+              </div>
+            ` : ''}
+
+            <!-- Assigned Branch Status + Change Branch Form Sheet Button -->
+            <div class="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
+              <div class="text-[11px]">
+                <span class="text-slate-400">Today:</span>
+                ${assignedBr
+                  ? `<span class="font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-md ml-1">${assignedBr.name.replace('Velvet Blade — ', '')}</span>`
+                  : `<span class="font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md ml-1">Unassigned</span>`
+                }
+              </div>
+
+              <button onclick="openStaffBranchAssignSheet('${st.id}')" class="px-2.5 py-1 rounded-lg bg-slate-900 text-white font-bold text-[10px]">
+                ${assignedBr ? 'Change Branch' : 'Assign Branch'}
+              </button>
+            </div>
+          </div>
+        `;
+      }).join('');
+      refreshIcons();
+    }
+
+    function addOwnerCategory() {
+      const inp = document.getElementById('new-cat-input');
+      const val = inp.value.trim();
+      if (!val) return;
+      state.categories.push({ id: 'cat-' + Date.now(), name: val });
+      inp.value = '';
+      renderOwnerCatalogAndTeam();
+      showToast(`Added category "${val}"`);
+    }
+
+    function addOwnerMasterService() {
+      const name = document.getElementById('new-srv-name').value.trim();
+      const categoryId = document.getElementById('new-srv-cat').value;
+      const price = parseInt(document.getElementById('new-srv-price').value, 10);
+      const duration = parseInt(document.getElementById('new-srv-dur').value, 10) || 30;
+      if (!name || !price) {
+        showToast('Enter service name & price');
+        return;
+      }
+      state.masterServices.unshift({
+        id: 'srv-' + Date.now(),
+        categoryId,
+        name,
+        price,
+        duration,
+        imgGradient: 'from-indigo-500 to-purple-600',
+        imgLabel: name.split(' ')[0]
+      });
+      document.getElementById('new-srv-name').value = '';
+      document.getElementById('new-srv-price').value = '';
+      document.getElementById('new-srv-dur').value = '';
+      renderOwnerCatalogAndTeam();
+      showToast(`Saved "${name}" to Master Services`);
+    }
+
+    // ADD STAFF SHEET (Role + Smartphone Invite vs Desk Managed)
+    function openAddStaffSheet() {
+      state.newStaffRole = 'BARBER';
+      setNewStaffRole('BARBER');
+      document.getElementById('st-has-phone').checked = true;
+      updateAddStaffPhoneHint();
+      document.getElementById('sheet-add-staff').classList.remove('hidden');
+    }
+    function closeAddStaffSheet() {
+      document.getElementById('sheet-add-staff').classList.add('hidden');
+    }
+    function setNewStaffRole(role) {
+      state.newStaffRole = role;
+      document.getElementById('st-role-BARBER').className = role === 'BARBER'
+        ? 'py-2 rounded-xl border border-indigo-600 bg-indigo-50 text-indigo-700 font-bold text-xs'
+        : 'py-2 rounded-xl border border-slate-200 bg-slate-50 text-slate-600 font-semibold text-xs';
+      document.getElementById('st-role-RECEPTIONIST').className = role === 'RECEPTIONIST'
+        ? 'py-2 rounded-xl border border-indigo-600 bg-indigo-50 text-indigo-700 font-bold text-xs'
+        : 'py-2 rounded-xl border border-slate-200 bg-slate-50 text-slate-600 font-semibold text-xs';
+    }
+    function updateAddStaffPhoneHint() {
+      const checked = document.getElementById('st-has-phone').checked;
+      const hint = document.getElementById('st-phone-hint');
+      hint.textContent = checked
+        ? 'Sends an invite link — staff must accept to join'
+        : 'No smartphone needed — managed by Owner/Receptionist at desk';
+      hint.className = checked ? 'text-[10px] text-indigo-600 font-medium' : 'text-[10px] text-amber-700 font-medium';
+    }
+    function confirmAddStaff() {
+      const name = document.getElementById('st-name').value.trim();
+      const phone = document.getElementById('st-phone').value.trim();
+      const specialty = document.getElementById('st-specialty').value.trim() || (state.newStaffRole === 'RECEPTIONIST' ? 'Front Desk' : 'Stylist & Barber');
+      const hasSmartphone = document.getElementById('st-has-phone').checked;
+
+      if (!name) {
+        showToast('Enter staff member name');
+        return;
+      }
+
+      state.staff.unshift({
+        id: 'st-' + Date.now(),
+        name,
+        phone,
+        role: state.newStaffRole,
+        specialty,
+        hasSmartphone,
+        inviteStatus: hasSmartphone ? 'PENDING' : 'NO_PHONE',
+        assignedBranchId: null, // Starts Unassigned until owner assigns branch
+        isFavorite: false
+      });
+
+      state.recentActivities.unshift({
+        id: 'act-' + Date.now(),
+        text: hasSmartphone ? `Sent ${state.newStaffRole.toLowerCase()} invite to ${name}` : `Added desk-managed ${state.newStaffRole.toLowerCase()} ${name}`,
+        branch: 'Team Pool',
+        time: 'Just now',
+        icon: 'user-plus',
+        color: 'text-indigo-600'
+      });
+
+      document.getElementById('st-name').value = '';
+      document.getElementById('st-phone').value = '';
+      document.getElementById('st-specialty').value = '';
+      closeAddStaffSheet();
+      renderOwnerCatalogAndTeam();
+      showToast(hasSmartphone ? `Invite sent to ${name}!` : `${name} added (Desk Managed)`);
+    }
+
+    function simulateAcceptInvite(staffId) {
+      const st = state.staff.find(s => s.id === staffId);
+      if (!st) return;
+      st.inviteStatus = 'ACCEPTED';
+      state.recentActivities.unshift({
+        id: 'act-' + Date.now(),
+        text: `${st.name} accepted the team invitation`,
+        branch: 'Team Pool',
+        time: 'Just now',
+        icon: 'check-circle-2',
+        color: 'text-emerald-600'
+      });
+      renderOwnerCatalogAndTeam();
+      showToast(`${st.name} accepted the invite!`);
+    }
+
+    // SINGLE-BRANCH-PER-DAY STAFF ASSIGNMENT SHEET
+    function openStaffBranchAssignSheet(staffId) {
+      const st = state.staff.find(s => s.id === staffId);
+      if (!st) return;
+
+      openBranchPickerSheet({
+        title: `Assign Branch for ${st.name} (Today)`,
+        includeAll: false,
+        includeUnassign: true,
+        selectedId: st.assignedBranchId,
+        onSelect: (branchId) => {
+          st.assignedBranchId = branchId; // Automatically enforces 1 branch per day!
+          renderOwnerCatalogAndTeam();
+          const br = state.branches.find(b => b.id === branchId);
+          showToast(br ? `${st.name} assigned to ${br.name} for today` : `${st.name} set to Unassigned`);
+        }
+      });
+    }
+
+    // ASSIGN SERVICES & BARBERS SHEETS (BRANCH CARDS)
+    function openAssignServicesSheet(branchId) {
+      state.assignTargetBranchId = branchId;
+      const br = state.branches.find(b => b.id === branchId);
+      document.getElementById('as-title').textContent = `Assign Services — ${br.name}`;
+      renderAssignServicesSheetList();
+      document.getElementById('sheet-assign-services').classList.remove('hidden');
+    }
+    function closeAssignServicesSheet() {
+      document.getElementById('sheet-assign-services').classList.add('hidden');
+      renderOwnerBranches();
+      if (!document.getElementById('fullscreen-owner-branch-detail').classList.contains('hidden')) {
+        renderOwnerBranchDetailContent();
+      }
+      showToast('Branch services updated!');
+    }
+    function renderAssignServicesSheetList() {
+      const br = state.branches.find(b => b.id === state.assignTargetBranchId);
+      document.getElementById('as-list').innerHTML = state.masterServices.map(s => {
+        const checked = br.assignedServiceIds.includes(s.id);
+        return `
+          <div onclick="toggleBranchSrv('${s.id}')" class="cursor-pointer p-3 rounded-2xl border ${checked ? 'border-indigo-500 bg-indigo-50/50' : 'border-slate-200 bg-white'} flex items-center justify-between">
+            <div>
+              <div class="text-xs font-bold text-slate-900">${s.name}</div>
+              <div class="text-[10px] text-slate-500">Rs. ${s.price.toLocaleString()} • ${s.duration} mins</div>
+            </div>
+            <div class="w-5 h-5 rounded-md border ${checked ? 'bg-indigo-600 border-indigo-600 text-white' : 'border-slate-300'} flex items-center justify-center text-xs font-bold">${checked ? '✓' : ''}</div>
+          </div>
+        `;
+      }).join('');
+    }
+    function toggleBranchSrv(srvId) {
+      const br = state.branches.find(b => b.id === state.assignTargetBranchId);
+      const idx = br.assignedServiceIds.indexOf(srvId);
+      if (idx > -1) br.assignedServiceIds.splice(idx, 1);
+      else br.assignedServiceIds.push(srvId);
+      renderAssignServicesSheetList();
+    }
+
+    function openAssignBarbersSheet(branchId) {
+      state.assignTargetBranchId = branchId;
+      const br = state.branches.find(b => b.id === branchId);
+      document.getElementById('ab-title').textContent = `Assign Barbers — ${br.name}`;
+      renderAssignBarbersSheetList();
+      document.getElementById('sheet-assign-barbers').classList.remove('hidden');
+    }
+    function closeAssignBarbersSheet() {
+      document.getElementById('sheet-assign-barbers').classList.add('hidden');
+      renderOwnerBranches();
+      if (!document.getElementById('fullscreen-owner-branch-detail').classList.contains('hidden')) {
+        renderOwnerBranchDetailContent();
+      }
+      showToast('Branch barber roster updated!');
+    }
+    function renderAssignBarbersSheetList() {
+      const br = state.branches.find(b => b.id === state.assignTargetBranchId);
+      const barbers = state.staff.filter(s => s.role === 'BARBER');
+      document.getElementById('ab-list').innerHTML = barbers.map(b => {
+        const assignedHere = b.assignedBranchId === br.id;
+        const otherBr = b.assignedBranchId && !assignedHere ? state.branches.find(x => x.id === b.assignedBranchId) : null;
+        return `
+          <div onclick="toggleBranchBarber('${b.id}')" class="cursor-pointer p-3 rounded-2xl border ${assignedHere ? 'border-emerald-500 bg-emerald-50/50' : 'border-slate-200 bg-white'} flex items-center justify-between gap-2">
+            <div>
+              <div class="flex items-center gap-1.5">
+                <span class="text-xs font-bold text-slate-900">${b.name}</span>
+                ${!b.hasSmartphone ? `<span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-700">No Phone</span>` : ''}
+              </div>
+              <div class="text-[10px] text-slate-500">
+                ${assignedHere ? 'Assigned to this branch today' : otherBr ? `Currently at ${otherBr.name.replace('Velvet Blade — ', '')} (tap to move here)` : 'Currently Unassigned'}
+              </div>
+            </div>
+            <div class="w-5 h-5 rounded-md border ${assignedHere ? 'bg-emerald-600 border-emerald-600 text-white' : 'border-slate-300'} flex items-center justify-center text-xs font-bold">${assignedHere ? '✓' : ''}</div>
+          </div>
+        `;
+      }).join('');
+    }
+    function toggleBranchBarber(barberId) {
+      const br = state.branches.find(b => b.id === state.assignTargetBranchId);
+      const barber = state.staff.find(s => s.id === barberId);
+      if (barber.assignedBranchId === br.id) {
+        barber.assignedBranchId = null;
+      } else {
+        barber.assignedBranchId = br.id; // Single branch per day enforced
+      }
+      renderAssignBarbersSheetList();
+    }
+
+    // NEW BRANCH SHEET
+    function openNewBranchSheet() {
+      state.newBranchAud = 'BOTH';
+      setNewBranchAud('BOTH');
+      document.getElementById('sheet-new-branch').classList.remove('hidden');
+    }
+    function closeNewBranchSheet() {
+      document.getElementById('sheet-new-branch').classList.add('hidden');
+    }
+    function setNewBranchAud(aud) {
+      state.newBranchAud = aud;
+      document.querySelectorAll('.nba-btn').forEach(btn => {
+        btn.className = btn.dataset.nba === aud
+          ? 'nba-btn py-2 rounded-xl border border-indigo-600 bg-indigo-50 text-xs font-bold text-indigo-700'
+          : 'nba-btn py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600';
+      });
+    }
+    function confirmCreateBranch() {
+      const name = document.getElementById('nb-name').value.trim();
+      const area = document.getElementById('nb-area').value.trim() || 'Colombo';
+      const description = document.getElementById('nb-desc').value.trim() || 'Modern salon branch with scheduled appointments and expert stylists.';
+      if (!name) {
+        showToast('Enter branch name');
+        return;
+      }
+      state.branches.push({
+        id: 'br-' + Date.now(),
+        groupName: 'Velvet Blade',
+        name,
+        area,
+        audience: state.newBranchAud,
+        isOpenToday: true,
+        openHours: 'Mon – Sun • 9:00 AM – 8:00 PM',
+        rating: 5.0,
+        isFavorite: false,
+        description,
+        coverGradient: 'from-indigo-800 via-slate-800 to-slate-900',
+        galleryGradients: [
+          { title: 'Main Floor', grad: 'from-indigo-600 to-slate-800' },
+          { title: 'Styling Lounge', grad: 'from-emerald-600 to-slate-800' }
+        ],
+        assignedServiceIds: []
+      });
+      document.getElementById('nb-name').value = '';
+      document.getElementById('nb-area').value = '';
+      document.getElementById('nb-desc').value = '';
+      closeNewBranchSheet();
+      renderOwnerBranches();
+      showToast(`Created "${name}"!`);
+    }
+
+    function renderOwnerProfile() {
+      document.getElementById('owner-prof-branches').textContent = `${state.branches.length} Branches`;
+      document.getElementById('owner-prof-staff').textContent = `${state.staff.length} Staff`;
+    }
+
+    // =========================================================================
+    // GENERIC BOTTOM FORM SHEET BRANCH PICKER (REPLACES ALL DROPDOWNS!)
+    // =========================================================================
+    let _branchPickerCallback = null;
+
+    function openBranchPickerSheet({ title, includeAll = false, includeUnassign = false, selectedId = null, onSelect }) {
+      _branchPickerCallback = onSelect;
+      document.getElementById('bp-sheet-title').textContent = title;
+
+      let html = '';
+      if (includeAll) {
+        const active = selectedId === 'ALL';
+        html += `
+          <button onclick="selectBranchPickerValue('ALL')" class="w-full p-3 rounded-2xl border ${active ? 'border-indigo-600 bg-indigo-50 text-indigo-700' : 'border-slate-200 bg-white text-slate-900'} flex items-center justify-between text-left">
+            <div>
+              <div class="text-xs font-extrabold">All Branches</div>
+              <div class="text-[10px] text-slate-500">Combined revenue & bookings across all locations</div>
+            </div>
+            ${active ? '<span class="text-xs font-extrabold text-indigo-600">✓</span>' : ''}
+          </button>
+        `;
+      }
+
+      html += state.branches.map(br => {
+        const active = selectedId === br.id;
+        return `
+          <button onclick="selectBranchPickerValue('${br.id}')" class="w-full p-3 rounded-2xl border ${active ? 'border-indigo-600 bg-indigo-50' : 'border-slate-200 bg-white'} flex items-center justify-between text-left">
+            <div>
+              <div class="flex items-center gap-1.5">
+                <span class="text-xs font-extrabold text-slate-900">${br.name}</span>
+                ${audiencePill(br.audience)}
+              </div>
+              <div class="text-[10px] text-slate-500 mt-0.5">${br.area}</div>
+            </div>
+            ${active ? '<span class="text-xs font-extrabold text-indigo-600">✓</span>' : ''}
+          </button>
+        `;
+      }).join('');
+
+      if (includeUnassign) {
+        html += `
+          <button onclick="selectBranchPickerValue(null)" class="w-full p-3 rounded-2xl border border-rose-200 bg-rose-50/60 text-rose-700 flex items-center justify-between text-left">
+            <div class="text-xs font-bold">Unassign from Branch Today</div>
+          </button>
+        `;
+      }
+
+      document.getElementById('bp-sheet-options').innerHTML = html;
+      document.getElementById('sheet-branch-picker').classList.remove('hidden');
+    }
+
+    function selectBranchPickerValue(val) {
+      closeBranchPickerSheet();
+      if (_branchPickerCallback) _branchPickerCallback(val);
+    }
+
+    function closeBranchPickerSheet() {
+      document.getElementById('sheet-branch-picker').classList.add('hidden');
+    }
+
+    // =========================================================================
+    // 3. FLOOR DESK (OWNER + RECEPTIONIST) & BARBER WORKSPACE
+    // =========================================================================
+    function openOwnerDeskBranchPicker() {
+      openBranchPickerSheet({
+        title: 'Select Branch for Floor Desk',
+        includeAll: false, // Owner Floor Desk selects a specific branch, never All!
+        selectedId: state.ownerDeskBranchId,
+        onSelect: (id) => {
+          state.ownerDeskBranchId = id;
+          renderOwnerFloorDesk();
+        }
+      });
+    }
+
+    function renderOwnerFloorDesk() {
+      const br = state.branches.find(b => b.id === state.ownerDeskBranchId) || state.branches[0];
+      state.ownerDeskBranchId = br.id;
+
+      const headerBar = `
+        <div class="bg-white border border-slate-200 rounded-2xl p-3.5 shadow-2xs space-y-2.5">
+          <div class="flex items-center justify-between">
+            <span class="text-[10px] font-extrabold uppercase tracking-wider text-indigo-600">Owner Floor Desk</span>
+            <button onclick="openWalkInSheet('owner')" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] flex items-center gap-1">
+              <i data-lucide="user-plus" class="w-3.5 h-3.5"></i> Add Walk-In
+            </button>
+          </div>
+          <!-- Form Sheet Trigger Button (No native dropdown!) -->
+          <button onclick="openOwnerDeskBranchPicker()" class="w-full bg-slate-50 border border-slate-200 hover:border-indigo-400 rounded-xl px-3 py-2.5 flex items-center justify-between text-left">
+            <div>
+              <div class="text-[10px] text-slate-400 font-semibold">Selected Branch</div>
+              <div class="text-xs font-extrabold text-slate-900">${br.name}</div>
+            </div>
+            <span class="text-[11px] font-bold text-indigo-600 flex items-center gap-1">Change <i data-lucide="chevrons-up-down" class="w-3.5 h-3.5"></i></span>
+          </button>
+        </div>
+      `;
+
+      document.getElementById('owner-desk-container').innerHTML = headerBar + buildBranchChairCardsHTML(br.id);
+      refreshIcons();
+    }
+
+    function renderReceptionistDesk() {
+      // Receptionist is locked to their assigned branch (NO branch selector!)
+      const br = state.branches.find(b => b.id === state.receptionistBranchId) || state.branches[0];
+      const banner = `
+        <div class="bg-white border border-slate-200 rounded-2xl p-3.5 shadow-2xs flex items-center justify-between">
+          <div>
+            <span class="text-[10px] font-extrabold uppercase tracking-wider text-purple-600">Assigned Branch</span>
+            <div class="text-sm font-extrabold text-slate-900">${br.name}</div>
+            <div class="text-[11px] text-slate-500">Manage chairs & desk-managed barbers</div>
+          </div>
+          <button onclick="openWalkInSheet('receptionist')" class="px-3 py-2 rounded-xl bg-emerald-600 text-white font-bold text-xs shrink-0">
+            + Walk-In
+          </button>
+        </div>
+      `;
+      document.getElementById('receptionist-desk-container').innerHTML = banner + buildBranchChairCardsHTML(br.id);
+      refreshIcons();
+    }
+
+    function buildBranchChairCardsHTML(branchId) {
+      const branchBarbers = state.staff.filter(s => s.role === 'BARBER' && s.assignedBranchId === branchId);
+      if (branchBarbers.length === 0) {
+        return `<div class="bg-white border border-slate-200 rounded-2xl p-6 text-center text-xs text-slate-500 mt-3">No barbers assigned to this branch today.</div>`;
+      }
+
+      return `<div class="space-y-3 mt-3">` + branchBarbers.map(barber => {
+        const inChair = state.bookings.find(b => b.branchId === branchId && b.barberId === barber.id && b.status === 'IN_CHAIR');
+        const upcoming = state.bookings.filter(b => b.branchId === branchId && b.barberId === barber.id && b.status === 'UPCOMING');
+
+        return `
+          <div class="bg-white border ${!barber.hasSmartphone ? 'border-amber-300' : 'border-slate-200'} rounded-2xl p-3.5 shadow-2xs space-y-2.5">
+            <div class="flex items-center justify-between">
+              <div class="flex items-center gap-2">
+                <div class="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-700 font-extrabold text-xs flex items-center justify-center">${barber.name.charAt(0)}</div>
+                <div>
+                  <div class="flex items-center gap-1.5">
+                    <span class="text-xs font-extrabold text-slate-900">${barber.name}</span>
+                    ${!barber.hasSmartphone
+                      ? `<span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">No Phone (Desk)</span>`
+                      : `<span class="text-[9px] font-semibold px-1.5 py-0.5 rounded bg-sky-50 text-sky-700">App</span>`
+                    }
+                  </div>
+                  <div class="text-[10px] text-slate-500">${barber.specialty}</div>
+                </div>
+              </div>
+              <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full ${inChair ? 'bg-amber-50 text-amber-700' : 'bg-emerald-50 text-emerald-700'}">
+                ${inChair ? 'IN CHAIR' : 'AVAILABLE'}
+              </span>
+            </div>
+
+            ${inChair ? `
+              <div class="bg-emerald-50/70 border border-emerald-200 rounded-xl p-3 space-y-2">
+                <div class="flex items-center justify-between text-[11px]">
+                  <span class="font-bold text-emerald-800">Serving Now (${inChair.timeSlot})</span>
+                  <span class="font-extrabold text-slate-900">Rs. ${inChair.amount.toLocaleString()}</span>
+                </div>
+                <div>
+                  <div class="text-xs font-extrabold text-slate-900">${inChair.customerName} ${inChair.isWalkIn ? '<span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-white text-slate-600 ml-1">Walk-In</span>' : ''}</div>
+                  <div class="text-[11px] text-slate-600">${inChair.serviceNames.join(' + ')}</div>
+                </div>
+                <button onclick="openCompleteWorkSheet('${inChair.id}')" class="w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs">
+                  ✓ Complete Work
+                </button>
+              </div>
+            ` : `
+              <div class="bg-slate-50 border border-dashed border-slate-200 rounded-xl p-2.5 text-center space-y-1.5">
+                <div class="text-[11px] text-slate-500">Chair is open</div>
+                ${upcoming.length > 0 ? `
+                  <button onclick="seatBooking('${upcoming[0].id}')" class="px-3 py-1.5 rounded-xl bg-indigo-600 text-white font-bold text-[11px]">
+                    ▶ Seat Next: ${upcoming[0].customerName} (${upcoming[0].timeSlot})
+                  </button>
+                ` : ''}
+              </div>
+            `}
+
+            ${upcoming.length > 0 ? `
+              <div class="space-y-1 pt-1">
+                <div class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Upcoming (${upcoming.length})</div>
+                ${upcoming.map(u => `
+                  <div class="flex items-center justify-between text-[11px] bg-slate-50 rounded-lg px-2.5 py-1.5">
+                    <div class="truncate pr-2">
+                      <span class="font-bold text-indigo-600 mr-1">${u.timeSlot}</span>
+                      <span class="font-semibold text-slate-800">${u.customerName}</span>
+                    </div>
+                    ${!inChair ? `<button onclick="seatBooking('${u.id}')" class="text-[10px] font-bold text-indigo-600 shrink-0">Seat →</button>` : `<span class="text-[10px] text-slate-400">Rs. ${u.amount}</span>`}
+                  </div>
+                `).join('')}
+              </div>
+            ` : ''}
+          </div>
+        `;
+      }).join('') + `</div>`;
+    }
+
+    // 4. BARBER MODE WORKSPACE (Own Bookings + Add Walk-In + Complete Work)
+    function renderBarberWorkspace() {
+      const barber = state.staff.find(s => s.id === state.loggedInBarberId);
+      const br = state.branches.find(b => b.id === barber?.assignedBranchId);
+      const myBookings = state.bookings.filter(b => b.barberId === barber.id && b.dateKey === 'TODAY');
+      const inChair = myBookings.find(b => b.status === 'IN_CHAIR');
+      const upcoming = myBookings.filter(b => b.status === 'UPCOMING');
+      const completed = myBookings.filter(b => b.status === 'COMPLETED');
+      const myEarnings = completed.reduce((s, b) => s + b.amount, 0);
+
+      document.getElementById('barber-workspace-container').innerHTML = `
+        <!-- Barber Today Summary -->
+        <div class="bg-gradient-to-r from-indigo-600 to-indigo-700 rounded-2xl p-4 text-white shadow-sm flex items-center justify-between">
+          <div>
+            <div class="text-[10px] font-bold uppercase tracking-wider text-indigo-200">${br ? br.name : 'Assigned Branch'}</div>
+            <div class="text-xl font-extrabold mt-0.5">Rs. ${myEarnings.toLocaleString()}</div>
+            <div class="text-[11px] text-indigo-100 mt-0.5">${completed.length} Completed • ${upcoming.length} Upcoming</div>
+          </div>
+          <button onclick="openWalkInSheet('barber')" class="px-3 py-2 rounded-xl bg-white text-indigo-700 font-extrabold text-xs shadow-xs">
+            + Walk-In
+          </button>
+        </div>
+
+        <!-- Current Chair -->
+        <div class="space-y-2">
+          <h3 class="text-xs font-extrabold uppercase tracking-wider text-slate-500">Current Chair</h3>
+          ${inChair ? `
+            <div class="bg-white border-2 border-emerald-500 rounded-2xl p-4 space-y-2.5 shadow-2xs">
+              <div class="flex items-center justify-between">
+                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">IN SERVICE • ${inChair.timeSlot}</span>
+                <span class="text-sm font-extrabold text-slate-900">Rs. ${inChair.amount.toLocaleString()}</span>
+              </div>
+              <div>
+                <div class="text-sm font-extrabold text-slate-900">${inChair.customerName}</div>
+                <div class="text-xs text-slate-600">${inChair.serviceNames.join(' + ')}</div>
+              </div>
+              <button onclick="openCompleteWorkSheet('${inChair.id}')" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs">
+                ✓ Complete Work
+              </button>
+            </div>
+          ` : `
+            <div class="bg-white border border-dashed border-slate-300 rounded-2xl p-4 text-center text-xs text-slate-500">
+              No customer seated right now. Start your next booking below.
+            </div>
+          `}
+        </div>
+
+        <!-- My Upcoming Bookings -->
+        <div class="space-y-2">
+          <h3 class="text-xs font-extrabold uppercase tracking-wider text-slate-500">My Bookings Today (${upcoming.length})</h3>
+          ${upcoming.length === 0
+            ? `<div class="bg-white border border-slate-200 rounded-2xl p-4 text-center text-xs text-slate-400">No remaining bookings today.</div>`
+            : upcoming.map(u => `
+              <div class="bg-white border border-slate-200 rounded-2xl p-3.5 flex items-center justify-between gap-2 shadow-2xs">
+                <div class="min-w-0">
+                  <div class="flex items-center gap-1.5">
+                    <span class="text-xs font-extrabold text-indigo-600">${u.timeSlot}</span>
+                    <span class="text-xs font-extrabold text-slate-900 truncate">${u.customerName}</span>
+                    ${u.isWalkIn ? '<span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-50 text-amber-700">Walk-In</span>' : ''}
+                  </div>
+                  <div class="text-[11px] text-slate-500 truncate mt-0.5">${u.serviceNames.join(' + ')}</div>
+                </div>
+                ${!inChair ? `
+                  <button onclick="seatBooking('${u.id}')" class="px-3 py-1.5 rounded-xl bg-indigo-600 text-white font-bold text-[11px] shrink-0">
+                    Start
+                  </button>
+                ` : `<span class="text-xs font-bold text-slate-400 shrink-0">Rs. ${u.amount}</span>`}
+              </div>
+            `).join('')
+          }
+        </div>
+      `;
+    }
+
+    function seatBooking(bookingId) {
+      const bk = state.bookings.find(b => b.id === bookingId);
+      if (!bk) return;
+      bk.status = 'IN_CHAIR';
+      refreshActiveDeskOrBarber();
+      showToast(`Started service for ${bk.customerName}`);
+    }
+
+    // WALK-IN SHEET (Shared across Owner, Receptionist, and Barber)
+    function openWalkInSheet(roleContext) {
+      let branchId = state.ownerDeskBranchId;
+      let defaultBarberId = null;
+
+      if (roleContext === 'receptionist') {
+        branchId = state.receptionistBranchId;
+      } else if (roleContext === 'barber') {
+        const barber = state.staff.find(s => s.id === state.loggedInBarberId);
+        branchId = barber?.assignedBranchId || 'br-1';
+        defaultBarberId = barber?.id;
+      }
+
+      const br = state.branches.find(b => b.id === branchId) || state.branches[0];
+      const barbers = state.staff.filter(s => s.role === 'BARBER' && s.assignedBranchId === br.id);
+      const services = state.masterServices.filter(s => br.assignedServiceIds.includes(s.id));
+
+      state.walkInContext = {
+        role: roleContext,
+        branchId: br.id,
+        barberId: defaultBarberId || barbers[0]?.id || 'st-1',
+        serviceId: services[0]?.id || 'srv-1'
+      };
+
+      // Hide barber selector if Barber is adding for themselves
+      document.getElementById('wi-barber-wrapper').classList.toggle('hidden', roleContext === 'barber');
+      renderWalkInSheetSelections();
+      document.getElementById('sheet-walkin').classList.remove('hidden');
+    }
+
+    function closeWalkInSheet() {
+      document.getElementById('sheet-walkin').classList.add('hidden');
+    }
+
+    function renderWalkInSheetSelections() {
+      const br = state.branches.find(b => b.id === state.walkInContext.branchId);
+      const barbers = state.staff.filter(s => s.role === 'BARBER' && s.assignedBranchId === br.id);
+      const services = state.masterServices.filter(s => br.assignedServiceIds.includes(s.id));
+
+      document.getElementById('wi-barber-pills').innerHTML = barbers.map(b => {
+        const active = state.walkInContext.barberId === b.id;
+        return `<button type="button" onclick="state.walkInContext.barberId='${b.id}'; renderWalkInSheetSelections();" class="px-3 py-1.5 rounded-xl text-xs font-bold border ${active ? 'border-indigo-600 bg-indigo-50 text-indigo-700' : 'border-slate-200 bg-slate-50 text-slate-600'}">${b.name}</button>`;
+      }).join('');
+
+      document.getElementById('wi-service-pills').innerHTML = services.map(s => {
+        const active = state.walkInContext.serviceId === s.id;
+        return `
+          <div onclick="state.walkInContext.serviceId='${s.id}'; renderWalkInSheetSelections();" class="cursor-pointer p-2.5 rounded-xl border ${active ? 'border-emerald-600 bg-emerald-50/70' : 'border-slate-200 bg-slate-50'} flex items-center justify-between text-xs">
+            <span class="font-bold text-slate-900">${s.name}</span>
+            <span class="font-extrabold text-emerald-600">Rs. ${s.price.toLocaleString()}</span>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function confirmAddWalkIn() {
+      const custName = document.getElementById('wi-cust-name').value.trim() || 'Walk-In Guest';
+      const srv = state.masterServices.find(s => s.id === state.walkInContext.serviceId);
+      const br = state.branches.find(b => b.id === state.walkInContext.branchId);
+      const bar = state.staff.find(s => s.id === state.walkInContext.barberId);
+
+      state.bookings.push({
+        id: 'bk-' + Date.now(),
+        branchId: state.walkInContext.branchId,
+        barberId: state.walkInContext.barberId,
+        customerName: custName,
+        dateKey: 'TODAY',
+        dateLabel: 'Today',
+        timeSlot: 'Walk-In',
+        serviceNames: srv ? [srv.name] : ['Salon Service'],
+        amount: srv ? srv.price : 1500,
+        duration: srv ? srv.duration : 30,
+        status: 'UPCOMING',
+        paymentMethod: null,
+        isWalkIn: true
+      });
+
+      state.recentActivities.unshift({
+        id: 'act-' + Date.now(),
+        text: `Walk-in "${custName}" added for ${bar ? bar.name : 'Barber'}`,
+        branch: br ? br.name.replace('Velvet Blade — ', '') : 'Branch',
+        time: 'Just now',
+        icon: 'user-plus',
+        color: 'text-indigo-600'
+      });
+
+      document.getElementById('wi-cust-name').value = '';
+      closeWalkInSheet();
+      refreshActiveDeskOrBarber();
+      showToast(`Added walk-in ${custName}!`);
+    }
+
+    // COMPLETE WORK SHEET (NO TIP FIELD!)
+    function openCompleteWorkSheet(bookingId) {
+      const bk = state.bookings.find(b => b.id === bookingId);
+      if (!bk) return;
+      const bar = state.staff.find(s => s.id === bk.barberId);
+
+      state.completingBookingId = bookingId;
+      state.cwPayment = 'CASH';
+
+      document.getElementById('cw-cust-name').textContent = bk.customerName;
+      document.getElementById('cw-barber-name').textContent = bar ? bar.name : 'Barber';
+      document.getElementById('cw-services').textContent = bk.serviceNames.join(' + ');
+      document.getElementById('cw-amount').value = bk.amount;
+
+      setCwPayment('CASH');
+      document.getElementById('sheet-complete-work').classList.remove('hidden');
+    }
+
+    function closeCompleteWorkSheet() {
+      document.getElementById('sheet-complete-work').classList.add('hidden');
+    }
+
+    function setCwPayment(method) {
+      state.cwPayment = method;
+      document.querySelectorAll('.cwpay-btn').forEach(btn => {
+        btn.className = btn.dataset.cwpay === method
+          ? 'cwpay-btn py-2.5 rounded-xl border border-emerald-600 bg-emerald-50 text-emerald-700 font-bold text-xs'
+          : 'cwpay-btn py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-slate-600 font-semibold text-xs';
+      });
+    }
+
+    function confirmCompleteWork() {
+      const bk = state.bookings.find(b => b.id === state.completingBookingId);
+      if (!bk) return;
+      const br = state.branches.find(b => b.id === bk.branchId);
+      const amount = parseInt(document.getElementById('cw-amount').value, 10) || bk.amount;
+
+      bk.amount = amount;
+      bk.status = 'COMPLETED';
+      bk.paymentMethod = state.cwPayment;
+
+      state.recentActivities.unshift({
+        id: 'act-' + Date.now(),
+        text: `Completed ${bk.serviceNames[0]} (Rs. ${amount.toLocaleString()} • ${state.cwPayment}) for ${bk.customerName}`,
+        branch: br ? br.name.replace('Velvet Blade — ', '') : 'Branch',
+        time: 'Just now',
+        icon: 'check-circle-2',
+        color: 'text-emerald-600'
+      });
+
+      closeCompleteWorkSheet();
+      refreshActiveDeskOrBarber();
+      showToast(`Completed! Rs. ${amount.toLocaleString()} (${state.cwPayment})`);
+    }
+
+    function refreshActiveDeskOrBarber() {
+      if (state.role === 'owner' && state.ownerTab === 'desk') renderOwnerFloorDesk();
+      if (state.role === 'owner' && state.ownerTab === 'dashboard') renderOwnerDashboard();
+      if (state.role === 'receptionist') renderReceptionistDesk();
+      if (state.role === 'barber') renderBarberWorkspace();
+    }
+
+    // =========================================================================
+    // INIT
+    // =========================================================================
+    window.addEventListener('DOMContentLoaded', () => {
+      switchRole('customer');
+    });
+  </script>
+
+  <script>
+    /* =====================================================================
+       MOTION LAYER — purely visual. It never edits state, handlers or markup;
+       it only adds Web Animations to elements after the app has rendered them.
+       ===================================================================== */
+    (function () {
+      const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const frame = document.getElementById('mobile-frame');
+      const scrollArea = document.getElementById('mobile-scroll-area');
+      const EASE = 'cubic-bezier(.22,1,.36,1)';
+
+      // One orchestrated load-in
+      requestAnimationFrame(() => document.body.classList.add('bq-ready'));
+      if (reduce || !frame) return;
+
+      // --- Staggered rise for the cards of a screen that just appeared ---
+      function topLevelCards(root) {
+        const all = Array.from(root.querySelectorAll(
+          '[class*="rounded-3xl"], [class*="rounded-2xl"], [class*="rounded-xl"][class*="border"]'
+        ));
+        return all.filter(el => {
+          if (el.tagName === 'INPUT' || el.tagName === 'BUTTON' && el.closest('nav')) return false;
+          let p = el.parentElement;
+          while (p && p !== root) {
+            if (all.includes(p)) return false;
+            p = p.parentElement;
+          }
+          return true;
+        });
+      }
+
+      function staggerIn(root) {
+        if (!root || root.classList.contains('hidden')) return;
+        const cards = topLevelCards(root).filter(el => el.offsetParent !== null).slice(0, 9);
+        cards.forEach((el, i) => {
+          el.animate(
+            [
+              { opacity: 0, transform: 'translateY(18px) scale(.985)' },
+              { opacity: 1, transform: 'translateY(0) scale(1)' }
+            ],
+            { duration: 520, delay: 60 + i * 55, easing: EASE, fill: 'backwards' }
+          );
+        });
+        countUps(root);
+      }
+
+      // --- Count-up for dashboard numbers (restores the exact original text) ---
+      function countUps(root) {
+        ['owner-kpi-income', 'owner-kpi-bookings', 'owner-kpi-barbers'].forEach(id => {
+          const el = document.getElementById(id);
+          if (!el || !root.contains(el)) return;
+          const final = el.textContent;
+          const m = final.match(/^(.*?)([\d,]+)(.*)$/);
+          if (!m) return;
+          const target = parseInt(m[2].replace(/,/g, ''), 10);
+          if (!isFinite(target) || target === 0) return;
+          const start = performance.now(), dur = 900;
+          (function tick(now) {
+            const t = Math.min(1, (now - start) / dur);
+            const eased = 1 - Math.pow(1 - t, 4);
+            el.dataset.bqCounting = '1';
+            if (t < 1) {
+              el.textContent = m[1] + Math.round(target * eased).toLocaleString() + m[3];
+              requestAnimationFrame(tick);
+            } else {
+              el.textContent = final;
+              delete el.dataset.bqCounting;
+            }
+          })(start);
+        });
+      }
+
+      // --- Watch for screens / modes / overlays / sheets being revealed ---
+      const obs = new MutationObserver(muts => {
+        const seen = new Set();
+        muts.forEach(mu => {
+          if (mu.type !== 'attributes') return;
+          const el = mu.target;
+          const was = (mu.oldValue || '').split(/\s+/).includes('hidden');
+          const now = el.classList.contains('hidden');
+          if (was && !now && !seen.has(el)) {
+            seen.add(el);
+            const isSheet = /^sheet-/.test(el.id);
+            if (!isSheet) staggerIn(el);
+            else {
+              // sheet options rise one after another
+              const rows = Array.from(el.querySelectorAll('button')).filter(b => b.offsetParent !== null).slice(0, 8);
+              rows.forEach((b, i) => b.animate(
+                [{ opacity: 0, transform: 'translateY(12px)' }, { opacity: 1, transform: 'translateY(0)' }],
+                { duration: 380, delay: 140 + i * 40, easing: EASE, fill: 'backwards' }
+              ));
+            }
+          }
+        });
+      });
+      obs.observe(frame, { subtree: true, attributes: true, attributeFilter: ['class'], attributeOldValue: true });
+
+      // First paint of the visible customer screen
+      setTimeout(() => {
+        const first = document.getElementById('cust-screen-explore');
+        if (first) staggerIn(first);
+      }, 500);
+
+      // --- Heart + toggle micro-interaction (animates the clicked control only) ---
+      document.addEventListener('click', e => {
+        const btn = e.target.closest('button');
+        if (!btn) return;
+        const oc = btn.getAttribute('onclick') || '';
+        if (/toggle(Salon|Barber)Fav|toggleBookingBranchFavorite/.test(oc)) {
+          btn.animate(
+            [{ transform: 'scale(1)' }, { transform: 'scale(1.35)' }, { transform: 'scale(.92)' }, { transform: 'scale(1)' }],
+            { duration: 420, easing: 'cubic-bezier(.34,1.56,.64,1)' }
+          );
+        }
+      }, true);
+    })();
+
+  </script>
+</body>
+</html>

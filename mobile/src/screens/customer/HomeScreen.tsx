@@ -3,8 +3,9 @@ import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { CompositeScreenProps } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Animated,
   FlatList,
   Pressable,
   RefreshControl,
@@ -29,23 +30,27 @@ import { appConfig } from '../../config/app';
 import { useT } from '../../i18n';
 import type { CustomerStackParamList, CustomerTabParamList } from '../../navigation/types';
 import { useAuthStore } from '../../store/authStore';
+import { pickDefaultWorkspace, useWorkspaceStore } from '../../store/workspaceStore';
 import { useTheme } from '../../theme/ThemeProvider';
 import {
+  AppImage,
   Avatar,
   BarberCard,
   Card,
-  Chip,
+  CATEGORY_IMAGES,
   EmptyState,
+  getShadow,
+  HERO_PROMO_IMAGE,
   IconButton,
+  lightImpact,
+  radius,
+  resolveSalonCoverSource,
   SalonCard,
   Screen,
   SearchInput,
   SectionHeader,
+  selectionFeedback,
   SkeletonCard,
-  StatusBadge,
-  getShadow,
-  lightImpact,
-  radius,
   spacing,
 } from '../../ui';
 import { formatCurrency } from '../../utils/format';
@@ -59,12 +64,17 @@ type FilterType = 'all' | 'haircut' | 'beard' | 'kids';
 
 export function HomeScreen({ navigation }: Props) {
   const t = useT();
-  const { colors } = useTheme();
+  const { colors, gradients } = useTheme();
   const user = useAuthStore((s) => s.user);
+  const roles = useAuthStore((s) => s.roles);
+  const setActiveWorkspace = useWorkspaceStore((s) => s.setActiveWorkspace);
+  const dashboardWorkspace = pickDefaultWorkspace(roles);
   const queryClient = useQueryClient();
 
   const [searchText, setSearchText] = useState('');
   const [selectedFilter, setSelectedFilter] = useState<FilterType>('all');
+
+  const pulseAnim = useRef(new Animated.Value(1)).current;
 
   const salonsQuery = useQuery({
     queryKey: ['salons', ''],
@@ -92,6 +102,26 @@ export function HomeScreen({ navigation }: Props) {
   });
 
   useQueueSocket(activeQueueQuery.data?.branch_id);
+
+  useEffect(() => {
+    if (!activeQueueQuery.data) return;
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulseAnim, {
+          toValue: 1.35,
+          duration: 850,
+          useNativeDriver: true,
+        }),
+        Animated.timing(pulseAnim, {
+          toValue: 1,
+          duration: 850,
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [activeQueueQuery.data, pulseAnim]);
 
   const toggleFavMutation = useMutation({
     mutationFn: async ({
@@ -149,9 +179,43 @@ export function HomeScreen({ navigation }: Props) {
     const list = appointmentsQuery.data?.appointments ?? [];
     const now = Date.now();
     return list
-      .filter((a) => a.status === 'BOOKED' && new Date(a.start_at).getTime() >= now - 3600000)
+      .filter(
+        (a) =>
+          (a.status === 'BOOKED' || a.status === 'CONFIRMED' || a.status === 'RESCHEDULED') &&
+          new Date(a.start_at).getTime() >= now - 3600000,
+      )
       .sort((a, b) => new Date(a.start_at).getTime() - new Date(b.start_at).getTime())[0];
   }, [appointmentsQuery.data]);
+
+  const serviceCategories = useMemo(
+    () => [
+      {
+        key: 'all' as FilterType,
+        label: t('explore.filterAll'),
+        image: CATEGORY_IMAGES.all,
+        query: undefined,
+      },
+      {
+        key: 'haircut' as FilterType,
+        label: t('explore.filterHaircut'),
+        image: CATEGORY_IMAGES.haircut,
+        query: 'Haircut',
+      },
+      {
+        key: 'beard' as FilterType,
+        label: t('explore.filterBeard'),
+        image: CATEGORY_IMAGES.beard,
+        query: 'Beard',
+      },
+      {
+        key: 'kids' as FilterType,
+        label: t('explore.filterKids'),
+        image: CATEGORY_IMAGES.kids,
+        query: 'Kids',
+      },
+    ],
+    [t],
+  );
 
   const handleSearchSubmit = () => {
     const q = searchText.trim();
@@ -159,6 +223,7 @@ export function HomeScreen({ navigation }: Props) {
   };
 
   const handleFilterPress = (filter: FilterType, queryStr?: string) => {
+    selectionFeedback();
     setSelectedFilter(filter);
     if (queryStr) {
       navigation.navigate('ExploreTab', { initialQuery: queryStr });
@@ -172,6 +237,7 @@ export function HomeScreen({ navigation }: Props) {
       businessName: salon.business_name,
       address: salon.address,
       phone: salon.phone,
+      coverImageUrl: salon.cover_image_url ?? salon.business_logo,
       workingHours: salon.working_hours,
       preselectedBarberId: preselectedBarber?.id,
       preselectedBarberName: preselectedBarber?.name || undefined,
@@ -214,10 +280,18 @@ export function HomeScreen({ navigation }: Props) {
             onPress={() => navigation.navigate('ProfileTab')}
             style={styles.userRow}
           >
-            <Avatar name={user?.name ?? appConfig.name} size="md" status="online" />
+            <Avatar
+              name={user?.name ?? appConfig.name}
+              uri={user?.avatar_url}
+              size="md"
+              status="online"
+            />
             <View style={styles.greetingTextCol}>
-              <AppText variant="caption" style={{ color: colors.textMuted }}>
-                {appConfig.name}
+              <AppText
+                variant="label"
+                style={{ color: colors.primary, letterSpacing: 1.1, fontSize: 11 }}
+              >
+                {appConfig.name.toUpperCase()}
               </AppText>
               <AppText variant="heading2" numberOfLines={1}>
                 {t('home.welcome', { name: user?.name ?? '' })}
@@ -225,6 +299,17 @@ export function HomeScreen({ navigation }: Props) {
             </View>
           </Pressable>
           <View style={styles.headerActions}>
+            {dashboardWorkspace ? (
+              <IconButton
+                icon="briefcase-outline"
+                variant="primary"
+                onPress={() => {
+                  lightImpact();
+                  setActiveWorkspace(dashboardWorkspace);
+                }}
+                accessibilityLabel={t('home.goToDashboard')}
+              />
+            ) : null}
             <IconButton
               icon="calendar-outline"
               variant="surface"
@@ -245,19 +330,30 @@ export function HomeScreen({ navigation }: Props) {
               }}
               style={[
                 styles.liveQueueBanner,
-                getShadow(colors, 'md'),
+                getShadow(colors, 'lg'),
                 {
                   backgroundColor:
-                    activeQueue.status === 'CALLED' ? colors.warning : colors.primary,
+                    activeQueue.status === 'CALLED' ? colors.warning : colors.ink,
+                  experimental_backgroundImage:
+                    activeQueue.status === 'CALLED' ? undefined : gradients.ink,
                 },
               ]}
             >
               <View style={styles.liveQueueTop}>
                 <View style={styles.livePulseRow}>
-                  <View style={[styles.whiteDot, { backgroundColor: colors.onPrimary }]} />
+                  <Animated.View
+                    style={[
+                      styles.whiteDot,
+                      {
+                        backgroundColor:
+                          activeQueue.status === 'CALLED' ? colors.onPrimary : colors.success,
+                        transform: [{ scale: pulseAnim }],
+                      },
+                    ]}
+                  />
                   <AppText
                     variant="label"
-                    style={{ color: colors.onPrimary, letterSpacing: 0.6 }}
+                    style={{ color: colors.onInk, letterSpacing: 0.7 }}
                   >
                     {activeQueue.status === 'CALLED'
                       ? t('waitScreen.statusCalled')
@@ -265,8 +361,8 @@ export function HomeScreen({ navigation }: Props) {
                   </AppText>
                 </View>
                 {activeQueue.token_number ? (
-                  <View style={[styles.tokenPill, { backgroundColor: colors.overlay }]}>
-                    <AppText variant="label" style={{ color: colors.onPrimary }}>
+                  <View style={[styles.tokenPill, { backgroundColor: colors.glass }]}>
+                    <AppText variant="label" style={{ color: colors.onInk }}>
                       #{activeQueue.token_number}
                     </AppText>
                   </View>
@@ -274,41 +370,41 @@ export function HomeScreen({ navigation }: Props) {
               </View>
 
               <View style={styles.liveQueueMain}>
-                <View style={{ flex: 1, gap: 2 }}>
+                <View style={{ flex: 1, gap: 3 }}>
                   <AppText
-                    variant="heading1"
-                    style={{ color: colors.onPrimary, fontWeight: '800' }}
+                    variant="largeHeading"
+                    style={{ color: colors.onInk, fontWeight: '800' }}
                   >
                     {t('waitScreen.position', { position: activeQueue.position })}
                   </AppText>
                   <AppText
                     variant="bodySmall"
-                    style={{ color: colors.onPrimary, opacity: 0.9 }}
+                    style={{ color: colors.onInkMuted }}
                     numberOfLines={1}
                   >
                     {activeQueue.business_name} • {activeQueue.branch_name}
                   </AppText>
                 </View>
-                <View style={styles.liveQueueCta}>
+                <View style={[styles.liveQueueCtaPill, { backgroundColor: colors.primary }]}>
                   <AppText variant="label" style={{ color: colors.onPrimary }}>
                     {t('waitScreen.inQueueCardView')}
                   </AppText>
-                  <Ionicons name="arrow-forward" size={16} color={colors.onPrimary} />
+                  <Ionicons name="arrow-forward" size={14} color={colors.onPrimary} />
                 </View>
               </View>
 
-              <View style={[styles.liveQueueMetaBar, { borderTopColor: colors.overlay }]}>
+              <View style={[styles.liveQueueMetaBar, { borderTopColor: colors.inkBorder }]}>
                 <View style={styles.inlineIconText}>
-                  <Ionicons name="people-outline" size={14} color={colors.onPrimary} />
-                  <AppText variant="caption" style={{ color: colors.onPrimary }}>
+                  <Ionicons name="people-outline" size={14} color={colors.onInkMuted} />
+                  <AppText variant="caption" style={{ color: colors.onInk }}>
                     {activeQueue.people_ahead === 0
                       ? t('waitScreen.youAreNext')
                       : t('waitScreen.peopleAhead', { count: activeQueue.people_ahead })}
                   </AppText>
                 </View>
                 <View style={styles.inlineIconText}>
-                  <Ionicons name="time-outline" size={14} color={colors.onPrimary} />
-                  <AppText variant="caption" style={{ color: colors.onPrimary }}>
+                  <Ionicons name="time-outline" size={14} color={colors.onInkMuted} />
+                  <AppText variant="caption" style={{ color: colors.onInk }}>
                     {t('waitScreen.estimatedWait', {
                       minutes: activeQueue.estimated_wait_minutes,
                     })}
@@ -319,60 +415,125 @@ export function HomeScreen({ navigation }: Props) {
           </View>
         ) : null}
 
-        {/* Hero Search & Discovery Card */}
+        {/* Editorial Promotional Hero Banner + Discovery Search */}
         <View style={styles.paddedSection}>
-          <Card variant="elevated" padding="lg" style={styles.searchHeroCard}>
-            <View style={{ gap: 4 }}>
-              <View style={styles.rowBetween}>
-                <AppText variant="heading2" style={{ flex: 1 }}>
+          <View style={[styles.heroCardWrap, getShadow(colors, 'md')]}>
+            <AppImage
+              source={HERO_PROMO_IMAGE}
+              scrim="strong"
+              borderRadius={radius.xxl}
+              style={styles.heroBannerImage}
+            >
+              <View style={styles.heroTopRow}>
+                <View style={[styles.heroBadgePill, { backgroundColor: colors.glass }]}>
+                  <View style={[styles.liveDot, { backgroundColor: colors.success }]} />
+                  <AppText
+                    variant="label"
+                    style={{ color: colors.onGlass, fontSize: 11, letterSpacing: 0.8 }}
+                  >
+                    {t('home.heroEyebrow')}
+                  </AppText>
+                </View>
+                <View style={[styles.heroBadgePill, { backgroundColor: colors.glass }]}>
+                  <Ionicons name="flash" size={12} color={colors.accent} />
+                  <AppText variant="label" style={{ color: colors.onGlass, fontSize: 11 }}>
+                    {t('home.liveQueueReady')}
+                  </AppText>
+                </View>
+              </View>
+
+              <View style={styles.heroBottomTextWrap}>
+                <AppText
+                  variant="heading1"
+                  style={{ color: colors.onGlass, fontWeight: '800', lineHeight: 30 }}
+                >
                   {t('home.findSalonTitle')}
                 </AppText>
-                <StatusBadge label={t('home.liveQueueReady')} tone="success" size="sm" />
+                <AppText
+                  variant="bodySmall"
+                  style={{ color: colors.onGlassMuted }}
+                  numberOfLines={2}
+                >
+                  {t('home.findSalonSubtitle')}
+                </AppText>
               </View>
-              <AppText variant="caption" style={{ color: colors.textSecondary }}>
-                {t('home.findSalonSubtitle')}
-              </AppText>
+            </AppImage>
+
+            <View style={[styles.searchDock, { backgroundColor: colors.surface }]}>
+              <SearchInput
+                placeholder={t('explore.searchPlaceholder')}
+                value={searchText}
+                onChangeText={setSearchText}
+                onSubmitEditing={handleSearchSubmit}
+                onClear={() => setSearchText('')}
+              />
             </View>
+          </View>
+        </View>
 
-            <SearchInput
-              placeholder={t('explore.searchPlaceholder')}
-              value={searchText}
-              onChangeText={setSearchText}
-              onSubmitEditing={handleSearchSubmit}
-              onClear={() => setSearchText('')}
+        {/* Visual Service Categories (Photography Tiles) */}
+        <View style={styles.sectionBlock}>
+          <View style={styles.paddedHeader}>
+            <SectionHeader
+              title={t('home.serviceCategories')}
+              actionLabel={t('home.heroCta')}
+              onActionPress={() => navigation.navigate('ExploreTab')}
             />
-
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.chipsRow}
-            >
-              <Chip
-                label={t('explore.filterAll')}
-                selected={selectedFilter === 'all'}
-                leftIcon="sparkles-outline"
-                onPress={() => handleFilterPress('all')}
-              />
-              <Chip
-                label={t('explore.filterHaircut')}
-                selected={selectedFilter === 'haircut'}
-                leftIcon="cut-outline"
-                onPress={() => handleFilterPress('haircut', 'Haircut')}
-              />
-              <Chip
-                label={t('explore.filterBeard')}
-                selected={selectedFilter === 'beard'}
-                leftIcon="man-outline"
-                onPress={() => handleFilterPress('beard', 'Beard')}
-              />
-              <Chip
-                label={t('explore.filterKids')}
-                selected={selectedFilter === 'kids'}
-                leftIcon="happy-outline"
-                onPress={() => handleFilterPress('kids', 'Kids')}
-              />
-            </ScrollView>
-          </Card>
+          </View>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.horizontalList}
+          >
+            {serviceCategories.map((cat) => {
+              const isSelected = selectedFilter === cat.key;
+              return (
+                <Pressable
+                  key={cat.key}
+                  onPress={() => handleFilterPress(cat.key, cat.query)}
+                  style={[
+                    styles.categoryTile,
+                    getShadow(colors, 'sm'),
+                    isSelected && {
+                      borderColor: colors.primary,
+                      borderWidth: 2,
+                    },
+                  ]}
+                >
+                  <AppImage
+                    source={cat.image}
+                    scrim="bottom"
+                    borderRadius={radius.lg}
+                    style={styles.categoryTileImage}
+                  >
+                    <View style={styles.categoryTileTop}>
+                      {isSelected ? (
+                        <View style={[styles.categoryCheckDot, { backgroundColor: colors.primary }]}>
+                          <Ionicons name="checkmark" size={12} color={colors.onPrimary} />
+                        </View>
+                      ) : null}
+                    </View>
+                    <View style={styles.categoryTileBottom}>
+                      <AppText
+                        variant="bodyBold"
+                        numberOfLines={1}
+                        style={{ color: colors.onGlass, fontSize: 14, fontWeight: '700' }}
+                      >
+                        {cat.label}
+                      </AppText>
+                      <AppText
+                        variant="caption"
+                        numberOfLines={1}
+                        style={{ color: colors.onGlassMuted, fontSize: 11 }}
+                      >
+                        {t('home.categoryServicesSub')}
+                      </AppText>
+                    </View>
+                  </AppImage>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
         </View>
 
         {/* Next Upcoming Appointment Summary */}
@@ -384,40 +545,48 @@ export function HomeScreen({ navigation }: Props) {
               onActionPress={() => navigation.navigate('AppointmentsTab')}
             />
             <Card
-              variant="outlined"
+              variant="elevated"
               padding="md"
               onPress={() => navigation.navigate('AppointmentsTab')}
-              style={{ marginTop: spacing.sm }}
+              style={{ marginTop: spacing.xs }}
             >
               <View style={styles.rowBetween}>
                 <View style={styles.rowCenter}>
-                  <View
-                    style={[
-                      styles.dateBadgeBox,
-                      { backgroundColor: colors.primaryLight, borderColor: colors.primaryBorder },
-                    ]}
-                  >
-                    <Ionicons name="calendar" size={20} color={colors.primary} />
-                  </View>
-                  <View style={{ flex: 1, gap: 2 }}>
+                  <AppImage
+                    source={
+                      resolveSalonCoverSource({
+                        coverImageUrl: nextAppointment.branch_cover_image_url,
+                        seed: nextAppointment.branch_id,
+                      }).primary
+                    }
+                    fallbackSeed={nextAppointment.branch_id}
+                    borderRadius={radius.md}
+                    style={styles.upcomingThumb}
+                  />
+                  <View style={{ flex: 1, gap: 3 }}>
                     <AppText variant="bodyBold" numberOfLines={1}>
                       {nextAppointment.business_name} • {nextAppointment.branch_name}
                     </AppText>
-                    <AppText variant="caption" style={{ color: colors.textSecondary }}>
-                      {new Date(nextAppointment.start_at).toLocaleDateString(undefined, {
-                        weekday: 'short',
-                        month: 'short',
-                        day: 'numeric',
-                      })}{' '}
-                      •{' '}
-                      {new Date(nextAppointment.start_at).toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </AppText>
+                    <View style={styles.inlineIconText}>
+                      <Ionicons name="calendar-outline" size={13} color={colors.primary} />
+                      <AppText variant="caption" style={{ color: colors.textSecondary }}>
+                        {new Date(nextAppointment.start_at).toLocaleDateString(undefined, {
+                          weekday: 'short',
+                          month: 'short',
+                          day: 'numeric',
+                        })}{' '}
+                        •{' '}
+                        {new Date(nextAppointment.start_at).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </AppText>
+                    </View>
                   </View>
                 </View>
-                <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+                <View style={[styles.upcomingChevronBox, { backgroundColor: colors.primaryLight }]}>
+                  <Ionicons name="chevron-forward" size={16} color={colors.primary} />
+                </View>
               </View>
             </Card>
           </View>
@@ -448,9 +617,12 @@ export function HomeScreen({ navigation }: Props) {
                 return (
                   <SalonCard
                     variant="featured"
+                    branchId={item.id}
                     businessName={item.business_name}
                     branchName={item.branch_name}
                     address={item.address}
+                    coverImageUrl={item.cover_image_url}
+                    businessLogo={item.business_logo}
                     activeBarbersCount={item.active_barbers_count}
                     activeBarbersLabel={t('home.barbersCount', {
                       count: item.active_barbers_count,
@@ -560,9 +732,12 @@ export function HomeScreen({ navigation }: Props) {
                 return (
                   <SalonCard
                     key={salon.id}
+                    branchId={salon.id}
                     businessName={salon.business_name}
                     branchName={salon.branch_name}
                     address={salon.address}
+                    coverImageUrl={salon.cover_image_url}
+                    businessLogo={salon.business_logo}
                     activeBarbersCount={salon.active_barbers_count}
                     activeBarbersLabel={t('home.barbersCount', {
                       count: salon.active_barbers_count,
@@ -613,7 +788,7 @@ const styles = StyleSheet.create({
   },
   greetingTextCol: {
     flex: 1,
-    gap: 1,
+    gap: 2,
   },
   headerActions: {
     flexDirection: 'row',
@@ -638,12 +813,64 @@ const styles = StyleSheet.create({
     gap: spacing.md,
     marginTop: spacing.xs,
   },
-  searchHeroCard: {
-    gap: spacing.md,
+  heroCardWrap: {
+    borderRadius: radius.xxl,
+    overflow: 'hidden',
   },
-  chipsRow: {
-    gap: spacing.sm,
-    paddingTop: 2,
+  heroBannerImage: {
+    width: '100%',
+    height: 196,
+    justifyContent: 'space-between',
+    padding: spacing.lg,
+  },
+  heroTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  heroBadgePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: spacing.sm + 2,
+    paddingVertical: 5,
+    borderRadius: radius.full,
+  },
+  liveDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  heroBottomTextWrap: {
+    gap: 4,
+  },
+  searchDock: {
+    padding: spacing.md,
+  },
+  categoryTile: {
+    width: 126,
+    height: 152,
+    borderRadius: radius.lg + 2,
+    overflow: 'hidden',
+  },
+  categoryTileImage: {
+    width: '100%',
+    height: '100%',
+    justifyContent: 'space-between',
+    padding: spacing.sm + 2,
+  },
+  categoryTileTop: {
+    alignItems: 'flex-end',
+  },
+  categoryCheckDot: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  categoryTileBottom: {
+    gap: 1,
   },
   rowBetween: {
     flexDirection: 'row',
@@ -657,16 +884,19 @@ const styles = StyleSheet.create({
     gap: spacing.md,
     flex: 1,
   },
-  dateBadgeBox: {
-    width: 44,
-    height: 44,
-    borderRadius: radius.md,
-    borderWidth: 1,
+  upcomingThumb: {
+    width: 52,
+    height: 52,
+  },
+  upcomingChevronBox: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
   },
   liveQueueBanner: {
-    borderRadius: radius.xl,
+    borderRadius: radius.xxl,
     padding: spacing.lg,
     gap: spacing.md,
   },
@@ -687,7 +917,7 @@ const styles = StyleSheet.create({
   },
   tokenPill: {
     paddingHorizontal: spacing.sm + 2,
-    paddingVertical: 3,
+    paddingVertical: 4,
     borderRadius: radius.full,
   },
   liveQueueMain: {
@@ -696,10 +926,13 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: spacing.md,
   },
-  liveQueueCta: {
+  liveQueueCtaPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 6,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.full,
   },
   liveQueueMetaBar: {
     flexDirection: 'row',

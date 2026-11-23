@@ -10,6 +10,7 @@ import { WorkspaceHeader } from '../../navigation/workspaces/WorkspaceHeader';
 import { useWorkspaceStore } from '../../store/workspaceStore';
 import { useTheme } from '../../theme/ThemeProvider';
 import {
+  AppImage,
   Button,
   Card,
   EmptyState,
@@ -18,6 +19,7 @@ import {
   StatusBadge,
   haptics,
   radius,
+  resolveSalonCoverSource,
   spacing,
 } from '../../ui';
 
@@ -40,30 +42,45 @@ export function BranchListScreen({ navigation }: Props) {
       typeof item.address === 'string'
         ? item.address
         : (item.address as any)?.address;
+    const coverSource = resolveSalonCoverSource({
+      coverImageUrl: item.cover_image_url,
+      seed: item.id,
+    });
 
     return (
       <Card
         variant={isCurrent ? 'selected' : 'elevated'}
-        padding="lg"
+        padding="none"
         onPress={() => navigation.navigate('BranchEdit', { branchId: item.id })}
+        style={styles.branchCard}
       >
-        <View style={styles.cardHeader}>
-          <View
-            style={[
-              styles.branchIcon,
-              {
-                backgroundColor: isCurrent ? colors.primary : colors.primaryLight,
-              },
-            ]}
-          >
-            <Ionicons
-              name="business-outline"
-              size={22}
-              color={isCurrent ? colors.onPrimary : colors.primary}
+        <AppImage
+          source={coverSource.primary}
+          fallbackSource={coverSource.fallback}
+          scrim="bottom"
+          style={styles.branchCover}
+        >
+          <View style={styles.coverBadgeRow}>
+            {isCurrent ? (
+              <StatusBadge label={t('owner.activeBranch')} tone="success" size="sm" />
+            ) : <View />}
+            <StatusBadge
+              label={item.is_active ? t('service.active') : t('service.inactive')}
+              tone={item.is_active ? 'primary' : 'warning'}
+              size="sm"
             />
           </View>
-          <View style={{ flex: 1, gap: 4 }}>
-            <AppText variant="heading3">{item.name}</AppText>
+          <AppText
+            variant="heading2"
+            style={{ color: colors.onGlass, fontWeight: '800' }}
+            numberOfLines={1}
+          >
+            {item.name}
+          </AppText>
+        </AppImage>
+
+        <View style={styles.branchBody}>
+          <View style={{ gap: 4 }}>
             {addressStr ? (
               <View style={styles.metaRow}>
                 <Ionicons name="location-outline" size={14} color={colors.textMuted} />
@@ -79,20 +96,8 @@ export function BranchListScreen({ navigation }: Props) {
               </View>
             ) : null}
           </View>
-          <View style={styles.badgeStack}>
-            {isCurrent ? (
-              <StatusBadge label={t('owner.activeBranch')} tone="success" size="sm" />
-            ) : null}
-            <StatusBadge
-              label={item.is_active ? t('service.active') : t('service.inactive')}
-              tone={item.is_active ? 'primary' : 'warning'}
-              size="sm"
-            />
-          </View>
-        </View>
 
-        {!isCurrent ? (
-          <View style={{ marginTop: spacing.md }}>
+          {!isCurrent ? (
             <Button
               variant="secondary"
               size="sm"
@@ -103,8 +108,8 @@ export function BranchListScreen({ navigation }: Props) {
                 setActiveBranchId(item.id);
               }}
             />
-          </View>
-        ) : null}
+          ) : null}
+        </View>
       </Card>
     );
   };
@@ -156,29 +161,33 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   list: {
-    gap: spacing.md,
+    gap: spacing.lg,
     paddingBottom: spacing.lg,
   },
-  cardHeader: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: spacing.md,
+  branchCard: {
+    borderRadius: radius.xxl,
+    overflow: 'hidden',
   },
-  branchIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: radius.md,
+  branchCover: {
+    width: '100%',
+    height: 152,
+    padding: spacing.lg,
+    justifyContent: 'space-between',
+  },
+  coverBadgeRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  branchBody: {
+    padding: spacing.lg,
+    gap: spacing.md,
   },
   metaRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-  },
-  badgeStack: {
-    alignItems: 'flex-end',
-    gap: 6,
   },
   footer: {
     paddingTop: spacing.sm,

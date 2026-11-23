@@ -1,9 +1,10 @@
+import { Ionicons } from '@expo/vector-icons';
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { CompositeScreenProps } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
-import { FlatList, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import {
   addCustomerFavourite,
   fetchCustomerFavourites,
@@ -16,13 +17,16 @@ import { useT } from '../../i18n';
 import type { CustomerStackParamList, CustomerTabParamList } from '../../navigation/types';
 import { useTheme } from '../../theme/ThemeProvider';
 import {
-  Chip,
+  AppImage,
+  CATEGORY_IMAGES,
   EmptyState,
   ErrorState,
+  radius,
   SalonCard,
   Screen,
   ScreenHeader,
   SearchInput,
+  selectionFeedback,
   SkeletonCard,
   spacing,
 } from '../../ui';
@@ -97,51 +101,103 @@ export function ExploreScreen({ route, navigation }: Props) {
 
   const salons = salonsQuery.data?.salons ?? [];
 
+  const categoryItems = useMemo(
+    () => [
+      {
+        key: 'all' as FilterCategory,
+        label: t('explore.filterAll'),
+        keyword: '',
+        image: CATEGORY_IMAGES.all,
+      },
+      {
+        key: 'haircut' as FilterCategory,
+        label: t('explore.filterHaircut'),
+        keyword: 'Haircut',
+        image: CATEGORY_IMAGES.haircut,
+      },
+      {
+        key: 'beard' as FilterCategory,
+        label: t('explore.filterBeard'),
+        keyword: 'Beard',
+        image: CATEGORY_IMAGES.beard,
+      },
+      {
+        key: 'kids' as FilterCategory,
+        label: t('explore.filterKids'),
+        keyword: 'Kids',
+        image: CATEGORY_IMAGES.kids,
+      },
+    ],
+    [t],
+  );
+
   const handleCategorySelect = (cat: FilterCategory, keyword: string) => {
+    selectionFeedback();
     setActiveCategory(cat);
     setSearchText(keyword);
     setDebouncedQuery(keyword);
   };
 
-  const renderSalonCard = ({ item }: { item: SalonSearchResult }) => {
+  const renderSalonCard = ({ item, index }: { item: SalonSearchResult; index: number }) => {
     const isFav = favSalonIds.has(item.id);
     const minPrice =
       item.services.length > 0
         ? Math.min(...item.services.map((s) => s.price))
         : null;
 
+    const isSpotlight = index === 0;
+
     return (
-      <SalonCard
-        businessName={item.business_name}
-        branchName={item.branch_name}
-        address={item.address}
-        activeBarbersCount={item.active_barbers_count}
-        activeBarbersLabel={t('home.barbersCount', { count: item.active_barbers_count })}
-        services={item.services}
-        startingPriceLabel={
-          minPrice !== null
-            ? t('explore.fromPrice', { price: formatCurrency(minPrice) })
-            : undefined
-        }
-        isFavourite={isFav}
-        onToggleFavourite={() =>
-          toggleFavMutation.mutate({
-            type: 'SALON',
-            targetId: item.id,
-            isFav,
-          })
-        }
-        onPress={() =>
-          navigation.navigate('Booking', {
-            branchId: item.id,
-            branchName: item.branch_name,
-            businessName: item.business_name,
-            address: item.address,
-            phone: item.phone,
-            workingHours: item.working_hours,
-          })
-        }
-      />
+      <View style={isSpotlight ? styles.spotlightWrap : undefined}>
+        {isSpotlight ? (
+          <View style={styles.spotlightLabelRow}>
+            <Ionicons name="sparkles" size={13} color={colors.accent} />
+            <AppText
+              variant="label"
+              style={{ color: colors.textSecondary, letterSpacing: 0.7 }}
+            >
+              {t('explore.featuredSpotlight').toUpperCase()}
+            </AppText>
+          </View>
+        ) : null}
+        <SalonCard
+          variant={isSpotlight ? 'editorial' : 'list'}
+          branchId={item.id}
+          businessName={item.business_name}
+          branchName={item.branch_name}
+          address={item.address}
+          coverImageUrl={item.cover_image_url}
+          businessLogo={item.business_logo}
+          distanceKm={item.distance_km}
+          activeBarbersCount={item.active_barbers_count}
+          activeBarbersLabel={t('home.barbersCount', { count: item.active_barbers_count })}
+          services={item.services}
+          startingPriceLabel={
+            minPrice !== null
+              ? t('explore.fromPrice', { price: formatCurrency(minPrice) })
+              : undefined
+          }
+          isFavourite={isFav}
+          onToggleFavourite={() =>
+            toggleFavMutation.mutate({
+              type: 'SALON',
+              targetId: item.id,
+              isFav,
+            })
+          }
+          onPress={() =>
+            navigation.navigate('Booking', {
+              branchId: item.id,
+              branchName: item.branch_name,
+              businessName: item.business_name,
+              address: item.address,
+              phone: item.phone,
+              coverImageUrl: item.cover_image_url ?? item.business_logo,
+              workingHours: item.working_hours,
+            })
+          }
+        />
+      </View>
     );
   };
 
@@ -170,30 +226,40 @@ export function ExploreScreen({ route, navigation }: Props) {
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.filterStrip}
           >
-            <Chip
-              label={t('explore.filterAll')}
-              selected={activeCategory === 'all' && !debouncedQuery}
-              leftIcon="sparkles-outline"
-              onPress={() => handleCategorySelect('all', '')}
-            />
-            <Chip
-              label={t('explore.filterHaircut')}
-              selected={activeCategory === 'haircut'}
-              leftIcon="cut-outline"
-              onPress={() => handleCategorySelect('haircut', 'Haircut')}
-            />
-            <Chip
-              label={t('explore.filterBeard')}
-              selected={activeCategory === 'beard'}
-              leftIcon="man-outline"
-              onPress={() => handleCategorySelect('beard', 'Beard')}
-            />
-            <Chip
-              label={t('explore.filterKids')}
-              selected={activeCategory === 'kids'}
-              leftIcon="happy-outline"
-              onPress={() => handleCategorySelect('kids', 'Kids')}
-            />
+            {categoryItems.map((cat) => {
+              const selected =
+                cat.key === 'all'
+                  ? activeCategory === 'all' && !debouncedQuery
+                  : activeCategory === cat.key;
+              return (
+                <Pressable
+                  key={cat.key}
+                  onPress={() => handleCategorySelect(cat.key, cat.keyword)}
+                  style={[
+                    styles.photoFilterPill,
+                    {
+                      backgroundColor: selected ? colors.primary : colors.surface,
+                      borderColor: selected ? colors.primary : colors.border,
+                    },
+                  ]}
+                >
+                  <AppImage
+                    source={cat.image}
+                    borderRadius={14}
+                    style={styles.photoFilterThumb}
+                  />
+                  <AppText
+                    variant="bodyBold"
+                    style={{
+                      fontSize: 13,
+                      color: selected ? colors.onPrimary : colors.text,
+                    }}
+                  >
+                    {cat.label}
+                  </AppText>
+                </Pressable>
+              );
+            })}
           </ScrollView>
         </View>
 
@@ -204,6 +270,20 @@ export function ExploreScreen({ route, navigation }: Props) {
                 ? t('explore.resultsFor', { query: debouncedQuery, count: salons.length })
                 : t('explore.nearbyCount', { count: salons.length })}
             </AppText>
+            {debouncedQuery ? (
+              <Pressable
+                onPress={() => {
+                  setSearchText('');
+                  setDebouncedQuery('');
+                  setActiveCategory('all');
+                }}
+                hitSlop={8}
+              >
+                <AppText variant="label" style={{ color: colors.primary }}>
+                  {t('explore.clearSearch')}
+                </AppText>
+              </Pressable>
+            ) : null}
           </View>
         ) : null}
 
@@ -273,10 +353,33 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     paddingVertical: 2,
   },
+  photoFilterPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingLeft: 5,
+    paddingRight: spacing.md,
+    paddingVertical: 5,
+    borderRadius: radius.full,
+    borderWidth: 1,
+  },
+  photoFilterThumb: {
+    width: 28,
+    height: 28,
+  },
   resultsBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+  },
+  spotlightWrap: {
+    gap: spacing.xs,
+    marginBottom: spacing.xs,
+  },
+  spotlightLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
   },
   listContent: {
     gap: spacing.md,

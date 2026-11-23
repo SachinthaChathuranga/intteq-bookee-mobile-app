@@ -84,4 +84,17 @@ export type { StepperProps } from './Stepper';
 export { ToastProvider, useToast } from './Toast';
 export type { ToastOptions, ToastTone } from './Toast';
 
+export {
+  AppImage,
+  AUTH_HERO_IMAGE,
+  CATEGORY_IMAGES,
+  EMPTY_TOOLS_IMAGE,
+  getFallbackSalonCover,
+  HERO_PROMO_IMAGE,
+  resolveSalonCoverSource,
+  SALON_COVERS,
+  WORKSPACE_COVERS,
+} from './photos';
+export type { AppImageProps } from './photos';
+
 export { getShadow, radius, spacing, typography } from './tokens';

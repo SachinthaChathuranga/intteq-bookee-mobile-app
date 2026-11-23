@@ -5,6 +5,7 @@ export interface User {
   id: string;
   phone: string;
   name: string | null;
+  avatar_url?: string | null;
   language: 'si' | 'ta' | 'en';
   theme: 'light' | 'dark' | 'system';
 }
@@ -30,6 +31,8 @@ interface AuthState {
   refreshToken: string | null;
   user: User | null;
   roles: UserRole[];
+  /** True once the user's staff roles have been fetched from the server for this session. */
+  rolesLoaded: boolean;
   setSession: (s: { accessToken: string; refreshToken: string; user: User; roles?: UserRole[] }) => Promise<void>;
   setTokens: (t: { accessToken: string; refreshToken: string }) => Promise<void>;
   setUser: (user: User) => void;
@@ -38,27 +41,44 @@ interface AuthState {
   markSignedOut: () => void;
 }
 
+const SIGNED_OUT = {
+  status: 'signedOut' as const,
+  accessToken: null,
+  refreshToken: null,
+  user: null,
+  roles: [],
+  rolesLoaded: false,
+};
+
 export const useAuthStore = create<AuthState>((set) => ({
   status: 'loading',
   accessToken: null,
   refreshToken: null,
   user: null,
   roles: [],
-  setSession: async ({ accessToken, refreshToken, user, roles = [] }) => {
+  rolesLoaded: false,
+  setSession: async ({ accessToken, refreshToken, user, roles }) => {
     await SecureStore.setItemAsync(REFRESH_KEY, refreshToken);
-    set({ status: 'signedIn', accessToken, refreshToken, user, roles });
+    set((s) => ({
+      status: 'signedIn',
+      accessToken,
+      refreshToken,
+      user,
+      roles: roles ?? s.roles,
+      rolesLoaded: roles !== undefined || s.rolesLoaded,
+    }));
   },
   setTokens: async ({ accessToken, refreshToken }) => {
     await SecureStore.setItemAsync(REFRESH_KEY, refreshToken);
     set({ accessToken, refreshToken });
   },
   setUser: (user) => set({ user }),
-  setRoles: (roles) => set({ roles }),
+  setRoles: (roles) => set({ roles, rolesLoaded: true }),
   signOut: async () => {
     await SecureStore.deleteItemAsync(REFRESH_KEY);
-    set({ status: 'signedOut', accessToken: null, refreshToken: null, user: null, roles: [] });
+    set(SIGNED_OUT);
   },
-  markSignedOut: () => set({ status: 'signedOut', accessToken: null, refreshToken: null, user: null, roles: [] }),
+  markSignedOut: () => set(SIGNED_OUT),
 }));
 
 export const readStoredRefreshToken = () => SecureStore.getItemAsync(REFRESH_KEY);

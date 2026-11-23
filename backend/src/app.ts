@@ -7,6 +7,7 @@ import { authRouter } from './modules/auth/routes.js';
 import { usersRouter } from './modules/users/routes.js';
 
 import { config } from './config/index.js';
+import { adminRouter } from './modules/admin/routes.js';
 import { ownerBranchRouter } from './modules/branch/routes.js';
 import { devRouter } from './modules/dev/routes.js';
 import { notificationsRouter } from './modules/notifications/notificationsRouter.js';
@@ -32,6 +33,7 @@ export function createApp() {
   app.use('/owner', ownerBranchRouter);
   app.use('/salon', salonRouter);
   app.use('/notifications', notificationsRouter);
+  app.use('/admin', adminRouter);
 
   if (config.NODE_ENV !== 'production') {
     app.use('/dev', devRouter);

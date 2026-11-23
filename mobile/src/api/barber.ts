@@ -13,6 +13,7 @@ export interface OnShiftBarber {
   barber_id: string;
   name: string | null;
   phone: string;
+  avatar_url?: string | null;
   status: 'ACTIVE' | 'PAUSED';
   shift_id: string;
 }

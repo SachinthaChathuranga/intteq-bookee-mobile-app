@@ -16,7 +16,7 @@ export async function bootstrapAuth(): Promise<void> {
     const { user, roles } = await fetchMe();
     // The refresh flow may have signed us out if the token was rejected.
     if (useAuthStore.getState().status === 'signedOut') return;
-    useAuthStore.setState({ status: 'signedIn', user, roles: roles ?? [] });
+    useAuthStore.setState({ status: 'signedIn', user, roles: roles ?? [], rolesLoaded: true });
     useSettingsStore.setState({ language: user.language, theme: user.theme });
   } catch {
     markSignedOut();

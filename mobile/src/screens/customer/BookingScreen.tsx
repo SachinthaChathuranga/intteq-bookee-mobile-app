@@ -27,6 +27,7 @@ import { useT } from '../../i18n';
 import type { CustomerStackParamList } from '../../navigation/types';
 import { useTheme } from '../../theme/ThemeProvider';
 import {
+  AppImage,
   Avatar,
   Badge,
   BarberCard,
@@ -37,8 +38,8 @@ import {
   EmptyState,
   Input,
   OptionCard,
+  RatingBadge,
   Screen,
-  ScreenHeader,
   SectionHeader,
   ServiceItem,
   SkeletonCard,
@@ -47,6 +48,7 @@ import {
   getShadow,
   haptics,
   radius,
+  resolveSalonCoverSource,
   spacing,
   useToast,
 } from '../../ui';
@@ -81,6 +83,7 @@ export function BookingScreen({ route, navigation }: Props) {
     businessName: initialBusinessName,
     address: initialAddress,
     phone: initialPhone,
+    coverImageUrl: initialCoverImageUrl,
     workingHours,
     preselectedBarberId,
     preselectedBarberName,
@@ -269,6 +272,21 @@ export function BookingScreen({ route, navigation }: Props) {
     t('booking.stepDateTime'),
   ];
 
+  const salonAvgRating = useMemo(() => {
+    if (barbers.length === 0) return 5.0;
+    const sum = barbers.reduce((acc, b) => acc + (parseFloat(b.avg_rating) || 5), 0);
+    return sum / barbers.length;
+  }, [barbers]);
+
+  const coverSource = useMemo(
+    () =>
+      resolveSalonCoverSource({
+        coverImageUrl: initialCoverImageUrl,
+        seed: activeBranchId || `${activeBusinessName}-${activeBranchName}`,
+      }),
+    [initialCoverImageUrl, activeBranchId, activeBusinessName, activeBranchName],
+  );
+
   const handleBack = () => {
     if (step === 3) setStep(2);
     else if (step === 2) setStep(1);
@@ -278,58 +296,76 @@ export function BookingScreen({ route, navigation }: Props) {
   return (
     <Screen scroll={false} padded={false}>
       <View style={styles.flex}>
-        {/* Header + Salon Info Banner */}
-        <View
-          style={[
-            styles.topContainer,
-            { backgroundColor: colors.surface, borderBottomColor: colors.border },
-          ]}
-        >
-          <ScreenHeader
-            title={activeBusinessName}
-            subtitle={activeBranchName}
-            onBack={handleBack}
-            rightAction={
-              initialPhone ? (
-                <Pressable
-                  onPress={() => {
-                    void Linking.openURL(`tel:${initialPhone}`);
-                  }}
-                  style={[
-                    styles.callBtn,
-                    { backgroundColor: colors.primaryLight, borderColor: colors.primaryBorder },
-                  ]}
-                >
-                  <Ionicons name="call-outline" size={16} color={colors.primary} />
-                  <AppText variant="label" style={{ color: colors.primary }}>
-                    {t('booking.contactSalon')}
-                  </AppText>
-                </Pressable>
-              ) : undefined
-            }
-          />
+        {/* Salon Cover Hero + Stepper Dock */}
+        <View style={[styles.heroHeaderWrap, { backgroundColor: colors.surface, borderBottomColor: colors.border }]}>
+          <AppImage
+            source={coverSource.primary}
+            fallbackSource={coverSource.fallback}
+            scrim="strong"
+            style={step === 1 ? styles.coverHeroTall : styles.coverHeroCompact}
+          >
+            <View style={styles.coverTopBar}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t('common.back')}
+                onPress={handleBack}
+                style={[styles.glassIconBtn, { backgroundColor: colors.glass }]}
+              >
+                <Ionicons name="arrow-back" size={20} color={colors.onGlass} />
+              </Pressable>
 
-          {initialAddress || todayHoursInfo ? (
-            <View style={styles.salonMetaStrip}>
-              {initialAddress ? (
-                <View style={styles.metaItem}>
-                  <Ionicons name="location-outline" size={14} color={colors.textMuted} />
-                  <AppText variant="caption" numberOfLines={1} style={{ flex: 1 }}>
-                    {initialAddress}
-                  </AppText>
-                </View>
-              ) : null}
-              {todayHoursInfo ? (
-                <StatusBadge
-                  label={todayHoursInfo.label}
-                  tone={todayHoursInfo.isClosed ? 'warning' : 'success'}
-                  size="sm"
-                />
-              ) : null}
+              <View style={styles.coverTopRight}>
+                {todayHoursInfo ? (
+                  <StatusBadge
+                    label={todayHoursInfo.label}
+                    tone={todayHoursInfo.isClosed ? 'warning' : 'success'}
+                    size="sm"
+                  />
+                ) : null}
+                {initialPhone ? (
+                  <Pressable
+                    onPress={() => {
+                      void Linking.openURL(`tel:${initialPhone}`);
+                    }}
+                    style={[styles.glassCallPill, { backgroundColor: colors.glass }]}
+                  >
+                    <Ionicons name="call-outline" size={14} color={colors.onGlass} />
+                    <AppText variant="label" style={{ color: colors.onGlass, fontSize: 11 }}>
+                      {t('booking.contactSalon')}
+                    </AppText>
+                  </Pressable>
+                ) : null}
+              </View>
             </View>
-          ) : null}
 
-          <Stepper steps={stepLabels} currentStep={step - 1} />
+            <View style={styles.coverBottomInfo}>
+              <View style={styles.rowBetween}>
+                <AppText
+                  variant={step === 1 ? 'heading1' : 'heading2'}
+                  numberOfLines={1}
+                  style={{ color: colors.onGlass, fontWeight: '800', flex: 1 }}
+                >
+                  {activeBusinessName}
+                </AppText>
+                <RatingBadge rating={salonAvgRating} count={barbers.length || undefined} />
+              </View>
+              <View style={styles.coverLocationRow}>
+                <Ionicons name="location-outline" size={14} color={colors.onGlassMuted} />
+                <AppText
+                  variant="caption"
+                  numberOfLines={1}
+                  style={{ color: colors.onGlassMuted, flex: 1 }}
+                >
+                  {activeBranchName}
+                  {initialAddress ? ` • ${initialAddress}` : ''}
+                </AppText>
+              </View>
+            </View>
+          </AppImage>
+
+          <View style={styles.stepperDock}>
+            <Stepper steps={stepLabels} currentStep={step - 1} />
+          </View>
         </View>
 
         <ScrollView
@@ -839,33 +875,60 @@ const styles = StyleSheet.create({
   flex: {
     flex: 1,
   },
-  topContainer: {
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.sm,
-    paddingBottom: spacing.md,
-    borderBottomWidth: 1,
-    gap: spacing.sm + 2,
+  heroHeaderWrap: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  salonMetaStrip: {
+  coverHeroTall: {
+    width: '100%',
+    height: 186,
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+  },
+  coverHeroCompact: {
+    width: '100%',
+    height: 136,
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm + 2,
+  },
+  coverTopBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.sm,
   },
-  metaItem: {
+  coverTopRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    flex: 1,
+    gap: spacing.xs + 2,
   },
-  callBtn: {
+  glassIconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  glassCallPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: spacing.md,
+    paddingHorizontal: spacing.sm + 2,
     paddingVertical: 6,
     borderRadius: radius.full,
-    borderWidth: 1,
+  },
+  coverBottomInfo: {
+    gap: 3,
+  },
+  coverLocationRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  stepperDock: {
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm + 2,
   },
   scrollContent: {
     padding: spacing.lg,

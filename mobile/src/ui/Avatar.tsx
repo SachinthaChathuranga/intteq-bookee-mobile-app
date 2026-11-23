@@ -1,4 +1,6 @@
-import { Image, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Image } from 'expo-image';
+import { useState } from 'react';
+import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { AppText } from '../components/AppText';
 import { useTheme } from '../theme/ThemeProvider';
 import { radius } from './tokens';
@@ -7,10 +9,10 @@ export type AvatarSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
 
 const SIZE_MAP: Record<AvatarSize, number> = {
   xs: 28,
-  sm: 36,
+  sm: 38,
   md: 48,
-  lg: 60,
-  xl: 80,
+  lg: 64,
+  xl: 84,
 };
 
 export interface AvatarProps {
@@ -23,6 +25,7 @@ export interface AvatarProps {
 
 export function Avatar({ name, uri, size = 'md', status, style }: AvatarProps) {
   const { colors } = useTheme();
+  const [imageError, setImageError] = useState(false);
   const dim = SIZE_MAP[size];
 
   const initials = (name || '?')
@@ -39,18 +42,24 @@ export function Avatar({ name, uri, size = 'md', status, style }: AvatarProps) {
         ? colors.warning
         : colors.textMuted;
 
+  const showPhoto = Boolean(uri && uri.trim() && !imageError);
+
   return (
     <View style={[{ width: dim, height: dim }, style]}>
-      {uri ? (
+      {showPhoto ? (
         <Image
-          source={{ uri }}
+          source={{ uri: uri!.trim() }}
+          contentFit="cover"
+          transition={200}
+          cachePolicy="memory-disk"
+          onError={() => setImageError(true)}
           style={[
             styles.image,
             {
               width: dim,
               height: dim,
               borderRadius: dim / 2,
-              backgroundColor: colors.inputBackground,
+              backgroundColor: colors.surfaceMuted,
               borderColor: colors.border,
             },
           ]}
@@ -72,9 +81,10 @@ export function Avatar({ name, uri, size = 'md', status, style }: AvatarProps) {
             variant="bodyBold"
             style={{
               color: colors.primary,
-              fontSize: Math.max(11, Math.round(dim * 0.36)),
-              lineHeight: Math.round(dim * 0.44),
+              fontSize: Math.max(11, Math.round(dim * 0.34)),
+              lineHeight: Math.round(dim * 0.42),
               fontWeight: '700',
+              letterSpacing: 0.3,
             }}
           >
             {initials || '?'}
@@ -153,8 +163,7 @@ export function AvatarGroup({ items, max = 4, size = 'sm' }: AvatarGroupProps) {
 
 const styles = StyleSheet.create({
   image: {
-    resizeMode: 'cover',
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   fallback: {
     alignItems: 'center',

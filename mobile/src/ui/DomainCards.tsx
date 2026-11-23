@@ -8,8 +8,9 @@ import { Avatar } from './Avatar';
 import { Badge, StatusBadge, type BadgeTone } from './Badge';
 import { Card } from './Card';
 import { lightImpact, selectionFeedback } from './haptics';
+import { AppImage, resolveSalonCoverSource } from './photos';
 import { RatingBadge } from './RatingBadge';
-import { radius, spacing } from './tokens';
+import { getShadow, radius, spacing } from './tokens';
 
 export interface ServiceItemProps {
   name: string;
@@ -47,9 +48,9 @@ export function ServiceItem({
         styles.serviceItem,
         {
           backgroundColor: selected ? colors.primaryLight : colors.surface,
-          borderColor: selected ? colors.primary : colors.border,
+          borderColor: selected ? colors.primary : colors.divider,
           borderWidth: selected ? 1.5 : 1,
-          opacity: pressed && onPress ? 0.9 : 1,
+          opacity: pressed && onPress ? 0.92 : 1,
         },
         style,
       ]}
@@ -85,7 +86,11 @@ export function ServiceItem({
       <View style={styles.serviceRight}>
         <AppText
           variant="bodyBold"
-          style={{ color: selected ? colors.primary : colors.text, fontWeight: '700' }}
+          style={{
+            color: selected ? colors.primary : colors.text,
+            fontWeight: '700',
+            fontVariant: ['tabular-nums'],
+          }}
         >
           {formatCurrency(price)}
         </AppText>
@@ -146,12 +151,12 @@ export function BarberCard({
               onToggleFavourite();
             }}
             hitSlop={8}
-            style={styles.favCornerBtn}
+            style={[styles.favCornerBtn, { backgroundColor: colors.inputBackground }]}
           >
             <Ionicons
               name={isFavourite ? 'heart' : 'heart-outline'}
-              size={18}
-              color={isFavourite ? colors.danger : colors.textMuted}
+              size={16}
+              color={isFavourite ? colors.favourite : colors.textMuted}
             />
           </Pressable>
         ) : null}
@@ -183,7 +188,7 @@ export function BarberCard({
 
   return (
     <Card
-      variant={selected ? 'selected' : 'outlined'}
+      variant={selected ? 'selected' : 'elevated'}
       padding="md"
       onPress={onPress}
       style={style}
@@ -193,15 +198,15 @@ export function BarberCard({
           <Avatar
             name={name}
             uri={avatarUrl}
-            size="md"
+            size="lg"
             status={isOnline === undefined ? undefined : isOnline ? 'online' : 'offline'}
           />
           <View style={styles.flexText}>
-            <AppText variant="bodyBold" numberOfLines={1}>
+            <AppText variant="heading3" numberOfLines={1}>
               {name}
             </AppText>
             {subtitle ? (
-              <AppText variant="caption" numberOfLines={1}>
+              <AppText variant="caption" numberOfLines={1} style={{ color: colors.textSecondary }}>
                 {subtitle}
               </AppText>
             ) : null}
@@ -224,7 +229,7 @@ export function BarberCard({
               <Ionicons
                 name={isFavourite ? 'heart' : 'heart-outline'}
                 size={20}
-                color={isFavourite ? colors.danger : colors.textMuted}
+                color={isFavourite ? colors.favourite : colors.textMuted}
               />
             </Pressable>
           ) : null}
@@ -232,7 +237,9 @@ export function BarberCard({
             <View style={[styles.radioDot, { backgroundColor: colors.primary }]}>
               <Ionicons name="checkmark" size={14} color={colors.onPrimary} />
             </View>
-          ) : null}
+          ) : (
+            <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+          )}
         </View>
       </View>
     </Card>
@@ -240,9 +247,13 @@ export function BarberCard({
 }
 
 export interface SalonCardProps {
+  branchId?: string;
   businessName: string;
   branchName: string;
   address?: string;
+  coverImageUrl?: string | null;
+  businessLogo?: string | null;
+  distanceKm?: number | null;
   activeBarbersCount?: number;
   activeBarbersLabel?: string;
   services?: { id: string; name: string; price: number }[];
@@ -250,14 +261,18 @@ export interface SalonCardProps {
   isFavourite?: boolean;
   onToggleFavourite?: () => void;
   onPress: () => void;
-  variant?: 'featured' | 'list';
+  variant?: 'featured' | 'editorial' | 'list';
   style?: StyleProp<ViewStyle>;
 }
 
 export function SalonCard({
+  branchId,
   businessName,
   branchName,
   address,
+  coverImageUrl,
+  businessLogo,
+  distanceKm,
   activeBarbersCount = 0,
   activeBarbersLabel,
   services = [],
@@ -269,27 +284,262 @@ export function SalonCard({
   style,
 }: SalonCardProps) {
   const { colors } = useTheme();
-  const initials = businessName
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((w) => w[0]?.toUpperCase() ?? '')
-    .join('');
+  const seed = branchId || `${businessName}-${branchName}`;
+  const coverSource = resolveSalonCoverSource({
+    coverImageUrl,
+    businessLogo,
+    seed,
+  });
+
+  if (variant === 'featured') {
+    return (
+      <Card
+        variant="elevated"
+        padding="none"
+        onPress={onPress}
+        style={[styles.featuredSalonCard, getShadow(colors, 'md'), style]}
+      >
+        <AppImage
+          source={coverSource.primary}
+          fallbackSource={coverSource.fallback}
+          scrim="bottom"
+          borderRadius={radius.xxl}
+          style={styles.featuredCover}
+        >
+          <View style={styles.featuredTopBar}>
+            {activeBarbersLabel ? (
+              <View
+                style={[
+                  styles.glassStatusPill,
+                  {
+                    backgroundColor:
+                      activeBarbersCount > 0 ? colors.success : colors.overlay,
+                  },
+                ]}
+              >
+                <View style={[styles.liveDot, { backgroundColor: colors.onPrimary }]} />
+                <AppText variant="label" style={{ color: colors.onPrimary, fontSize: 11 }}>
+                  {activeBarbersLabel}
+                </AppText>
+              </View>
+            ) : <View />}
+            {onToggleFavourite ? (
+              <Pressable
+                onPress={() => {
+                  lightImpact();
+                  onToggleFavourite();
+                }}
+                hitSlop={10}
+                style={[styles.glassFavBtn, { backgroundColor: colors.glass }]}
+              >
+                <Ionicons
+                  name={isFavourite ? 'heart' : 'heart-outline'}
+                  size={18}
+                  color={isFavourite ? colors.favourite : colors.onGlass}
+                />
+              </Pressable>
+            ) : null}
+          </View>
+
+          <View style={styles.featuredBottomContent}>
+            <View style={{ gap: 2 }}>
+              <AppText
+                variant="heading2"
+                numberOfLines={1}
+                style={{ color: colors.onGlass, fontWeight: '800' }}
+              >
+                {businessName}
+              </AppText>
+              <View style={styles.metaRow}>
+                <Ionicons name="location-outline" size={13} color={colors.onGlassMuted} />
+                <AppText
+                  variant="caption"
+                  numberOfLines={1}
+                  style={{ color: colors.onGlassMuted, flex: 1 }}
+                >
+                  {branchName}
+                  {address ? ` • ${address}` : ''}
+                </AppText>
+              </View>
+            </View>
+
+            <View style={styles.featuredBottomFooter}>
+              <View style={styles.featuredServiceTags}>
+                {services.slice(0, 2).map((s) => (
+                  <View
+                    key={s.id}
+                    style={[styles.glassTagPill, { backgroundColor: colors.glass }]}
+                  >
+                    <AppText
+                      variant="caption"
+                      numberOfLines={1}
+                      style={{ color: colors.onGlass, fontSize: 11, fontWeight: '600' }}
+                    >
+                      {s.name}
+                    </AppText>
+                  </View>
+                ))}
+              </View>
+
+              <View style={styles.priceArrowCluster}>
+                {startingPriceLabel ? (
+                  <AppText
+                    variant="bodyBold"
+                    style={{ color: colors.onGlass, fontWeight: '700' }}
+                  >
+                    {startingPriceLabel}
+                  </AppText>
+                ) : null}
+                <View style={[styles.arrowCircle, { backgroundColor: colors.primary }]}>
+                  <Ionicons name="arrow-forward" size={15} color={colors.onPrimary} />
+                </View>
+              </View>
+            </View>
+          </View>
+        </AppImage>
+      </Card>
+    );
+  }
+
+  if (variant === 'editorial') {
+    return (
+      <Card
+        variant="elevated"
+        padding="none"
+        onPress={onPress}
+        style={[styles.editorialSalonCard, style]}
+      >
+        <AppImage
+          source={coverSource.primary}
+          fallbackSource={coverSource.fallback}
+          scrim="bottom"
+          style={styles.editorialCover}
+        >
+          <View style={styles.featuredTopBar}>
+            {activeBarbersLabel ? (
+              <StatusBadge
+                label={activeBarbersLabel}
+                tone={activeBarbersCount > 0 ? 'success' : 'neutral'}
+                size="sm"
+              />
+            ) : <View />}
+            {onToggleFavourite ? (
+              <Pressable
+                onPress={() => {
+                  lightImpact();
+                  onToggleFavourite();
+                }}
+                hitSlop={10}
+                style={[styles.glassFavBtn, { backgroundColor: colors.glass }]}
+              >
+                <Ionicons
+                  name={isFavourite ? 'heart' : 'heart-outline'}
+                  size={18}
+                  color={isFavourite ? colors.favourite : colors.onGlass}
+                />
+              </Pressable>
+            ) : null}
+          </View>
+
+          <View style={styles.editorialCoverBottom}>
+            <AppText
+              variant="heading2"
+              numberOfLines={1}
+              style={{ color: colors.onGlass, fontWeight: '800' }}
+            >
+              {businessName}
+            </AppText>
+            <View style={styles.metaRow}>
+              <Ionicons name="location-outline" size={14} color={colors.onGlassMuted} />
+              <AppText
+                variant="caption"
+                numberOfLines={1}
+                style={{ color: colors.onGlassMuted, flex: 1 }}
+              >
+                {branchName}
+                {address ? ` • ${address}` : ''}
+                {distanceKm !== null && distanceKm !== undefined ? ` • ${distanceKm} km` : ''}
+              </AppText>
+            </View>
+          </View>
+        </AppImage>
+
+        <View style={styles.editorialBody}>
+          {services.length > 0 ? (
+            <View style={styles.editorialServicesWrap}>
+              {services.slice(0, 3).map((s) => (
+                <View
+                  key={s.id}
+                  style={[
+                    styles.serviceMiniPill,
+                    { backgroundColor: colors.inputBackground },
+                  ]}
+                >
+                  <AppText
+                    variant="caption"
+                    style={{ fontSize: 12, color: colors.textSecondary, fontWeight: '500' }}
+                    numberOfLines={1}
+                  >
+                    {s.name}
+                  </AppText>
+                </View>
+              ))}
+              {services.length > 3 ? (
+                <View
+                  style={[
+                    styles.serviceMiniPill,
+                    { backgroundColor: colors.inputBackground },
+                  ]}
+                >
+                  <AppText variant="caption" style={{ fontSize: 12, color: colors.textMuted }}>
+                    +{services.length - 3}
+                  </AppText>
+                </View>
+              ) : null}
+            </View>
+          ) : null}
+
+          <View style={styles.rowBetween}>
+            {startingPriceLabel ? (
+              <AppText variant="bodyBold" style={{ color: colors.primary, fontWeight: '700' }}>
+                {startingPriceLabel}
+              </AppText>
+            ) : <View />}
+            <View style={[styles.arrowCircle, { backgroundColor: colors.primaryLight }]}>
+              <Ionicons name="arrow-forward" size={15} color={colors.primary} />
+            </View>
+          </View>
+        </View>
+      </Card>
+    );
+  }
 
   return (
     <Card
       variant="elevated"
-      padding="lg"
+      padding="sm"
       onPress={onPress}
-      style={[variant === 'featured' && styles.featuredSalonCard, style]}
+      style={[styles.listSalonCard, style]}
     >
-      <View style={styles.salonHeader}>
-        <View style={[styles.salonMonogram, { backgroundColor: colors.primaryLight, borderColor: colors.primaryBorder }]}>
-          <AppText variant="heading3" style={{ color: colors.primary, fontWeight: '800' }}>
-            {initials || 'S'}
-          </AppText>
-        </View>
-        <View style={styles.flexText}>
+      <View style={styles.listSalonRow}>
+        <AppImage
+          source={coverSource.primary}
+          fallbackSource={coverSource.fallback}
+          scrim="bottom"
+          borderRadius={radius.lg}
+          style={styles.listSalonThumb}
+        >
+          {activeBarbersCount > 0 ? (
+            <View style={[styles.thumbLiveBadge, { backgroundColor: colors.success }]}>
+              <View style={[styles.liveDotSmall, { backgroundColor: colors.onPrimary }]} />
+              <AppText variant="label" style={{ color: colors.onPrimary, fontSize: 10 }}>
+                {activeBarbersCount}
+              </AppText>
+            </View>
+          ) : null}
+        </AppImage>
+
+        <View style={styles.listSalonContent}>
           <View style={styles.rowBetween}>
             <AppText variant="heading3" numberOfLines={1} style={{ flex: 1 }}>
               {businessName}
@@ -305,68 +555,63 @@ export function SalonCard({
               >
                 <Ionicons
                   name={isFavourite ? 'heart' : 'heart-outline'}
-                  size={20}
-                  color={isFavourite ? colors.danger : colors.textMuted}
+                  size={19}
+                  color={isFavourite ? colors.favourite : colors.textMuted}
                 />
               </Pressable>
             ) : null}
           </View>
+
           <View style={styles.metaRow}>
-            <Ionicons name="location-outline" size={14} color={colors.textMuted} />
+            <Ionicons name="location-outline" size={13} color={colors.textMuted} />
             <AppText variant="caption" numberOfLines={1} style={{ flex: 1 }}>
               {branchName}
               {address ? ` • ${address}` : ''}
             </AppText>
           </View>
-        </View>
-      </View>
 
-      {services.length > 0 ? (
-        <View style={styles.servicePillsRow}>
-          {services.slice(0, 3).map((s) => (
-            <View
-              key={s.id}
-              style={[
-                styles.serviceMiniPill,
-                { backgroundColor: colors.inputBackground, borderColor: colors.border },
-              ]}
-            >
-              <AppText variant="caption" style={{ fontSize: 12, color: colors.textSecondary }} numberOfLines={1}>
-                {s.name}
-              </AppText>
-            </View>
-          ))}
-          {services.length > 3 ? (
-            <View
-              style={[
-                styles.serviceMiniPill,
-                { backgroundColor: colors.inputBackground, borderColor: colors.border },
-              ]}
-            >
-              <AppText variant="caption" style={{ fontSize: 12, color: colors.textMuted }}>
-                +{services.length - 3}
-              </AppText>
+          {services.length > 0 ? (
+            <View style={styles.listServiceRow}>
+              {services.slice(0, 2).map((s) => (
+                <View
+                  key={s.id}
+                  style={[styles.serviceMiniPill, { backgroundColor: colors.inputBackground }]}
+                >
+                  <AppText
+                    variant="caption"
+                    style={{ fontSize: 11, color: colors.textSecondary }}
+                    numberOfLines={1}
+                  >
+                    {s.name}
+                  </AppText>
+                </View>
+              ))}
+              {services.length > 2 ? (
+                <AppText variant="caption" style={{ fontSize: 11, color: colors.textMuted }}>
+                  +{services.length - 2}
+                </AppText>
+              ) : null}
             </View>
           ) : null}
-        </View>
-      ) : null}
 
-      <View style={[styles.salonFooter, { borderTopColor: colors.divider }]}>
-        {activeBarbersLabel ? (
-          <StatusBadge
-            label={activeBarbersLabel}
-            tone={activeBarbersCount > 0 ? 'success' : 'neutral'}
-            size="sm"
-          />
-        ) : <View />}
-        <View style={styles.priceArrowCluster}>
-          {startingPriceLabel ? (
-            <AppText variant="bodyBold" style={{ color: colors.primary }}>
-              {startingPriceLabel}
-            </AppText>
-          ) : null}
-          <View style={[styles.arrowCircle, { backgroundColor: colors.primaryLight }]}>
-            <Ionicons name="arrow-forward" size={15} color={colors.primary} />
+          <View style={styles.listBottomRow}>
+            {activeBarbersLabel ? (
+              <AppText
+                variant="caption"
+                style={{
+                  color: activeBarbersCount > 0 ? colors.success : colors.textMuted,
+                  fontWeight: '600',
+                  fontSize: 12,
+                }}
+              >
+                {activeBarbersLabel}
+              </AppText>
+            ) : <View />}
+            {startingPriceLabel ? (
+              <AppText variant="bodyBold" style={{ color: colors.primary, fontSize: 14 }}>
+                {startingPriceLabel}
+              </AppText>
+            ) : null}
           </View>
         </View>
       </View>
@@ -457,7 +702,7 @@ export function QueueTicketCard({
               key={s.id || `${s.name}-${idx}`}
               style={[
                 styles.serviceMiniPill,
-                { backgroundColor: colors.surface, borderColor: colors.border },
+                { backgroundColor: colors.inputBackground },
               ]}
             >
               <Ionicons name="cut-outline" size={12} color={colors.primary} />
@@ -478,7 +723,10 @@ export function QueueTicketCard({
             </View>
           ) : <View />}
           {totalPrice !== undefined ? (
-            <AppText variant="bodyBold" style={{ color: colors.text, fontWeight: '700' }}>
+            <AppText
+              variant="bodyBold"
+              style={{ color: colors.text, fontWeight: '700', fontVariant: ['tabular-nums'] }}
+            >
               {formatCurrency(totalPrice)}
             </AppText>
           ) : null}
@@ -493,6 +741,8 @@ export function QueueTicketCard({
 export interface AppointmentCardProps {
   title: string;
   subtitle?: string;
+  coverImageUrl?: string | null;
+  branchId?: string;
   dateLabel: string;
   timeLabel: string;
   personLabel: string;
@@ -510,6 +760,8 @@ export interface AppointmentCardProps {
 export function AppointmentCard({
   title,
   subtitle,
+  coverImageUrl,
+  branchId,
   dateLabel,
   timeLabel,
   personLabel,
@@ -524,21 +776,34 @@ export function AppointmentCard({
   style,
 }: AppointmentCardProps) {
   const { colors } = useTheme();
+  const coverSource = resolveSalonCoverSource({
+    coverImageUrl,
+    seed: branchId || `${title}-${subtitle || ''}`,
+  });
+
   return (
     <Card variant="elevated" padding="lg" style={[styles.apptCard, style]}>
       <View style={styles.rowBetween}>
-        <View style={styles.flexText}>
-          <AppText variant="heading3" numberOfLines={1}>
-            {title}
-          </AppText>
-          {subtitle ? (
-            <View style={styles.metaRow}>
-              <Ionicons name="location-outline" size={13} color={colors.textMuted} />
-              <AppText variant="caption" numberOfLines={1}>
-                {subtitle}
-              </AppText>
-            </View>
-          ) : null}
+        <View style={styles.rowCenter}>
+          <AppImage
+            source={coverSource.primary}
+            fallbackSource={coverSource.fallback}
+            borderRadius={radius.md}
+            style={styles.apptSalonThumb}
+          />
+          <View style={styles.flexText}>
+            <AppText variant="heading3" numberOfLines={1}>
+              {title}
+            </AppText>
+            {subtitle ? (
+              <View style={styles.metaRow}>
+                <Ionicons name="location-outline" size={13} color={colors.textMuted} />
+                <AppText variant="caption" numberOfLines={1}>
+                  {subtitle}
+                </AppText>
+              </View>
+            ) : null}
+          </View>
         </View>
         <StatusBadge label={status} tone={statusTone} size="sm" />
       </View>
@@ -546,7 +811,7 @@ export function AppointmentCard({
       <View
         style={[
           styles.dateTimeBanner,
-          { backgroundColor: colors.inputBackground, borderColor: colors.border },
+          { backgroundColor: colors.inputBackground },
         ]}
       >
         <View style={styles.metaRow}>
@@ -572,7 +837,10 @@ export function AppointmentCard({
           </AppText>
         </View>
         <View style={{ alignItems: 'flex-end' }}>
-          <AppText variant="bodyBold" style={{ color: colors.primary, fontWeight: '700' }}>
+          <AppText
+            variant="bodyBold"
+            style={{ color: colors.primary, fontWeight: '700', fontVariant: ['tabular-nums'] }}
+          >
             {formatCurrency(totalPrice)}
           </AppText>
           {totalDurationLabel ? (
@@ -672,21 +940,21 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     padding: spacing.md,
-    borderRadius: radius.md,
+    borderRadius: radius.lg,
     gap: spacing.md,
   },
   checkbox: {
     width: 22,
     height: 22,
-    borderRadius: 6,
+    borderRadius: 7,
     borderWidth: 1.5,
     alignItems: 'center',
     justifyContent: 'center',
   },
   serviceIconBox: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
+    width: 38,
+    height: 38,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -704,16 +972,21 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   barberVerticalCard: {
-    width: 148,
+    width: 156,
     alignItems: 'center',
     gap: spacing.sm,
+    paddingTop: spacing.lg,
   },
   favCornerBtn: {
     position: 'absolute',
     top: spacing.sm,
     right: spacing.sm,
     zIndex: 2,
-    padding: 4,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   favInlineBtn: {
     padding: 4,
@@ -762,20 +1035,131 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   featuredSalonCard: {
-    width: 290,
+    width: 304,
+    borderRadius: radius.xxl,
+    overflow: 'hidden',
   },
-  salonHeader: {
+  featuredCover: {
+    width: '100%',
+    height: 244,
+    justifyContent: 'space-between',
+    padding: spacing.lg,
+  },
+  featuredTopBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  glassStatusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: spacing.sm + 2,
+    paddingVertical: 5,
+    borderRadius: radius.full,
+  },
+  liveDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  liveDotSmall: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+  },
+  glassFavBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  featuredBottomContent: {
+    gap: spacing.sm,
+  },
+  featuredBottomFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    marginTop: 2,
+  },
+  featuredServiceTags: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flex: 1,
+    overflow: 'hidden',
+  },
+  glassTagPill: {
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 4,
+    borderRadius: radius.sm,
+  },
+  editorialSalonCard: {
+    borderRadius: radius.xxl,
+    overflow: 'hidden',
+  },
+  editorialCover: {
+    width: '100%',
+    height: 196,
+    justifyContent: 'space-between',
+    padding: spacing.lg,
+  },
+  editorialCoverBottom: {
+    gap: 2,
+  },
+  editorialBody: {
+    padding: spacing.lg,
+    gap: spacing.md,
+  },
+  editorialServicesWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  listSalonCard: {
+    borderRadius: radius.xl,
+  },
+  listSalonRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
   },
-  salonMonogram: {
-    width: 48,
-    height: 48,
-    borderRadius: radius.md,
-    borderWidth: 1,
+  listSalonThumb: {
+    width: 108,
+    height: 112,
+    justifyContent: 'flex-start',
+    alignItems: 'flex-start',
+    padding: spacing.xs + 2,
+  },
+  thumbLiveBadge: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: radius.full,
+  },
+  listSalonContent: {
+    flex: 1,
+    gap: 5,
+    paddingVertical: 2,
+    paddingRight: 4,
+  },
+  listServiceRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 5,
+    marginTop: 2,
+  },
+  listBottomRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 4,
   },
   servicePillsRow: {
     flexDirection: 'row',
@@ -790,15 +1174,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.sm,
     paddingVertical: 4,
     borderRadius: radius.sm,
-    borderWidth: 1,
-  },
-  salonFooter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: spacing.md,
-    paddingTop: spacing.sm + 2,
-    borderTopWidth: StyleSheet.hairlineWidth,
   },
   priceArrowCluster: {
     flexDirection: 'row',
@@ -806,18 +1181,18 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   arrowCircle: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
     alignItems: 'center',
     justifyContent: 'center',
   },
   tokenBadge: {
-    minWidth: 44,
-    height: 44,
+    minWidth: 48,
+    height: 48,
+    paddingHorizontal: spacing.sm,
     borderRadius: radius.md,
     borderWidth: 1,
-    paddingHorizontal: spacing.sm,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -826,7 +1201,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     marginTop: spacing.md,
-    paddingTop: spacing.sm,
+    paddingTop: spacing.sm + 2,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   ticketActions: {
@@ -836,6 +1211,10 @@ const styles = StyleSheet.create({
   apptCard: {
     gap: spacing.md,
   },
+  apptSalonThumb: {
+    width: 52,
+    height: 52,
+  },
   dateTimeBanner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -843,7 +1222,6 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm + 2,
     paddingHorizontal: spacing.md,
     borderRadius: radius.md,
-    borderWidth: 1,
   },
   verticalSep: {
     width: 1,
@@ -853,25 +1231,27 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    padding: spacing.sm,
+    padding: spacing.sm + 2,
     borderRadius: radius.sm,
   },
   apptActions: {
     flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
     gap: spacing.sm,
-    paddingTop: spacing.sm,
+    paddingTop: spacing.md,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   finCard: {
     flex: 1,
+    minWidth: 140,
     gap: spacing.md,
   },
   finIconCircle: {
     width: 36,
     height: 36,
-    borderRadius: 10,
+    borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
   },
 });
-

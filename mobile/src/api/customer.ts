@@ -23,6 +23,7 @@ export interface SalonSearchResult {
   branch_name: string;
   address: string;
   phone: string | null;
+  cover_image_url?: string | null;
   lat: number | null;
   lng: number | null;
   distance_km: number | null;
@@ -206,6 +207,7 @@ export interface CustomerBookedAppointment {
   id: string;
   branch_id: string;
   branch_name: string;
+  branch_cover_image_url?: string | null;
   business_name: string;
   barber_id: string;
   barber_name: string;
@@ -251,6 +253,7 @@ export interface CustomerActiveQueue {
   branch_id: string;
   branch_name: string;
   branch_address: string;
+  branch_cover_image_url?: string | null;
   business_name: string;
   queue_type: 'BARBER' | 'GENERAL';
   barber_id: string | null;

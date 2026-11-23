@@ -3,12 +3,20 @@ import { StatusBar } from 'expo-status-bar';
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import { useColorScheme } from 'react-native';
 import { useSettingsStore, type ThemePreference } from '../store/settingsStore';
-import { darkColors, lightColors, type ThemeColors } from './colors';
+import {
+  darkColors,
+  darkGradients,
+  lightColors,
+  lightGradients,
+  type ThemeColors,
+  type ThemeGradients,
+} from './colors';
 
 interface ThemeContextValue {
   scheme: 'light' | 'dark';
   preference: ThemePreference;
   colors: ThemeColors;
+  gradients: ThemeGradients;
   navigationTheme: NavigationTheme;
   setPreference: (theme: ThemePreference) => void;
 }
@@ -25,6 +33,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<ThemeContextValue>(() => {
     const colors = scheme === 'dark' ? darkColors : lightColors;
+    const gradients = scheme === 'dark' ? darkGradients : lightGradients;
     const baseNav = scheme === 'dark' ? DarkTheme : DefaultTheme;
     const navigationTheme: NavigationTheme = {
       ...baseNav,
@@ -38,7 +47,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
         notification: colors.primary,
       },
     };
-    return { scheme, preference, colors, navigationTheme, setPreference };
+    return { scheme, preference, colors, gradients, navigationTheme, setPreference };
   }, [scheme, preference, setPreference]);
 
   return (
