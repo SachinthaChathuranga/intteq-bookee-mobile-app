@@ -1,4 +1,16 @@
 import { create } from 'zustand';
+import { branchOpenNow } from '../utils/branchHours';
+import { getBookingIsoDate } from '../utils/reportDates';
+import {
+  checkBarberIntervalFit,
+  formatMinutesToTimeSlot,
+  getLocalTodayIso,
+  parseTimeSlotToMinutes,
+} from '../utils/bookingSlots';
+import {
+  DEFAULT_SRI_LANKA_LOCATION,
+  type GeoLocation,
+} from '../utils/location';
 
 export type AppRole = 'customer' | 'owner' | 'receptionist' | 'barber';
 export type AuthStage = 'splash' | 'auth' | 'otp' | 'signedIn';
@@ -11,12 +23,36 @@ export type AudienceFilter = 'ALL' | AudienceType;
 export type CustomerBookingTab = 'UPCOMING' | 'PAST';
 export type OwnerTab = 'dashboard' | 'desk' | 'branches' | 'catalog' | 'profile';
 export type OwnerCatalogSub = 'CATALOG' | 'TEAM';
-export type DateFilterKey = 'TODAY' | 'YESTERDAY' | 'WEEK' | 'MONTH';
+export type DateFilterKey = 'TODAY' | 'YESTERDAY' | 'WEEK' | 'MONTH' | string;
 export type StaffMemberRole = 'BARBER' | 'RECEPTIONIST';
 export type InviteStatus = 'ACCEPTED' | 'PENDING' | 'NO_PHONE';
-export type BookingStatus = 'UPCOMING' | 'IN_CHAIR' | 'COMPLETED' | 'CANCELLED';
+export type BookingStatus =
+  | 'PENDING'
+  | 'SUGGESTED'
+  | 'APPROVED'
+  | 'IN_CHAIR'
+  | 'COMPLETED'
+  | 'REJECTED'
+  | 'CANCELLED'
+  | 'NO_SHOW';
+export type BookingRequestTarget = 'BARBER' | 'RECEPTIONIST';
 export type PaymentMethod = 'CASH' | 'CARD' | 'TRANSFER';
+export type CommissionType = 'PERCENT' | 'FIXED';
+export type PayoutType = 'ADVANCE' | 'PARTIAL' | 'DAILY';
 export type ServiceTone = 'primary' | 'danger' | 'warning' | 'success' | 'purple';
+export type FixedCategoryId = 'cat-standard' | 'cat-special' | 'cat-package';
+export type ServiceIconName =
+  | 'cut-outline'
+  | 'sparkles-outline'
+  | 'layers-outline'
+  | 'water-outline'
+  | 'color-wand-outline';
+
+export const FIXED_SERVICE_CATEGORIES: ServiceCategory[] = [
+  { id: 'cat-standard', name: 'Standard' },
+  { id: 'cat-special', name: 'Special' },
+  { id: 'cat-package', name: 'Packages' },
+];
 
 export interface RegisteredUser {
   id: string;
@@ -27,6 +63,9 @@ export interface RegisteredUser {
   accountRole: SignupAccountRole;
   isRegistered: boolean;
   salonName?: string;
+  lat?: number;
+  lng?: number;
+  locationLabel?: string;
 }
 
 export interface PendingAuthDraft {
@@ -38,21 +77,24 @@ export interface PendingAuthDraft {
   phone: string;
   accountRole: SignupAccountRole;
   salonName?: string;
+  location?: GeoLocation;
+  salonLocation?: GeoLocation;
 }
 
 export interface ServiceCategory {
-  id: string;
+  id: FixedCategoryId;
   name: string;
 }
 
 export interface MasterService {
   id: string;
-  categoryId: string;
+  categoryId: FixedCategoryId;
   name: string;
   price: number;
   duration: number;
   tone: ServiceTone;
   imgLabel: string;
+  icon?: ServiceIconName;
 }
 
 export interface StaffMember {
@@ -68,6 +110,26 @@ export interface StaffMember {
   inviteStatus: InviteStatus;
   assignedBranchId: string | null;
   isFavorite: boolean;
+  commissionType: CommissionType;
+  commissionValue: number;
+}
+
+export interface BarberPayoutRecord {
+  id: string;
+  barberId: string;
+  branchId: string;
+  amount: number;
+  type: PayoutType;
+  date: string;
+}
+export type ExpenseCategory = 'TEA' | 'UTILITIES' | 'CLEANING' | 'PRODUCTS' | 'OTHER';
+export interface DailyExpense {
+  id: string;
+  branchId: string;
+  date: string;
+  category: ExpenseCategory;
+  amount: number;
+  note: string;
 }
 
 export interface GalleryItem {
@@ -81,8 +143,12 @@ export interface SalonBranch {
   groupName: string;
   name: string;
   area: string;
+  lat: number;
+  lng: number;
   audience: AudienceType;
   isOpenToday: boolean;
+  manualStatusDate?: string;
+  manualStatus?: boolean;
   openHours: string;
   rating: number;
   isFavorite: boolean;
@@ -98,12 +164,22 @@ export interface SalonBooking {
   barberId: string;
   customerName: string;
   dateKey: DateFilterKey;
+  isoDate?: string; // 'YYYY-MM-DD'
   dateLabel: string;
   timeSlot: string;
   serviceNames: string[];
   amount: number;
   duration: number;
   status: BookingStatus;
+  requestedTarget?: BookingRequestTarget;
+  requestedBarberId?: string; // 'ANY' or staffId
+  hasTightGap?: boolean;
+  suggestedTimeSlot?: string;
+  suggestedBarberId?: string;
+  suggestedNote?: string;
+  shiftedByMinutes?: number;
+  rejectionReason?: string;
+  noShowFlagged?: boolean;
   paymentMethod: PaymentMethod | null;
   isWalkIn: boolean;
 }
@@ -182,6 +258,7 @@ interface MockAppState {
   currentUser: RegisteredUser;
   registeredUsers: RegisteredUser[];
   pendingAuthDraft: PendingAuthDraft | null;
+  userLocation: GeoLocation & { isLive: boolean };
 
   role: AppRole;
   isLoading: boolean;
@@ -206,21 +283,29 @@ interface MockAppState {
   branches: SalonBranch[];
   bookings: SalonBooking[];
   recentActivities: ActivityLog[];
+  barberPayouts: BarberPayoutRecord[];
+  dailyExpenses: DailyExpense[];
+  openingPettyCash: Record<string, number>;
 
   bookingFlow: BookingFlowState;
   bookingOverlayOpen: boolean;
   portfolioOverlayOpen: boolean;
   ownerBranchDetailId: string | null;
 
+  // Location Actions
+  setUserLocation: (loc: GeoLocation, isLive?: boolean) => void;
+
   // Auth & Role Actions
   finishSplash: () => void;
   startSignInWithIdentifier: (identifier: string) => { ok: boolean; errorKey?: string };
   startSignUp: (input: {
     name: string;
-    username: string;
-    contact: string;
+    phone: string;
+    username?: string;
     accountRole: SignupAccountRole;
+    location?: GeoLocation;
     salonName?: string;
+    salonLocation?: GeoLocation;
   }) => { ok: boolean; errorKey?: string };
   verifyOtpAndEnter: (code: string) => { ok: boolean; errorKey?: string };
   signInWithGoogle: (input: {
@@ -230,6 +315,7 @@ interface MockAppState {
   }) => void;
   quickDemoLogin: (role: AppRole) => void;
   signOutToAuth: () => void;
+  updateCurrentUser: (patch: Pick<RegisteredUser, 'name' | 'phone' | 'salonName'>) => void;
 
   // Pending Staff Invitation Actions for the Logged-In User
   acceptMyStaffInvite: (staffId: string) => void;
@@ -260,7 +346,34 @@ interface MockAppState {
   toggleBookingService: (serviceId: string) => void;
   setBookingDate: (dateLabel: string) => void;
   setBookingTimeSlot: (timeSlot: string) => void;
-  confirmCustomerAppointment: () => { slot: string; isReschedule: boolean };
+  confirmCustomerAppointment: (options?: {
+    recommendedBarberId?: string | null;
+    hasTightGap?: boolean;
+  }) => {
+    slot: string;
+    isReschedule: boolean;
+    routedTo: BookingRequestTarget;
+  };
+
+  // Booking Request Approval Workflow
+  approveBookingRequest: (
+    bookingId: string,
+    assignedBarberId?: string,
+  ) => {
+    ok: boolean;
+    customerName: string;
+    shiftedCustomerName?: string;
+    shiftMinutes?: number;
+    shiftedToSlot?: string;
+  };
+  suggestBookingTime: (
+    bookingId: string,
+    newTimeSlot: string,
+    assignedBarberId?: string,
+    note?: string,
+  ) => void;
+  acceptSuggestedTime: (bookingId: string) => void;
+  rejectBookingRequest: (bookingId: string, reason?: string) => void;
 
   switchOwnerTab: (tab: OwnerTab) => void;
   setOwnerCatalogSub: (sub: OwnerCatalogSub) => void;
@@ -272,6 +385,7 @@ interface MockAppState {
 
   setBranchAudience: (branchId: string, audience: AudienceType) => void;
   toggleBranchOpenToday: (branchId: string) => boolean;
+  setBranchOpenStatus: (branchId: string, open: boolean) => { ok: boolean; pendingCount: number };
   toggleBranchService: (branchId: string, serviceId: string) => void;
   toggleBranchBarber: (branchId: string, barberId: string) => void;
   updateBranchDetails: (
@@ -281,6 +395,8 @@ interface MockAppState {
         SalonBranch,
         | 'name'
         | 'area'
+        | 'lat'
+        | 'lng'
         | 'description'
         | 'openHours'
         | 'isOpenToday'
@@ -290,17 +406,30 @@ interface MockAppState {
       >
     >,
   ) => void;
-  createBranch: (input: { name: string; area: string; description: string; audience: AudienceType }) => void;
+  createBranch: (input: {
+    name: string;
+    area: string;
+    lat?: number;
+    lng?: number;
+    description: string;
+    audience: AudienceType;
+  }) => void;
   removeBranch: (branchId: string) => void;
 
-  addCategory: (name: string) => void;
-  updateCategory: (categoryId: string, name: string) => void;
-  removeCategory: (categoryId: string) => void;
-
-  addMasterService: (input: { name: string; categoryId: string; price: number; duration: number }) => void;
+  addMasterService: (input: {
+    name: string;
+    categoryId: FixedCategoryId;
+    price: number;
+    duration: number;
+  }) => void;
   updateMasterService: (
     serviceId: string,
-    patch: { name: string; categoryId: string; price: number; duration: number },
+    patch: {
+      name: string;
+      categoryId: FixedCategoryId;
+      price: number;
+      duration: number;
+    },
   ) => void;
   removeMasterService: (serviceId: string) => void;
 
@@ -310,6 +439,8 @@ interface MockAppState {
     role: StaffMemberRole;
     specialty: string;
     hasSmartphone: boolean;
+    commissionType: CommissionType;
+    commissionValue: number;
   }) => {
     ok: boolean;
     errorKey?: string;
@@ -326,15 +457,30 @@ interface MockAppState {
       hasSmartphone: boolean;
     },
   ) => void;
+  updateStaffCommission: (
+    staffId: string,
+    commissionType: CommissionType,
+    commissionValue: number,
+  ) => void;
+  recordBarberPayout: (input: Omit<BarberPayoutRecord, 'id'>) => void;
+  addDailyExpense: (input: Omit<DailyExpense, 'id'>) => void;
+  setOpeningPettyCash: (branchId: string, date: string, amount: number) => void;
+  enableOwnerBarber: (branchId: string) => void;
   removeStaffMember: (staffId: string) => void;
   simulateAcceptInvite: (staffId: string) => void;
   assignStaffBranch: (staffId: string, branchId: string | null) => void;
 
   seatBooking: (bookingId: string) => string;
+  toggleBookingNoShowFlag: (bookingId: string) => {
+    customerName: string;
+    flagged: boolean;
+  };
+  confirmEndOfDayNoShows: (branchId?: string) => number;
   addWalkInBooking: (input: {
     branchId: string;
     barberId: string;
-    serviceId: string;
+    serviceId?: string;
+    serviceIds?: string[];
     customerName: string;
   }) => string;
   updateQueueBooking: (
@@ -343,6 +489,7 @@ interface MockAppState {
       customerName: string;
       barberId: string;
       serviceId?: string;
+      serviceIds?: string[];
       timeSlot?: string;
     },
   ) => void;
@@ -365,6 +512,9 @@ const INITIAL_USERS: RegisteredUser[] = [
     phone: '077 000 0100',
     accountRole: 'CUSTOMER',
     isRegistered: true,
+    lat: 6.8935,
+    lng: 79.8558,
+    locationLabel: 'Bambalapitiya, Colombo 04',
   },
   {
     id: 'usr-owner-1',
@@ -375,6 +525,9 @@ const INITIAL_USERS: RegisteredUser[] = [
     accountRole: 'OWNER',
     isRegistered: true,
     salonName: 'Velvet Blade',
+    lat: 6.9062,
+    lng: 79.8528,
+    locationLabel: 'Colombo 03 (Kollupitiya)',
   },
   {
     id: 'usr-barber-1',
@@ -419,6 +572,12 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
   currentUser: INITIAL_USERS[0]!,
   registeredUsers: INITIAL_USERS,
   pendingAuthDraft: null,
+  userLocation: {
+    lat: INITIAL_USERS[0]!.lat ?? DEFAULT_SRI_LANKA_LOCATION.lat,
+    lng: INITIAL_USERS[0]!.lng ?? DEFAULT_SRI_LANKA_LOCATION.lng,
+    label: INITIAL_USERS[0]!.locationLabel ?? DEFAULT_SRI_LANKA_LOCATION.label,
+    isLive: false,
+  },
 
   role: 'customer',
   isLoading: false,
@@ -437,58 +596,58 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
   receptionistBranchId: 'br-1',
   loggedInBarberId: 'st-1',
 
-  categories: [
-    { id: 'cat-1', name: 'Hair' },
-    { id: 'cat-2', name: 'Beard' },
-    { id: 'cat-3', name: 'Massage' },
-    { id: 'cat-4', name: 'Packages' },
-  ],
+  categories: FIXED_SERVICE_CATEGORIES,
 
   masterServices: [
     {
       id: 'srv-1',
-      categoryId: 'cat-1',
+      categoryId: 'cat-standard',
       name: 'Skin Fade & Precision Cut',
       price: 1500,
       duration: 30,
       tone: 'primary',
-      imgLabel: 'Haircut Style',
+      imgLabel: 'Haircut',
+      icon: 'cut-outline',
     },
     {
       id: 'srv-2',
-      categoryId: 'cat-1',
+      categoryId: 'cat-standard',
       name: 'Ladies Layer Cut & Blow Dry',
       price: 2800,
       duration: 45,
       tone: 'danger',
-      imgLabel: 'Blow Dry',
+      imgLabel: 'Styling',
+      icon: 'color-wand-outline',
     },
     {
       id: 'srv-3',
-      categoryId: 'cat-2',
+      categoryId: 'cat-standard',
       name: 'Royal Hot Towel Beard Sculpt',
       price: 850,
       duration: 20,
       tone: 'warning',
-      imgLabel: 'Beard Trim',
+      imgLabel: 'Beard',
+      icon: 'cut-outline',
     },
     {
       id: 'srv-4',
-      categoryId: 'cat-3',
+      categoryId: 'cat-special',
       name: 'Ayurvedic Head & Neck Massage',
       price: 1600,
       duration: 25,
       tone: 'success',
-      imgLabel: 'Head Spa',
+      imgLabel: 'Spa',
+      icon: 'sparkles-outline',
     },
     {
       id: 'srv-5',
-      categoryId: 'cat-4',
+      categoryId: 'cat-package',
       name: 'Executive Grooming Package (Hair + Beard + Massage)',
       price: 3500,
       duration: 65,
       tone: 'purple',
-      imgLabel: 'VIP Combo',
+      imgLabel: 'Package',
+      icon: 'layers-outline',
     },
   ],
 
@@ -506,6 +665,8 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       inviteStatus: 'ACCEPTED',
       assignedBranchId: 'br-1',
       isFavorite: true,
+      commissionType: 'PERCENT',
+      commissionValue: 40,
     },
     {
       id: 'st-2',
@@ -517,6 +678,8 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       inviteStatus: 'NO_PHONE',
       assignedBranchId: 'br-1',
       isFavorite: true,
+      commissionType: 'FIXED',
+      commissionValue: 600,
     },
     {
       id: 'st-3',
@@ -531,6 +694,8 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       inviteStatus: 'ACCEPTED',
       assignedBranchId: 'br-3',
       isFavorite: false,
+      commissionType: 'PERCENT',
+      commissionValue: 45,
     },
     {
       id: 'st-4',
@@ -542,6 +707,8 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       inviteStatus: 'NO_PHONE',
       assignedBranchId: 'br-2',
       isFavorite: false,
+      commissionType: 'FIXED',
+      commissionValue: 650,
     },
     {
       id: 'st-5',
@@ -556,6 +723,8 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       inviteStatus: 'ACCEPTED',
       assignedBranchId: 'br-1',
       isFavorite: false,
+      commissionType: 'FIXED',
+      commissionValue: 0,
     },
   ],
 
@@ -565,6 +734,8 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       groupName: 'Velvet Blade',
       name: 'Velvet Blade — Colombo 03',
       area: 'No. 42, Galle Road, Colombo 03',
+      lat: 6.9062,
+      lng: 79.8528,
       audience: 'BOTH',
       isOpenToday: true,
       openHours: 'Mon – Sun • 9:00 AM – 8:30 PM',
@@ -584,6 +755,8 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       groupName: 'Velvet Blade',
       name: 'Velvet Blade — Kandy',
       area: 'No. 118, Peradeniya Road, Kandy',
+      lat: 7.2833,
+      lng: 80.6272,
       audience: 'MENS',
       isOpenToday: true,
       openHours: 'Tue – Sun • 9:30 AM – 8:00 PM',
@@ -602,6 +775,8 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       groupName: 'Velvet Blade',
       name: 'Velvet Blade — Negombo',
       area: 'No. 19, Lewis Place, Negombo',
+      lat: 7.2328,
+      lng: 79.8414,
       audience: 'LADIES',
       isOpenToday: false,
       openHours: 'Wed – Mon • 9:00 AM – 7:30 PM',
@@ -624,6 +799,7 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       barberId: 'st-2',
       customerName: 'Kavindu Silva',
       dateKey: 'TODAY',
+      isoDate: getLocalTodayIso(),
       dateLabel: 'Today',
       timeSlot: '3:30 PM',
       serviceNames: ['Skin Fade & Precision Cut', 'Royal Hot Towel Beard Sculpt'],
@@ -639,12 +815,70 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       barberId: 'st-1',
       customerName: 'Nimal Perera',
       dateKey: 'TODAY',
+      isoDate: getLocalTodayIso(),
       dateLabel: 'Today',
       timeSlot: '4:30 PM',
-      serviceNames: ['Executive Grooming Package (Hair + Beard + Massage)'],
-      amount: 3500,
-      duration: 65,
-      status: 'UPCOMING',
+      serviceNames: ['Skin Fade & Precision Cut'],
+      amount: 1500,
+      duration: 30,
+      status: 'APPROVED',
+      requestedTarget: 'BARBER',
+      requestedBarberId: 'st-1',
+      paymentMethod: null,
+      isWalkIn: false,
+    },
+    {
+      id: 'bk-102b',
+      branchId: 'br-1',
+      barberId: 'st-1',
+      customerName: 'Channa Wickramasinghe',
+      dateKey: 'TODAY',
+      isoDate: getLocalTodayIso(),
+      dateLabel: 'Today',
+      timeSlot: '5:30 PM',
+      serviceNames: ['Royal Hot Towel Beard Sculpt'],
+      amount: 850,
+      duration: 20,
+      status: 'APPROVED',
+      requestedTarget: 'BARBER',
+      requestedBarberId: 'st-1',
+      paymentMethod: null,
+      isWalkIn: false,
+    },
+    {
+      id: 'bk-req-1',
+      branchId: 'br-1',
+      barberId: 'st-1',
+      customerName: 'Ruwan Dias',
+      dateKey: 'TODAY',
+      isoDate: getLocalTodayIso(),
+      dateLabel: 'Today',
+      timeSlot: '5:00 PM',
+      serviceNames: ['Skin Fade & Precision Cut'],
+      amount: 1500,
+      duration: 35,
+      status: 'PENDING',
+      requestedTarget: 'BARBER',
+      requestedBarberId: 'st-1',
+      hasTightGap: true,
+      paymentMethod: null,
+      isWalkIn: false,
+    },
+    {
+      id: 'bk-req-2',
+      branchId: 'br-1',
+      barberId: 'st-2',
+      customerName: 'Tharaka Senanayake',
+      dateKey: 'TODAY',
+      isoDate: getLocalTodayIso(),
+      dateLabel: 'Today',
+      timeSlot: '6:00 PM',
+      serviceNames: ['Ayurvedic Head & Neck Massage'],
+      amount: 1600,
+      duration: 25,
+      status: 'PENDING',
+      requestedTarget: 'RECEPTIONIST',
+      requestedBarberId: 'ANY',
       paymentMethod: null,
       isWalkIn: false,
     },
@@ -654,12 +888,13 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       barberId: 'st-2',
       customerName: 'Roshan Mendis',
       dateKey: 'TODAY',
+      isoDate: getLocalTodayIso(),
       dateLabel: 'Today',
       timeSlot: '5:00 PM',
       serviceNames: ['Ayurvedic Head & Neck Massage'],
       amount: 1600,
       duration: 25,
-      status: 'UPCOMING',
+      status: 'APPROVED',
       paymentMethod: null,
       isWalkIn: true,
     },
@@ -669,6 +904,7 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       barberId: 'st-1',
       customerName: 'Dinesh Jayawardena',
       dateKey: 'TODAY',
+      isoDate: getLocalTodayIso(),
       dateLabel: 'Today',
       timeSlot: '11:30 AM',
       serviceNames: ['Skin Fade & Precision Cut'],
@@ -684,6 +920,7 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       barberId: 'st-4',
       customerName: 'Charith Bandara',
       dateKey: 'TODAY',
+      isoDate: getLocalTodayIso(),
       dateLabel: 'Today',
       timeSlot: '1:00 PM',
       serviceNames: ['Executive Grooming Package (Hair + Beard + Massage)'],
@@ -699,7 +936,8 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       barberId: 'st-1',
       customerName: 'Nimal Perera',
       dateKey: 'WEEK',
-      dateLabel: 'Nov 19',
+      isoDate: '2026-11-19',
+      dateLabel: 'Nov 19, 2026',
       timeSlot: '2:00 PM',
       serviceNames: ['Skin Fade & Precision Cut', 'Royal Hot Towel Beard Sculpt'],
       amount: 2350,
@@ -714,7 +952,8 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       barberId: 'st-1',
       customerName: 'Kasun Perera',
       dateKey: 'YESTERDAY',
-      dateLabel: 'Yesterday',
+      isoDate: '2026-11-22',
+      dateLabel: 'Nov 22, 2026',
       timeSlot: '10:30 AM',
       serviceNames: ['Executive Grooming Package (Hair + Beard + Massage)'],
       amount: 3500,
@@ -729,7 +968,8 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       barberId: 'st-2',
       customerName: 'Chathura Silva',
       dateKey: 'YESTERDAY',
-      dateLabel: 'Yesterday',
+      isoDate: '2026-11-22',
+      dateLabel: 'Nov 22, 2026',
       timeSlot: '3:00 PM',
       serviceNames: ['Skin Fade & Precision Cut', 'Ayurvedic Head & Neck Massage'],
       amount: 3100,
@@ -744,13 +984,191 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       barberId: 'st-4',
       customerName: 'Malith Jayasinghe',
       dateKey: 'YESTERDAY',
-      dateLabel: 'Yesterday',
+      isoDate: '2026-11-22',
+      dateLabel: 'Nov 22, 2026',
       timeSlot: '5:15 PM',
       serviceNames: ['Skin Fade & Precision Cut', 'Royal Hot Towel Beard Sculpt'],
       amount: 2350,
       duration: 50,
       status: 'COMPLETED',
       paymentMethod: 'CASH',
+      isWalkIn: false,
+    },
+    {
+      id: 'bk-110',
+      branchId: 'br-1',
+      barberId: 'st-2',
+      customerName: 'Harsha Gunasekara',
+      dateKey: 'WEEK',
+      isoDate: '2026-11-20',
+      dateLabel: 'Nov 20, 2026',
+      timeSlot: '4:15 PM',
+      serviceNames: ['Skin Fade & Precision Cut'],
+      amount: 1500,
+      duration: 30,
+      status: 'COMPLETED',
+      paymentMethod: 'CASH',
+      isWalkIn: false,
+    },
+    {
+      id: 'bk-111',
+      branchId: 'br-3',
+      barberId: 'st-3',
+      customerName: 'Dilani Rajapaksha',
+      dateKey: 'WEEK',
+      isoDate: '2026-11-18',
+      dateLabel: 'Nov 18, 2026',
+      timeSlot: '11:00 AM',
+      serviceNames: ['Ladies Layer Cut & Blow Dry'],
+      amount: 2800,
+      duration: 45,
+      status: 'COMPLETED',
+      paymentMethod: 'CARD',
+      isWalkIn: false,
+    },
+    {
+      id: 'bk-112',
+      branchId: 'br-1',
+      barberId: 'st-1',
+      customerName: 'Supun Weerasinghe',
+      dateKey: 'MONTH',
+      isoDate: '2026-11-12',
+      dateLabel: 'Nov 12, 2026',
+      timeSlot: '2:30 PM',
+      serviceNames: ['Executive Grooming Package (Hair + Beard + Massage)'],
+      amount: 3500,
+      duration: 65,
+      status: 'COMPLETED',
+      paymentMethod: 'CASH',
+      isWalkIn: false,
+    },
+    {
+      id: 'bk-113',
+      branchId: 'br-2',
+      barberId: 'st-4',
+      customerName: 'Asanka Lakmal',
+      dateKey: 'MONTH',
+      isoDate: '2026-11-05',
+      dateLabel: 'Nov 05, 2026',
+      timeSlot: '6:00 PM',
+      serviceNames: ['Skin Fade & Precision Cut', 'Royal Hot Towel Beard Sculpt'],
+      amount: 2350,
+      duration: 50,
+      status: 'COMPLETED',
+      paymentMethod: 'TRANSFER',
+      isWalkIn: false,
+    },
+    {
+      id: 'bk-114',
+      branchId: 'br-3',
+      barberId: 'st-3',
+      customerName: 'Hashini Perera',
+      dateKey: 'MONTH',
+      isoDate: '2026-10-28',
+      dateLabel: 'Oct 28, 2026',
+      timeSlot: '1:30 PM',
+      serviceNames: ['Ladies Layer Cut & Blow Dry', 'Ayurvedic Head & Neck Massage'],
+      amount: 4400,
+      duration: 70,
+      status: 'COMPLETED',
+      paymentMethod: 'CARD',
+      isWalkIn: false,
+    },
+    // Past & Other Sample Bookings
+    {
+      id: 'bk-201',
+      branchId: 'br-1',
+      barberId: 'st-1',
+      customerName: 'Nuwan Kulasekara',
+      dateKey: '2026-11-24',
+      isoDate: '2026-11-24',
+      dateLabel: 'Tomorrow, Nov 24',
+      timeSlot: '10:00 AM',
+      serviceNames: ['Skin Fade & Precision Cut', 'Royal Hot Towel Beard Sculpt'],
+      amount: 2350,
+      duration: 50,
+      status: 'APPROVED',
+      paymentMethod: null,
+      isWalkIn: false,
+    },
+    {
+      id: 'bk-202',
+      branchId: 'br-1',
+      barberId: 'st-2',
+      customerName: 'Janith Liyanage',
+      dateKey: '2026-11-24',
+      isoDate: '2026-11-24',
+      dateLabel: 'Tomorrow, Nov 24',
+      timeSlot: '11:30 AM',
+      serviceNames: ['Executive Grooming Package (Hair + Beard + Massage)'],
+      amount: 3500,
+      duration: 65,
+      status: 'APPROVED',
+      paymentMethod: null,
+      isWalkIn: false,
+    },
+    {
+      id: 'bk-203',
+      branchId: 'br-2',
+      barberId: 'st-4',
+      customerName: 'Pradeep Ekanayake',
+      dateKey: '2026-11-24',
+      isoDate: '2026-11-24',
+      dateLabel: 'Tomorrow, Nov 24',
+      timeSlot: '2:00 PM',
+      serviceNames: ['Skin Fade & Precision Cut'],
+      amount: 1500,
+      duration: 30,
+      status: 'APPROVED',
+      paymentMethod: null,
+      isWalkIn: false,
+    },
+    {
+      id: 'bk-204',
+      branchId: 'br-1',
+      barberId: 'st-1',
+      customerName: 'Gayan Samarasinghe',
+      dateKey: '2026-11-25',
+      isoDate: '2026-11-25',
+      dateLabel: 'Wed, Nov 25',
+      timeSlot: '3:00 PM',
+      serviceNames: ['Skin Fade & Precision Cut', 'Ayurvedic Head & Neck Massage'],
+      amount: 3100,
+      duration: 55,
+      status: 'APPROVED',
+      paymentMethod: null,
+      isWalkIn: false,
+    },
+    {
+      id: 'bk-205',
+      branchId: 'br-3',
+      barberId: 'st-3',
+      customerName: 'Sachini Rathnayake',
+      dateKey: '2026-11-25',
+      isoDate: '2026-11-25',
+      dateLabel: 'Wed, Nov 25',
+      timeSlot: '10:30 AM',
+      serviceNames: ['Ladies Layer Cut & Blow Dry'],
+      amount: 2800,
+      duration: 45,
+      status: 'APPROVED',
+      paymentMethod: null,
+      isWalkIn: false,
+    },
+    {
+      id: 'bk-206',
+      branchId: 'br-1',
+      barberId: 'st-2',
+      customerName: 'Lahiru Thirimanne',
+      dateKey: '2026-11-26',
+      isoDate: '2026-11-26',
+      dateLabel: 'Thu, Nov 26',
+      timeSlot: '4:00 PM',
+      serviceNames: ['Executive Grooming Package (Hair + Beard + Massage)'],
+      amount: 3500,
+      duration: 65,
+      status: 'APPROVED',
+      paymentMethod: null,
       isWalkIn: false,
     },
   ],
@@ -782,18 +1200,42 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
     },
   ],
 
+  barberPayouts: [
+    {
+      id: 'pay-1',
+      barberId: 'st-1',
+      branchId: 'br-1',
+      amount: 600,
+      type: 'PARTIAL',
+      date: getLocalTodayIso(),
+    },
+  ],
+  dailyExpenses: [],
+  openingPettyCash: {},
+
   bookingFlow: {
     branchId: 'br-1',
     step: 1,
     barberId: 'ANY',
-    activeCatId: 'cat-1',
-    selectedServiceIds: ['srv-1'],
-    dateLabel: 'Today, Nov 23',
-    timeSlot: '4:00 PM',
+    activeCatId: 'ALL',
+    selectedServiceIds: [],
+    dateLabel: 'Today',
+    timeSlot: '',
   },
   bookingOverlayOpen: false,
   portfolioOverlayOpen: false,
   ownerBranchDetailId: null,
+
+  setUserLocation: (loc, isLive = false) =>
+    set((s) => ({
+      userLocation: { ...loc, isLive },
+      currentUser: {
+        ...s.currentUser,
+        lat: loc.lat,
+        lng: loc.lng,
+        locationLabel: loc.label,
+      },
+    })),
 
   finishSplash: () => set({ authStage: 'auth' }),
 
@@ -841,28 +1283,44 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
     return { ok: true };
   },
 
-  startSignUp: ({ name, username, contact, accountRole, salonName }) => {
+  startSignUp: ({
+    name,
+    phone,
+    username,
+    accountRole,
+    location,
+    salonName,
+    salonLocation,
+  }) => {
     const cleanName = name.trim();
-    const cleanUser = username.trim().replace(/^@/, '').toLowerCase();
-    const cleanContact = contact.trim();
+    const cleanPhone = phone.trim();
+    const cleanUser = (username ?? '').trim().replace(/^@/, '').toLowerCase();
 
-    if (!cleanName || !cleanContact) {
+    if (!cleanName || !cleanPhone) {
       return { ok: false, errorKey: 'ui.auth.errFillRequired' };
     }
+    if (normalizeDigits(cleanPhone).length < 9) {
+      return { ok: false, errorKey: 'ui.auth.errInvalidPhone' };
+    }
+    if (accountRole === 'OWNER' && !salonName?.trim()) {
+      return { ok: false, errorKey: 'ui.auth.errEnterSalonName' };
+    }
+    if (accountRole === 'OWNER' && !salonLocation) {
+      return { ok: false, errorKey: 'ui.auth.errPickSalonLocation' };
+    }
 
-    const kind = detectIdentifierKind(cleanContact);
-    const email = kind === 'EMAIL' ? cleanContact.toLowerCase() : '';
-    const phone = kind === 'PHONE' ? cleanContact : '';
-
+    const resolvedLoc = location ?? salonLocation ?? DEFAULT_SRI_LANKA_LOCATION;
     const draft: PendingAuthDraft = {
       mode: 'SIGNUP',
-      identifier: cleanContact,
+      identifier: cleanPhone,
       name: cleanName,
       username: cleanUser || cleanName.toLowerCase().replace(/\s+/g, '_'),
-      email,
-      phone,
+      email: '',
+      phone: cleanPhone,
       accountRole,
       salonName: salonName?.trim() || undefined,
+      location: resolvedLoc,
+      salonLocation: salonLocation ?? undefined,
     };
 
     set({ pendingAuthDraft: draft, authStage: 'otp' });
@@ -886,7 +1344,7 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
     const lowerUser = draft.username.trim().toLowerCase();
 
     // Check if an existing or provisional user matches phone, email, or username
-    let existingUser = s.registeredUsers.find((u) => {
+    const existingUser = s.registeredUsers.find((u) => {
       if (normPhone.length >= 9 && normalizeDigits(u.phone) === normPhone) return true;
       if (lowerEmail.includes('@') && u.email && u.email.toLowerCase() === lowerEmail) return true;
       if (u.isRegistered && lowerUser && u.username.toLowerCase() === lowerUser) return true;
@@ -910,6 +1368,12 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
           draft.mode === 'SIGNUP' ? draft.accountRole : existingUser.accountRole,
         isRegistered: true,
         salonName: draft.salonName ?? existingUser.salonName,
+        lat: draft.location?.lat ?? existingUser.lat ?? DEFAULT_SRI_LANKA_LOCATION.lat,
+        lng: draft.location?.lng ?? existingUser.lng ?? DEFAULT_SRI_LANKA_LOCATION.lng,
+        locationLabel:
+          draft.location?.label ??
+          existingUser.locationLabel ??
+          DEFAULT_SRI_LANKA_LOCATION.label,
       };
       updatedUsers = updatedUsers.map((u) => (u.id === finalUser.id ? finalUser : u));
     } else {
@@ -922,8 +1386,41 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
         accountRole: draft.accountRole,
         isRegistered: true,
         salonName: draft.salonName,
+        lat: draft.location?.lat ?? DEFAULT_SRI_LANKA_LOCATION.lat,
+        lng: draft.location?.lng ?? DEFAULT_SRI_LANKA_LOCATION.lng,
+        locationLabel: draft.location?.label ?? DEFAULT_SRI_LANKA_LOCATION.label,
       };
       updatedUsers.push(finalUser);
+    }
+
+    // If a new Salon Owner registered with salonName + exact map location, add their branch immediately
+    let updatedBranches = s.branches;
+    let newBranchId: string | null = null;
+    if (draft.mode === 'SIGNUP' && draft.accountRole === 'OWNER' && draft.salonName) {
+      const sLoc = draft.salonLocation ?? draft.location ?? DEFAULT_SRI_LANKA_LOCATION;
+      newBranchId = `br-${Date.now()}`;
+      updatedBranches = [
+        {
+          id: newBranchId,
+          groupName: draft.salonName,
+          name: draft.salonName,
+          area: sLoc.label,
+          lat: sLoc.lat,
+          lng: sLoc.lng,
+          audience: 'BOTH',
+          isOpenToday: true,
+          openHours: 'Mon – Sun • 9:00 AM – 8:30 PM',
+          rating: 5.0,
+          isFavorite: false,
+          description: `${draft.salonName} — modern grooming studio with scheduled appointments and expert stylists.`,
+          gallery: [
+            { title: 'Main Styling Lounge', tone: 'primary' },
+            { title: 'VIP Station', tone: 'success' },
+          ],
+          assignedServiceIds: ['srv-1', 'srv-3', 'srv-4', 'srv-5'],
+        },
+        ...s.branches,
+      ];
     }
 
     // Link any staff invite that was created for this user's phone or email before they registered!
@@ -951,10 +1448,6 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       return st;
     });
 
-    // Determine initial role screen on login:
-    // - Owners land on 'owner'
-    // - Accepted Barbers/Receptionists land on 'barber' / 'receptionist'
-    // - Users with a PENDING invite (or regular customers) land on 'customer' where they see the Invite Request card!
     const myAcceptedStaff = updatedStaff.find(
       (st) => st.userId === finalUser.id && st.inviteStatus === 'ACCEPTED',
     );
@@ -975,11 +1468,21 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       }
     }
 
+    const nextUserLocation = {
+      lat: finalUser.lat ?? s.userLocation.lat,
+      lng: finalUser.lng ?? s.userLocation.lng,
+      label: finalUser.locationLabel ?? s.userLocation.label,
+      isLive: false,
+    };
+
     get().triggerSkeleton(320);
     set({
       registeredUsers: updatedUsers,
+      branches: updatedBranches,
+      ownerDeskBranchId: newBranchId ?? s.ownerDeskBranchId,
       staff: updatedStaff,
       currentUser: finalUser,
+      userLocation: nextUserLocation,
       pendingAuthDraft: null,
       authStage: 'signedIn',
       role: targetRole,
@@ -1105,6 +1608,22 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       showFavoritesScreen: false,
     }),
 
+  updateCurrentUser: (patch) =>
+    set((s) => {
+      const currentUser = {
+        ...s.currentUser,
+        name: patch.name.trim() || s.currentUser.name,
+        phone: patch.phone.trim() || s.currentUser.phone,
+        salonName: patch.salonName?.trim() || s.currentUser.salonName,
+      };
+      return {
+        currentUser,
+        registeredUsers: s.registeredUsers.map((user) =>
+          user.id === currentUser.id ? currentUser : user,
+        ),
+      };
+    }),
+
   acceptMyStaffInvite: (staffId) => {
     const s = get();
     const target = s.staff.find((st) => st.id === staffId);
@@ -1215,9 +1734,37 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
   },
 
   cancelBooking: (bookingId) =>
-    set((s) => ({
-      bookings: s.bookings.map((b) => (b.id === bookingId ? { ...b, status: 'CANCELLED' } : b)),
-    })),
+    set((s) => {
+      const target = s.bookings.find((b) => b.id === bookingId);
+      const br = s.branches.find((x) => x.id === target?.branchId);
+      return {
+        bookings: s.bookings.map((b) =>
+          b.id === bookingId
+            ? {
+                ...b,
+                status: 'CANCELLED',
+                suggestedTimeSlot: undefined,
+                suggestedBarberId: undefined,
+                suggestedNote: undefined,
+                noShowFlagged: false,
+              }
+            : b,
+        ),
+        recentActivities: target
+          ? [
+              {
+                id: `act-${Date.now()}`,
+                text: `${target.customerName} cancelled booking (${target.timeSlot})`,
+                branch: br ? br.name.replace('Velvet Blade — ', '') : 'Branch',
+                time: 'Just now',
+                icon: 'storefront',
+                tone: 'warning',
+              },
+              ...s.recentActivities,
+            ]
+          : s.recentActivities,
+      };
+    }),
 
   rescheduleBooking: (bookingId) => {
     let newSlot = '5:30 PM';
@@ -1246,17 +1793,17 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
     set({
       bookingFlow: {
         branchId: br.id,
-        step: 3, // Jump directly to Step 3: Time Slot section!
-        barberId: bk.barberId || 'ANY',
-        activeCatId: branchServices[0]?.categoryId ?? 'cat-1',
+        step: 3,
+        barberId: bk.requestedBarberId || bk.barberId || 'ANY',
+        activeCatId: 'ALL',
         selectedServiceIds:
           matchedSrvIds.length > 0
             ? matchedSrvIds
             : branchServices[0]
               ? [branchServices[0].id]
               : [],
-        dateLabel: 'Today, Nov 23',
-        timeSlot: bk.timeSlot || '4:00 PM',
+        dateLabel: 'Today',
+        timeSlot: bk.timeSlot || '',
         reschedulingBookingId: bk.id,
       },
       bookingOverlayOpen: true,
@@ -1268,16 +1815,15 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
     const s = get();
     const br = s.branches.find((b) => b.id === branchId);
     if (!br) return;
-    const branchServices = s.masterServices.filter((srv) => br.assignedServiceIds.includes(srv.id));
     set({
       bookingFlow: {
         branchId: br.id,
         step: 1,
         barberId: preselectedBarberId,
-        activeCatId: branchServices[0]?.categoryId ?? 'cat-1',
-        selectedServiceIds: branchServices[0] ? [branchServices[0].id] : [],
-        dateLabel: 'Today, Nov 23',
-        timeSlot: '4:00 PM',
+        activeCatId: 'ALL',
+        selectedServiceIds: [],
+        dateLabel: 'Today',
+        timeSlot: '',
         reschedulingBookingId: null,
       },
       bookingOverlayOpen: true,
@@ -1325,23 +1871,38 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       bookingFlow: { ...s.bookingFlow, timeSlot },
     })),
 
-  confirmCustomerAppointment: () => {
+  confirmCustomerAppointment: (options) => {
     const s = get();
     const br = s.branches.find((b) => b.id === s.bookingFlow.branchId) ?? s.branches[0]!;
     const branchBarbers = s.staff.filter(
       (st) => st.role === 'BARBER' && st.assignedBranchId === br.id,
     );
+    const chosenBarberId = s.bookingFlow.barberId;
+    const chosenBarber =
+      chosenBarberId === 'ANY'
+        ? null
+        : s.staff.find((st) => st.id === chosenBarberId) ?? null;
+
+    // Route to specific smartphone-enabled Barber, otherwise to Receptionist / Desk
+    const routedTo: BookingRequestTarget =
+      chosenBarber &&
+      chosenBarber.hasSmartphone &&
+      chosenBarber.inviteStatus === 'ACCEPTED'
+        ? 'BARBER'
+        : 'RECEPTIONIST';
+
     const barberId =
-      s.bookingFlow.barberId === 'ANY'
-        ? (branchBarbers[0]?.id ?? 'st-1')
-        : s.bookingFlow.barberId;
+      chosenBarberId === 'ANY'
+        ? (options?.recommendedBarberId ?? branchBarbers[0]?.id ?? 'st-1')
+        : chosenBarberId;
+
     const picked = s.masterServices.filter((srv) =>
       s.bookingFlow.selectedServiceIds.includes(srv.id),
     );
     const amount = picked.reduce((sum, srv) => sum + srv.price, 0);
     const duration = picked.reduce((sum, srv) => sum + srv.duration, 0);
     const slot = s.bookingFlow.timeSlot;
-    const shortDate = s.bookingFlow.dateLabel.split(',')[0] ?? 'Today';
+    const todayIso = getLocalTodayIso();
     const reschedulingId = s.bookingFlow.reschedulingBookingId;
 
     if (reschedulingId) {
@@ -1352,8 +1913,17 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
                 ...b,
                 branchId: br.id,
                 barberId,
-                dateLabel: shortDate,
+                requestedBarberId: chosenBarberId,
+                requestedTarget: routedTo,
+                hasTightGap: Boolean(options?.hasTightGap),
+                isoDate: todayIso,
+                dateKey: 'TODAY',
+                dateLabel: 'Today',
                 timeSlot: slot,
+                status: 'PENDING',
+                suggestedTimeSlot: undefined,
+                suggestedBarberId: undefined,
+                suggestedNote: undefined,
                 serviceNames:
                   picked.length > 0 ? picked.map((srv) => srv.name) : b.serviceNames,
                 amount: amount > 0 ? amount : b.amount,
@@ -1366,34 +1936,226 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
         customerTab: 'bookings',
         custBookingTab: 'UPCOMING',
       }));
-      return { slot, isReschedule: true };
+      return { slot, isReschedule: true, routedTo };
     }
 
     const newBooking: SalonBooking = {
       id: `bk-${Date.now()}`,
       branchId: br.id,
       barberId,
+      requestedBarberId: chosenBarberId,
+      requestedTarget: routedTo,
+      hasTightGap: Boolean(options?.hasTightGap),
       customerName: s.currentUser.name || 'Nimal Perera',
       dateKey: 'TODAY',
-      dateLabel: shortDate,
+      isoDate: todayIso,
+      dateLabel: 'Today',
       timeSlot: slot,
       serviceNames: picked.map((srv) => srv.name),
       amount,
       duration,
-      status: 'UPCOMING',
+      status: 'PENDING',
       paymentMethod: null,
       isWalkIn: false,
     };
 
     set((state) => ({
       bookings: [newBooking, ...state.bookings],
+      recentActivities: [
+        {
+          id: `act-${Date.now()}`,
+          text: `New booking request from ${newBooking.customerName} (${slot}) → ${routedTo === 'BARBER' ? (chosenBarber?.name ?? 'Barber') : 'Receptionist'}`,
+          branch: br.name.replace('Velvet Blade — ', ''),
+          time: 'Just now',
+          icon: 'person-add',
+          tone: 'primary',
+        },
+        ...state.recentActivities,
+      ],
       bookingOverlayOpen: false,
       portfolioOverlayOpen: false,
       customerTab: 'bookings',
       custBookingTab: 'UPCOMING',
     }));
-    return { slot, isReschedule: false };
+    return { slot, isReschedule: false, routedTo };
   },
+
+  approveBookingRequest: (bookingId, assignedBarberId) => {
+    const s = get();
+    const target = s.bookings.find((b) => b.id === bookingId);
+    if (!target) return { ok: false, customerName: '' };
+
+    const finalBarberId = assignedBarberId || target.barberId;
+    const fit = checkBarberIntervalFit({
+      startMinutes: parseTimeSlotToMinutes(target.timeSlot),
+      durationMinutes: target.duration,
+      barberId: finalBarberId,
+      branchId: target.branchId,
+      bookings: s.bookings,
+      ignoreBookingId: target.id,
+    });
+
+    let shiftedCustomerName: string | undefined;
+    let shiftMinutes: number | undefined;
+    let shiftedToSlot: string | undefined;
+    const affectedId =
+      fit.state === 'TIGHT_GAP' && fit.affectedBooking && fit.shiftMinutes > 0
+        ? fit.affectedBooking.id
+        : null;
+
+    if (affectedId && fit.affectedBooking) {
+      shiftMinutes = fit.shiftMinutes;
+      shiftedCustomerName = fit.affectedBooking.customerName;
+      shiftedToSlot = formatMinutesToTimeSlot(
+        parseTimeSlotToMinutes(fit.affectedBooking.timeSlot) + fit.shiftMinutes,
+      );
+    }
+
+    const br = s.branches.find((b) => b.id === target.branchId);
+    const bar = s.staff.find((st) => st.id === finalBarberId);
+
+    set((state) => ({
+      bookings: state.bookings.map((b) => {
+        if (b.id === bookingId) {
+          return {
+            ...b,
+            barberId: finalBarberId,
+            status: 'APPROVED',
+            hasTightGap: false,
+            suggestedTimeSlot: undefined,
+            suggestedBarberId: undefined,
+            suggestedNote: undefined,
+          };
+        }
+        if (affectedId && b.id === affectedId && shiftedToSlot && shiftMinutes) {
+          return {
+            ...b,
+            timeSlot: shiftedToSlot,
+            shiftedByMinutes: shiftMinutes,
+          };
+        }
+        return b;
+      }),
+      recentActivities: [
+        {
+          id: `act-${Date.now()}`,
+          text: shiftedCustomerName
+            ? `Approved ${target.customerName} (${target.timeSlot} • ${bar?.name ?? 'Barber'}) and shifted ${shiftedCustomerName} to ${shiftedToSlot}`
+            : `Approved ${target.customerName} (${target.timeSlot} • ${bar?.name ?? 'Barber'})`,
+          branch: br ? br.name.replace('Velvet Blade — ', '') : 'Branch',
+          time: 'Just now',
+          icon: 'checkmark-circle',
+          tone: 'success',
+        },
+        ...state.recentActivities,
+      ],
+    }));
+
+    return {
+      ok: true,
+      customerName: target.customerName,
+      shiftedCustomerName,
+      shiftMinutes,
+      shiftedToSlot,
+    };
+  },
+
+  suggestBookingTime: (bookingId, newTimeSlot, assignedBarberId, note) =>
+    set((s) => {
+      const target = s.bookings.find((b) => b.id === bookingId);
+      const br = s.branches.find((b) => b.id === target?.branchId);
+      return {
+        bookings: s.bookings.map((b) =>
+          b.id === bookingId
+            ? {
+                ...b,
+                status: 'SUGGESTED',
+                suggestedTimeSlot: newTimeSlot,
+                suggestedBarberId: assignedBarberId || b.barberId,
+                suggestedNote: note?.trim() || undefined,
+              }
+            : b,
+        ),
+        recentActivities: target
+          ? [
+              {
+                id: `act-${Date.now()}`,
+                text: `Suggested ${newTimeSlot} for ${target.customerName}`,
+                branch: br ? br.name.replace('Velvet Blade — ', '') : 'Branch',
+                time: 'Just now',
+                icon: 'storefront',
+                tone: 'warning',
+              },
+              ...s.recentActivities,
+            ]
+          : s.recentActivities,
+      };
+    }),
+
+  acceptSuggestedTime: (bookingId) =>
+    set((s) => {
+      const target = s.bookings.find((b) => b.id === bookingId);
+      if (!target || !target.suggestedTimeSlot) return {};
+      const br = s.branches.find((b) => b.id === target.branchId);
+      return {
+        bookings: s.bookings.map((b) =>
+          b.id === bookingId
+            ? {
+                ...b,
+                timeSlot: b.suggestedTimeSlot ?? b.timeSlot,
+                barberId: b.suggestedBarberId ?? b.barberId,
+                status: 'APPROVED',
+                hasTightGap: false,
+                suggestedTimeSlot: undefined,
+                suggestedBarberId: undefined,
+                suggestedNote: undefined,
+              }
+            : b,
+        ),
+        recentActivities: [
+          {
+            id: `act-${Date.now()}`,
+            text: `${target.customerName} accepted suggested slot (${target.suggestedTimeSlot})`,
+            branch: br ? br.name.replace('Velvet Blade — ', '') : 'Branch',
+            time: 'Just now',
+            icon: 'checkmark-circle',
+            tone: 'success',
+          },
+          ...s.recentActivities,
+        ],
+      };
+    }),
+
+  rejectBookingRequest: (bookingId, reason) =>
+    set((s) => {
+      const target = s.bookings.find((b) => b.id === bookingId);
+      const br = s.branches.find((b) => b.id === target?.branchId);
+      return {
+        bookings: s.bookings.map((b) =>
+          b.id === bookingId
+            ? {
+                ...b,
+                status: 'REJECTED',
+                rejectionReason: reason?.trim() || undefined,
+                suggestedTimeSlot: undefined,
+              }
+            : b,
+        ),
+        recentActivities: target
+          ? [
+              {
+                id: `act-${Date.now()}`,
+                text: `Declined booking request from ${target.customerName} (${target.timeSlot})`,
+                branch: br ? br.name.replace('Velvet Blade — ', '') : 'Branch',
+                time: 'Just now',
+                icon: 'storefront',
+                tone: 'warning',
+              },
+              ...s.recentActivities,
+            ]
+          : s.recentActivities,
+      };
+    }),
 
   switchOwnerTab: (ownerTab) => {
     get().triggerSkeleton(220);
@@ -1429,28 +2191,29 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
     })),
 
   toggleBranchOpenToday: (branchId) => {
-    let isOpen = true;
-    let shortName = 'Branch';
-    set((s) => ({
-      branches: s.branches.map((b) => {
-        if (b.id !== branchId) return b;
-        isOpen = !b.isOpenToday;
-        shortName = b.name.replace('Velvet Blade — ', '');
-        return { ...b, isOpenToday: isOpen };
-      }),
-      recentActivities: [
-        {
-          id: `act-${Date.now()}`,
-          text: `Branch status set to ${isOpen ? 'Open Today' : 'Closed Today'}`,
-          branch: shortName,
-          time: 'Just now',
-          icon: 'storefront',
-          tone: isOpen ? 'success' : 'warning',
-        },
-        ...s.recentActivities,
-      ],
+    const branch = get().branches.find((item) => item.id === branchId);
+    if (!branch) return false;
+    const next = !branchOpenNow(branch);
+    get().setBranchOpenStatus(branchId, next);
+    return branchOpenNow(get().branches.find((item) => item.id === branchId)!);
+  },
+  setBranchOpenStatus: (branchId, open) => {
+    const state = get();
+    const branch = state.branches.find((item) => item.id === branchId);
+    if (!branch) return { ok: false, pendingCount: 0 };
+    const today = getLocalTodayIso();
+    const pendingCount = open ? 0 : state.bookings.filter((booking) =>
+      booking.branchId === branchId &&
+      ['PENDING', 'SUGGESTED', 'APPROVED', 'IN_CHAIR'].includes(booking.status) &&
+      getBookingIsoDate(booking) >= today,
+    ).length;
+    if (pendingCount > 0) return { ok: false, pendingCount };
+    set((current) => ({
+      branches: current.branches.map((item) => item.id === branchId
+        ? { ...item, isOpenToday: open, manualStatus: open, manualStatusDate: today }
+        : item),
     }));
-    return isOpen;
+    return { ok: true, pendingCount: 0 };
   },
 
   toggleBranchService: (branchId, serviceId) =>
@@ -1483,15 +2246,17 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       branches: s.branches.map((b) => (b.id === branchId ? { ...b, ...patch } : b)),
     })),
 
-  createBranch: ({ name, area, description, audience }) =>
+  createBranch: ({ name, area, lat, lng, description, audience }) =>
     set((s) => ({
       branches: [
         ...s.branches,
         {
           id: `br-${Date.now()}`,
-          groupName: 'Velvet Blade',
+          groupName: s.currentUser.salonName || 'Velvet Blade',
           name,
           area: area || 'Colombo',
+          lat: lat ?? DEFAULT_SRI_LANKA_LOCATION.lat,
+          lng: lng ?? DEFAULT_SRI_LANKA_LOCATION.lng,
           audience,
           isOpenToday: true,
           openHours: 'Mon – Sun • 9:00 AM – 8:00 PM',
@@ -1527,30 +2292,6 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       };
     }),
 
-  addCategory: (name) =>
-    set((s) => ({
-      categories: [...s.categories, { id: `cat-${Date.now()}`, name }],
-    })),
-
-  updateCategory: (categoryId, name) =>
-    set((s) => ({
-      categories: s.categories.map((c) =>
-        c.id === categoryId ? { ...c, name: name.trim() || c.name } : c,
-      ),
-    })),
-
-  removeCategory: (categoryId) =>
-    set((s) => {
-      const remaining = s.categories.filter((c) => c.id !== categoryId);
-      const fallbackCatId = remaining[0]?.id ?? 'cat-1';
-      return {
-        categories: remaining,
-        masterServices: s.masterServices.map((srv) =>
-          srv.categoryId === categoryId ? { ...srv, categoryId: fallbackCatId } : srv,
-        ),
-      };
-    }),
-
   addMasterService: ({ name, categoryId, price, duration }) =>
     set((s) => ({
       masterServices: [
@@ -1560,8 +2301,19 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
           name,
           price,
           duration: duration || 30,
-          tone: 'primary',
+          tone:
+            categoryId === 'cat-package'
+              ? 'purple'
+              : categoryId === 'cat-special'
+                ? 'warning'
+                : 'primary',
           imgLabel: name.split(' ')[0] ?? 'Service',
+          icon:
+            categoryId === 'cat-package'
+              ? 'layers-outline'
+              : categoryId === 'cat-special'
+                ? 'sparkles-outline'
+                : 'cut-outline',
         },
         ...s.masterServices,
       ],
@@ -1577,6 +2329,12 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
               categoryId: categoryId || srv.categoryId,
               price: price || srv.price,
               duration: duration || srv.duration,
+              icon:
+                categoryId === 'cat-package'
+                  ? 'layers-outline'
+                  : categoryId === 'cat-special'
+                    ? 'sparkles-outline'
+                    : 'cut-outline',
               imgLabel: (name.trim() || srv.name).split(' ')[0] ?? srv.imgLabel,
             }
           : srv,
@@ -1598,6 +2356,8 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
     role,
     specialty,
     hasSmartphone,
+    commissionType,
+    commissionValue,
   }) => {
     const trimmed = identifier.trim();
     if (!trimmed) {
@@ -1669,6 +2429,8 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       inviteStatus: hasSmartphone ? 'PENDING' : 'NO_PHONE',
       assignedBranchId: 'br-1',
       isFavorite: false,
+      commissionType,
+      commissionValue: Math.max(0, commissionValue),
     };
 
     set({
@@ -1717,6 +2479,56 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       ),
     })),
 
+  updateStaffCommission: (staffId, commissionType, commissionValue) =>
+    set((s) => ({
+      staff: s.staff.map((st) =>
+        st.id === staffId
+          ? {
+              ...st,
+              commissionType,
+              commissionValue: Math.max(0, commissionValue),
+            }
+          : st,
+      ),
+    })),
+
+  recordBarberPayout: (input) =>
+    set((s) => ({
+      barberPayouts: [
+        { ...input, id: `pay-${Date.now()}` },
+        ...s.barberPayouts,
+      ],
+    })),
+  addDailyExpense: (input) =>
+    set((s) => ({ dailyExpenses: [{ ...input, id: `expense-${Date.now()}` }, ...s.dailyExpenses] })),
+  setOpeningPettyCash: (branchId, date, amount) =>
+    set((s) => ({ openingPettyCash: { ...s.openingPettyCash, [`${branchId}:${date}`]: amount } })),
+  enableOwnerBarber: (branchId) =>
+    set((s) => {
+      const existing = s.staff.find((member) => member.userId === s.currentUser.id && member.role === 'BARBER');
+      const barberId = existing?.id ?? `st-owner-${s.currentUser.id}`;
+      return {
+        loggedInBarberId: barberId,
+        role: 'barber',
+        staff: existing
+          ? s.staff.map((member) => member.id === barberId ? { ...member, assignedBranchId: branchId } : member)
+          : [{
+              id: barberId,
+              userId: s.currentUser.id,
+              name: s.currentUser.name,
+              phone: s.currentUser.phone,
+              role: 'BARBER',
+              specialty: '',
+              hasSmartphone: true,
+              inviteStatus: 'ACCEPTED',
+              assignedBranchId: branchId,
+              isFavorite: false,
+              commissionType: 'PERCENT',
+              commissionValue: 0,
+            }, ...s.staff],
+      };
+    }),
+
   removeStaffMember: (staffId) =>
     set((s) => ({
       staff: s.staff.filter((st) => st.id !== staffId),
@@ -1757,17 +2569,64 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
     set((s) => ({
       bookings: s.bookings.map((b) => {
         if (b.id !== bookingId) return b;
+        // Strict rule: cannot start/seat an unapproved request
+        if (b.status !== 'APPROVED') return b;
         customerName = b.customerName;
-        return { ...b, status: 'IN_CHAIR' };
+        return { ...b, status: 'IN_CHAIR', noShowFlagged: false };
       }),
     }));
     return customerName;
   },
 
-  addWalkInBooking: ({ branchId, barberId, serviceId, customerName }) => {
+  toggleBookingNoShowFlag: (bookingId) => {
+    let customerName = '';
+    let flagged = false;
+    set((s) => ({
+      bookings: s.bookings.map((b) => {
+        if (b.id !== bookingId) return b;
+        customerName = b.customerName;
+        flagged = !b.noShowFlagged;
+        return { ...b, noShowFlagged: flagged };
+      }),
+    }));
+    return { customerName, flagged };
+  },
+
+  confirmEndOfDayNoShows: (branchId) => {
+    let confirmedCount = 0;
+    set((s) => ({
+      bookings: s.bookings.map((b) => {
+        const matchBranch = !branchId || branchId === 'ALL' || b.branchId === branchId;
+        if (matchBranch && b.status === 'APPROVED' && b.noShowFlagged) {
+          confirmedCount += 1;
+          return { ...b, status: 'NO_SHOW', noShowFlagged: false };
+        }
+        return b;
+      }),
+    }));
+    return confirmedCount;
+  },
+
+  addWalkInBooking: ({ branchId, barberId, serviceId, serviceIds, customerName }) => {
     const s = get();
     const name = customerName.trim() || 'Walk-In Guest';
-    const srv = s.masterServices.find((x) => x.id === serviceId);
+    const pickedIds =
+      serviceIds && serviceIds.length > 0
+        ? serviceIds
+        : serviceId
+          ? [serviceId]
+          : [];
+    const pickedServices = s.masterServices.filter((x) =>
+      pickedIds.includes(x.id),
+    );
+    const totalAmount =
+      pickedServices.length > 0
+        ? pickedServices.reduce((sum, x) => sum + x.price, 0)
+        : 1500;
+    const totalDuration =
+      pickedServices.length > 0
+        ? pickedServices.reduce((sum, x) => sum + x.duration, 0)
+        : 30;
     const br = s.branches.find((x) => x.id === branchId);
     const bar = s.staff.find((x) => x.id === barberId);
 
@@ -1777,12 +2636,17 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       barberId,
       customerName: name,
       dateKey: 'TODAY',
+      isoDate: getLocalTodayIso(),
       dateLabel: 'Today',
       timeSlot: 'Walk-In',
-      serviceNames: srv ? [srv.name] : ['Salon Service'],
-      amount: srv ? srv.price : 1500,
-      duration: srv ? srv.duration : 30,
-      status: 'UPCOMING',
+      serviceNames:
+        pickedServices.length > 0
+          ? pickedServices.map((x) => x.name)
+          : ['Salon Service'],
+      amount: totalAmount,
+      duration: totalDuration,
+      status: 'APPROVED',
+      noShowFlagged: false,
       paymentMethod: null,
       isWalkIn: true,
     };
@@ -1805,11 +2669,20 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
     return name;
   },
 
-  updateQueueBooking: (bookingId, { customerName, barberId, serviceId, timeSlot }) =>
+  updateQueueBooking: (
+    bookingId,
+    { customerName, barberId, serviceId, serviceIds, timeSlot },
+  ) =>
     set((s) => {
-      const srv = serviceId
-        ? s.masterServices.find((x) => x.id === serviceId)
-        : undefined;
+      const pickedIds =
+        serviceIds && serviceIds.length > 0
+          ? serviceIds
+          : serviceId
+            ? [serviceId]
+            : [];
+      const pickedServices = s.masterServices.filter((x) =>
+        pickedIds.includes(x.id),
+      );
       return {
         bookings: s.bookings.map((b) =>
           b.id === bookingId
@@ -1818,9 +2691,18 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
                 customerName: customerName.trim() || b.customerName,
                 barberId: barberId || b.barberId,
                 timeSlot: timeSlot?.trim() || b.timeSlot,
-                serviceNames: srv ? [srv.name] : b.serviceNames,
-                amount: srv ? srv.price : b.amount,
-                duration: srv ? srv.duration : b.duration,
+                serviceNames:
+                  pickedServices.length > 0
+                    ? pickedServices.map((x) => x.name)
+                    : b.serviceNames,
+                amount:
+                  pickedServices.length > 0
+                    ? pickedServices.reduce((sum, x) => sum + x.price, 0)
+                    : b.amount,
+                duration:
+                  pickedServices.length > 0
+                    ? pickedServices.reduce((sum, x) => sum + x.duration, 0)
+                    : b.duration,
               }
             : b,
         ),
@@ -1835,27 +2717,29 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
   completeBookingWork: ({ bookingId, amount, paymentMethod }) =>
     set((s) => {
       const target = s.bookings.find((b) => b.id === bookingId);
-      const br = s.branches.find((b) => b.id === target?.branchId);
-      const finalAmount = amount || target?.amount || 1500;
+      // Strict rule: booking MUST be approved (or seated) before it can be completed
+      if (!target || (target.status !== 'APPROVED' && target.status !== 'IN_CHAIR')) {
+        return {};
+      }
+      const br = s.branches.find((b) => b.id === target.branchId);
+      const finalAmount = amount || target.amount || 1500;
       return {
         bookings: s.bookings.map((b) =>
           b.id === bookingId
             ? { ...b, amount: finalAmount, status: 'COMPLETED', paymentMethod }
             : b,
         ),
-        recentActivities: target
-          ? [
-              {
-                id: `act-${Date.now()}`,
-                text: `Completed ${target.serviceNames[0] ?? 'Service'} (Rs. ${finalAmount.toLocaleString()} • ${paymentMethod}) for ${target.customerName}`,
-                branch: br ? br.name.replace('Velvet Blade — ', '') : 'Branch',
-                time: 'Just now',
-                icon: 'checkmark-circle',
-                tone: 'success',
-              },
-              ...s.recentActivities,
-            ]
-          : s.recentActivities,
+        recentActivities: [
+          {
+            id: `act-${Date.now()}`,
+            text: `Completed ${target.serviceNames[0] ?? 'Service'} (Rs. ${finalAmount.toLocaleString()} • ${paymentMethod}) for ${target.customerName}`,
+            branch: br ? br.name.replace('Velvet Blade — ', '') : 'Branch',
+            time: 'Just now',
+            icon: 'checkmark-circle',
+            tone: 'success',
+          },
+          ...s.recentActivities,
+        ],
       };
     }),
 }));

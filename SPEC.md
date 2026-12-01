@@ -83,8 +83,8 @@ Web pages (Live Salon Board for TV, SMS queue-tracking link) are **Phase 2**.
 
 **Salon & branch management**
 - Create and manage multiple branches from one account.
-- Per branch: name, location (address + map pin), working hours, services offered.
-- Services & prices are set **per branch** (e.g. Haircut Rs. 500, Beard Rs. 300). Each service has name, price, estimated duration.
+- Per branch: name, exact map location (address + map pin lat/lng captured at registration and editable per branch), working hours, services offered.
+- Fixed service catalog tiers (decided 2026-12-01): maximum 3 fixed catalog tabs (**All**, **Special**, **Packages** — services are tagged as `Standard`, `Special`, or `Package`). Owners cannot create or delete custom categories. Each service has name, price, estimated duration, and catalog tier.
 - View all branches in one dashboard and switch between them instantly.
 
 **Barber management**
@@ -149,9 +149,14 @@ Web pages (Live Salon Board for TV, SMS queue-tracking link) are **Phase 2**.
 
 **Appointments**
 - Today's appointments: customer name, service, time.
-- No confirm step — appointments are **confirmed automatically** when the customer books.
-- Barber can reschedule (customer is notified).
-- Mark arrival → customer is added to the live queue.
+- **Request & approval flow (decided 2026-12-01):** Bookings submitted for a specific smartphone-enabled barber arrive as **Pending Requests** for that barber to review against today's schedule.
+  - Free slot → **Accept** directly.
+  - Conflict with existing booking → show a **conflict warning**.
+  - Tight gap / slight overlap → can still **Accept**, which gently shifts the subsequent booking's time.
+  - Can also **Suggest another time** (customer accepts or cancels) or **Reject**.
+- **Completion rule:** A booking **cannot be marked Completed unless it has been Approved first**.
+- If the customer cancels their request/booking, it is immediately cancelled on the salon side as well.
+- Mark arrival → customer is added to the live queue / seated.
 
 **Earnings**
 - Today's total from completed services + commission earned.
@@ -167,31 +172,38 @@ Web pages (Live Salon Board for TV, SMS queue-tracking link) are **Phase 2**.
 
 - Add walk-ins (§5.3).
 - Check barber availability by time slot.
+- Review and process incoming customer **Booking Requests** (for "Any barber" or barbers without smartphones): inspect schedule conflicts / tight gaps, **Accept** (assigning a barber; gently shifting next booking on tight gaps), **Suggest another time**, or **Reject**.
 - Assign walk-in to a specific barber, or put them in the general queue (§6).
 - View live queue across all barbers in the branch, including the general queue.
 
 ### 4.4 Customer
 
+**Onboarding & Location**
+- Signup captures **name**, **phone number**, and **location** (via interactive map pin picker or live GPS).
+- Customer location supports **live GPS updates** (falling back to saved signup location) so nearby salons always stay accurate even when away from home.
+
 **Salon discovery**
+- Salons are sorted **nearest-first** by distance from the customer's current/saved location, showing the distance (e.g. `1.2 km`) on each salon.
 - Search salons by name or location.
-- Salon details: address, working hours, services (name, price, duration), barbers and their status (working / not working today).
+- Salon details & portfolio: tapping the salon name (`Name >`) inside a salon opens its full portfolio & branch info (address, working hours, services, barbers, gallery, other branches).
 - Save favourite salons and favourite barbers.
 
 **Booking & queue** — see §5.1.
 - Live queue view: "2 people ahead of you", "Estimated wait: 18 minutes".
 - See which barbers are free / serving.
-- Choose a specific barber's queue **or** "Any barber" (general queue).
+- Choose a specific barber **or** "Any barber".
 - Leave the queue any time before being called.
 
 **Favourite barber**
-- Mark from barber profile; join their queue directly.
-- If not working today: show "Barber Kasun is not working today", suggest next available barber, offer to book for a future date.
+- Mark from barber list or barber profile (filled heart icon indicates favourite without extra redundant badge text); join their booking flow directly.
+- If not working today: show "Barber Kasun is not working today", suggest next available barber.
 
-**Appointments**
-- Book by specific barber ("Tomorrow 5 PM with Kasun") or any barber ("Tomorrow ~3 PM, whoever is free").
-- Appointments are **confirmed instantly** at booking — no barber approval step.
-- For "any barber", the system auto-assigns a barber when the booking is confirmed, and **the confirmation screen shows the assigned barber's name**.
-- View, reschedule, cancel upcoming appointments.
+**Appointments (Today-only + Approval flow — decided 2026-12-01)**
+- **Today only:** Customers book slots for **today** only (no future date picker).
+- **Minimum 1-hour lead time:** Available slots start at least **1 hour after the current time**.
+- **Duration-aware matching & tight-gap warning:** Slots are matched against selected total service duration and existing bookings. Slots with a tight gap show a small warning but remain selectable.
+- **Request & approval flow:** Submitting a booking sends a **Pending Request** to the chosen barber (if smartphone-enabled) or to the receptionist/desk (for "Any barber" or offline barbers). Staff can Accept, Suggest another time (customer can accept or cancel), or Reject.
+- View, accept suggested times, or cancel bookings (cancelling cancels on the salon side too). A booking cannot be completed until approved.
 
 **Notifications** (push)
 - "Your turn is coming up — 1 person ahead of you"
@@ -208,9 +220,9 @@ Web pages (Live Salon Board for TV, SMS queue-tracking link) are **Phase 2**.
 - Shown on barber profile (average + recent reviews).
 
 **Profile**
-- Name, phone, preferred salon.
+- Name, phone, saved/live location.
 - Visit history: date, barber, service, amount.
-- Favourite barbers and salons.
+- **My Favourites inline** inside Profile (favourite salons and favourite barbers — no separate screen).
 - Language (සිංහල / தமிழ் / English) and theme (Light / Dark / System).
 - **My Workspaces** (staff only — §3.1).
 
@@ -447,10 +459,13 @@ Design rule: each role sees only what it needs; **max 3 taps to any core feature
 1. Final app name (placeholder via `src/config/app.ts` until decided).
 2. Logo (placeholder until provided).
 
-### Decided (2026-10-12)
+### Decided (2026-10-12 → 2026-12-01)
 - Shift end: no waiting customers → end freely. Waiting customers → reassign, or barber calls / requests the customer to cancel. Barber can't cancel for them.
 - (2026-11-20) Staff land on their dashboard after login (§3.1). Owner live floor moved to Phase 2.
-- Appointments are confirmed instantly; no barber approval.
+- (2026-12-01) **Today-only bookings with ≥ 1 hour lead time** + **Barber/Receptionist approval workflow** (replaces instant auto-confirm & future date booking): requests go to specific smartphone barber or receptionist/desk; staff can Accept (shifting next booking gently on tight gaps), Suggest another time, or Reject; customer cancellation syncs to salon side; bookings cannot be completed without prior approval.
+- (2026-12-01) **Signup & Salon Location:** Capture customer name, phone, and map/live GPS location; capture exact map location for salons; sort salons nearest-first with distance displayed.
+- (2026-12-01) **Fixed 3-tab service catalog:** `All / Special / Packages` (owner tags services as Standard, Special, or Package; no custom categories).
+- (2026-12-01) **UI conventions:** Visually separate interactive buttons from non-clickable status text/metadata app-wide; inline My Favourites in Profile; tappable `Salon Name >` header opens Salon Portfolio & Info.
 - Brand colour blue, defined in `src/theme/palette.ts`.
 - SMS provider: notify.lk.
 - Platform is generic (`Business.type`); Phase 1 = salons only.

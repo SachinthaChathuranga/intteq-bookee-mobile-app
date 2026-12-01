@@ -26,32 +26,32 @@ export function DashboardSkeleton() {
   const { colors } = useTheme();
   return (
     <View style={styles.stack}>
-      <View style={styles.grid2}>
-        <Skeleton style={styles.flex} height={52} borderRadius={radius.md} />
-        <Skeleton style={styles.flex} height={52} borderRadius={radius.md} />
-      </View>
-      <View style={[styles.kpiCard, { backgroundColor: colors.ink }]}>
-        <View style={styles.rowBetween}>
-          <Skeleton width={90} height={12} />
-          <Skeleton width={110} height={18} borderRadius={radius.full} />
+      <View style={styles.rowBetween}>
+        <View style={{ gap: 7 }}>
+          <Skeleton width={190} height={20} />
+          <Skeleton width={250} height={11} />
         </View>
-        <Skeleton width={160} height={32} />
-        <View style={styles.grid2}>
-          <Skeleton style={styles.flex} height={54} borderRadius={radius.md} />
-          <Skeleton style={styles.flex} height={54} borderRadius={radius.md} />
+        <Skeleton width={70} height={30} borderRadius={radius.full} />
+      </View>
+      {[0, 1, 2].map((key) => (
+        <View key={key} style={[styles.box, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          <View style={styles.rowBetween}>
+            <View style={styles.row}>
+              <Skeleton width={42} height={42} borderRadius={radius.md} />
+              <View style={{ gap: 7 }}>
+                <Skeleton width={150} height={15} />
+                <Skeleton width={112} height={10} />
+              </View>
+            </View>
+            <Skeleton width={58} height={20} borderRadius={radius.full} />
+          </View>
+          <Skeleton width="100%" height={72} borderRadius={radius.lg} />
+          <View style={styles.grid2}>
+            <Skeleton style={styles.flex} height={42} borderRadius={radius.md} />
+            <Skeleton style={styles.flex} height={42} borderRadius={radius.md} />
+          </View>
         </View>
-      </View>
-      <Skeleton width="100%" height={46} borderRadius={radius.lg} />
-      <View style={styles.grid2}>
-        <Skeleton style={styles.flex} height={64} borderRadius={radius.md} />
-        <Skeleton style={styles.flex} height={64} borderRadius={radius.md} />
-        <Skeleton style={styles.flex} height={64} borderRadius={radius.md} />
-      </View>
-      <View style={[styles.box, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-        <Skeleton width="45%" height={14} />
-        <Skeleton width="100%" height={36} borderRadius={radius.sm} />
-        <Skeleton width="100%" height={36} borderRadius={radius.sm} />
-      </View>
+      ))}
     </View>
   );
 }

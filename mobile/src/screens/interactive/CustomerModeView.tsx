@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   Modal,
   Pressable,
   RefreshControl,
@@ -18,6 +19,8 @@ import {
   useMockAppStore,
   type AudienceFilter,
   type AudienceType,
+  type FixedCategoryId,
+  type ServiceIconName,
   type ServiceTone,
 } from '../../store/mockAppStore';
 import { useSettingsStore, type ThemePreference } from '../../store/settingsStore';
@@ -25,32 +28,41 @@ import { useTheme } from '../../theme/ThemeProvider';
 import {
   AppImage,
   BottomSheet,
+  LocationMapPicker,
+  MetaTag,
   SALON_COVERS,
+  ServiceIconTile,
   SkeletonCard,
+  StatusDotLabel,
   haptics,
   radius,
   spacing,
   useToast,
+  type StatusTone,
 } from '../../ui';
 import { SalonCardSkeleton } from '../../ui/InteractiveSkeletons';
+import { branchOpenNow } from '../../utils/branchHours';
+import { evaluateTodayCustomerSlots } from '../../utils/bookingSlots';
 import { formatCurrency } from '../../utils/format';
+import {
+  fetchCurrentGpsLocation,
+  formatDistanceKm,
+  haversineDistanceKm,
+  startLiveGpsWatch,
+} from '../../utils/location';
 
-const BOOKING_DATES = ['Today, Nov 23', 'Tomorrow, Nov 24', 'Wed, Nov 25', 'Thu, Nov 26'];
-const BOOKING_SLOTS = [
-  '09:30 AM',
-  '10:30 AM',
-  '11:30 AM',
-  '01:30 PM',
-  '02:30 PM',
-  '04:00 PM',
-  '05:15 PM',
-  '06:30 PM',
-  '07:30 PM',
-];
-
-export function AudienceBadge({ audience, inverse = false }: { audience: AudienceType; inverse?: boolean }) {
+/**
+ * Quiet read-only audience label ("Men's", "Ladies", "Unisex") — styled as
+ * understated metadata instead of a clickable button pill.
+ */
+export function AudienceBadge({
+  audience,
+  inverse = false,
+}: {
+  audience: AudienceType;
+  inverse?: boolean;
+}) {
   const t = useT();
-  const { colors } = useTheme();
 
   const label =
     audience === 'MENS'
@@ -59,68 +71,54 @@ export function AudienceBadge({ audience, inverse = false }: { audience: Audienc
         ? t('ui.aud.ladies')
         : t('ui.aud.unisex');
 
-  const styleMap = inverse
-    ? { bg: colors.primary, fg: colors.onPrimary, border: colors.primary }
-    : audience === 'MENS'
-      ? { bg: colors.infoLight, fg: colors.info, border: colors.infoBorder }
-      : audience === 'LADIES'
-        ? { bg: colors.dangerLight, fg: colors.danger, border: colors.dangerBorder }
-        : { bg: colors.primaryLight, fg: colors.primary, border: colors.primaryBorder };
+  const tone: StatusTone =
+    audience === 'MENS' ? 'info' : audience === 'LADIES' ? 'danger' : 'primary';
 
   return (
-    <View
-      style={[
-        styles.pill,
-        {
-          backgroundColor: styleMap.bg,
-          borderColor: styleMap.border,
-          borderWidth: 1,
-        },
-      ]}
-    >
-      <AppText variant="label" style={{ color: styleMap.fg, fontSize: 10 }}>
-        {label}
-      </AppText>
-    </View>
+    <MetaTag
+      label={label}
+      tone={tone}
+      icon={
+        audience === 'MENS'
+          ? 'male-outline'
+          : audience === 'LADIES'
+            ? 'female-outline'
+            : 'people-outline'
+      }
+      onDark={inverse}
+    />
   );
 }
 
+/**
+ * Minimalist icon tile for service cards (replaces the old colored text box).
+ */
 export function ServiceThumbBox({
   tone,
-  label,
-  size = 44,
+  label: _label,
+  categoryId,
+  iconName,
+  size = 42,
 }: {
-  tone: ServiceTone;
-  label: string;
+  tone?: ServiceTone;
+  label?: string;
+  categoryId?: string;
+  iconName?: ServiceIconName;
   size?: number;
 }) {
-  const { colors } = useTheme();
-  const bgMap: Record<ServiceTone, string> = {
-    primary: colors.primary,
-    danger: colors.danger,
-    warning: colors.warning,
-    success: colors.success,
-    purple: colors.purple,
-  };
+  const resolvedCategoryId =
+    categoryId ??
+    (tone === 'purple'
+      ? 'cat-package'
+      : tone === 'warning' || tone === 'success'
+        ? 'cat-special'
+        : 'cat-standard');
   return (
-    <View
-      style={[
-        styles.serviceThumb,
-        {
-          width: size,
-          height: size,
-          backgroundColor: bgMap[tone],
-        },
-      ]}
-    >
-      <AppText
-        variant="label"
-        style={{ color: colors.onPrimary, fontSize: 9, textAlign: 'center', lineHeight: 11 }}
-        numberOfLines={2}
-      >
-        {label}
-      </AppText>
-    </View>
+    <ServiceIconTile
+      categoryId={resolvedCategoryId}
+      iconName={iconName}
+      size={size}
+    />
   );
 }
 
@@ -149,8 +147,8 @@ export function CustomerModeView() {
   const setCustSearch = useMockAppStore((s) => s.setCustSearch);
   const custBookingTab = useMockAppStore((s) => s.custBookingTab);
   const setCustBookingTab = useMockAppStore((s) => s.setCustBookingTab);
-  const showFavoritesScreen = useMockAppStore((s) => s.showFavoritesScreen);
-  const setShowFavoritesScreen = useMockAppStore((s) => s.setShowFavoritesScreen);
+  const userLocation = useMockAppStore((s) => s.userLocation);
+  const setUserLocation = useMockAppStore((s) => s.setUserLocation);
 
   const branches = useMockAppStore((s) => s.branches);
   const staff = useMockAppStore((s) => s.staff);
@@ -162,6 +160,7 @@ export function CustomerModeView() {
   const toggleSalonFav = useMockAppStore((s) => s.toggleSalonFav);
   const toggleBarberFav = useMockAppStore((s) => s.toggleBarberFav);
   const cancelBooking = useMockAppStore((s) => s.cancelBooking);
+  const acceptSuggestedTime = useMockAppStore((s) => s.acceptSuggestedTime);
   const openRescheduleBookingFlow = useMockAppStore((s) => s.openRescheduleBookingFlow);
   const openFullScreenSalonBooking = useMockAppStore((s) => s.openFullScreenSalonBooking);
   const signOutToAuth = useMockAppStore((s) => s.signOutToAuth);
@@ -170,6 +169,49 @@ export function CustomerModeView() {
   const setLanguage = useSettingsStore((s) => s.setLanguage);
   const theme = useSettingsStore((s) => s.theme);
   const setTheme = useSettingsStore((s) => s.setTheme);
+
+  const [locationPickerOpen, setLocationPickerOpen] = useState(false);
+  const [refreshingGps, setRefreshingGps] = useState(false);
+
+  // Automatically keep customer location updated live via GPS if permitted
+  useEffect(() => {
+    let cleanup: (() => void) | null = null;
+    let active = true;
+    startLiveGpsWatch((loc) => {
+      if (active) setUserLocation(loc, true);
+    }, false).then((stop) => {
+      if (!active && stop) {
+        stop();
+      } else {
+        cleanup = stop;
+      }
+    });
+    return () => {
+      active = false;
+      cleanup?.();
+    };
+  }, [setUserLocation]);
+
+  const handleRefreshLiveGps = async () => {
+    haptics.light();
+    setRefreshingGps(true);
+    const res = await fetchCurrentGpsLocation();
+    setRefreshingGps(false);
+    if (res.ok && res.location) {
+      setUserLocation(res.location, true);
+      showToast({
+        title: t('ui.location.gpsUpdatedToast', { area: res.location.label }),
+        tone: 'success',
+      });
+    } else {
+      showToast({
+        title: res.permissionDenied
+          ? t('ui.location.permissionDenied')
+          : t('ui.location.gpsUnavailable'),
+        tone: 'warning',
+      });
+    }
+  };
 
   const [cancelConfirmBookingId, setCancelConfirmBookingId] = useState<string | null>(null);
   const bookingToCancel = cancelConfirmBookingId
@@ -218,11 +260,14 @@ export function CustomerModeView() {
     return false;
   });
 
-  // Next scheduled slot banner for current customer
+  // Next active booking/request banner for current customer
   const nextBooking = bookings.find(
     (b) =>
       (b.customerName === currentUser.name || b.customerName === 'Nimal Perera') &&
-      (b.status === 'UPCOMING' || b.status === 'IN_CHAIR'),
+      (b.status === 'PENDING' ||
+        b.status === 'SUGGESTED' ||
+        b.status === 'APPROVED' ||
+        b.status === 'IN_CHAIR'),
   );
   const nextBranch = nextBooking
     ? branches.find((b) => b.id === nextBooking.branchId)
@@ -231,24 +276,43 @@ export function CustomerModeView() {
     ? staff.find((st) => st.id === nextBooking.barberId)
     : null;
 
-  // Filtered salons in Explore
+  // Filtered salons in Explore, sorted NEAREST-FIRST by distance from userLocation
   const q = custSearch.trim().toLowerCase();
-  const filteredBranches = branches.filter((br) => {
-    const matchAud = custAudience === 'ALL' || br.audience === custAudience;
-    const matchQ =
-      !q ||
-      br.name.toLowerCase().includes(q) ||
-      br.area.toLowerCase().includes(q);
-    return matchAud && matchQ;
-  });
+  const filteredBranches = useMemo(() => {
+    return branches
+      .map((br) => ({
+        branch: br,
+        distanceKm: haversineDistanceKm(
+          userLocation.lat,
+          userLocation.lng,
+          br.lat,
+          br.lng,
+        ),
+      }))
+      .filter(({ branch: br }) => {
+        const matchAud = custAudience === 'ALL' || br.audience === custAudience;
+        const matchQ =
+          !q ||
+          br.name.toLowerCase().includes(q) ||
+          br.area.toLowerCase().includes(q);
+        return matchAud && matchQ;
+      })
+      .sort((a, b) => a.distanceKm - b.distanceKm);
+  }, [branches, custAudience, q, userLocation.lat, userLocation.lng]);
 
   // Customer bookings list
   const myBookings = bookings.filter(
     (b) =>
       (b.customerName === currentUser.name || b.customerName === 'Nimal Perera') &&
       (custBookingTab === 'UPCOMING'
-        ? b.status === 'UPCOMING' || b.status === 'IN_CHAIR'
-        : b.status === 'COMPLETED' || b.status === 'CANCELLED'),
+        ? b.status === 'PENDING' ||
+          b.status === 'SUGGESTED' ||
+          b.status === 'APPROVED' ||
+          b.status === 'IN_CHAIR'
+        : b.status === 'COMPLETED' ||
+          b.status === 'REJECTED' ||
+          b.status === 'CANCELLED' ||
+          b.status === 'NO_SHOW'),
   );
 
   const userInitials = (currentUser.name || 'NP')
@@ -370,6 +434,99 @@ export function CustomerModeView() {
           <View style={styles.sectionStack}>
             {/* Pending Salon Team Invitation Request Card */}
             {renderInviteRequestBanner()}
+
+            {/* Live / Saved Location Bar (sorts nearby salons automatically) */}
+            <View
+              style={[
+                styles.locationBar,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
+              <Pressable
+                onPress={() => {
+                  haptics.light();
+                  setLocationPickerOpen(true);
+                }}
+                style={[styles.rowGapSm, styles.flex]}
+              >
+                <View
+                  style={[
+                    styles.locIconBox,
+                    { backgroundColor: colors.primaryLight },
+                  ]}
+                >
+                  <Ionicons name="location" size={16} color={colors.primary} />
+                </View>
+                <View style={styles.flex}>
+                  <View style={styles.rowGapSm}>
+                    <AppText
+                      variant="caption"
+                      style={{ color: colors.textMuted, fontSize: 10 }}
+                    >
+                      {t('ui.location.nearLabel')}
+                    </AppText>
+                    {userLocation.isLive ? (
+                      <StatusDotLabel
+                        label={t('ui.location.liveGpsTag')}
+                        tone="success"
+                        size="xs"
+                      />
+                    ) : null}
+                  </View>
+                  <AppText
+                    variant="bodyBold"
+                    style={{ fontSize: 12 }}
+                    numberOfLines={1}
+                  >
+                    {userLocation.label}
+                  </AppText>
+                </View>
+              </Pressable>
+
+              <View style={styles.rowGapSm}>
+                <Pressable
+                  onPress={handleRefreshLiveGps}
+                  disabled={refreshingGps}
+                  style={[
+                    styles.locMiniBtn,
+                    {
+                      backgroundColor: colors.primaryLight,
+                      borderColor: colors.primaryBorder,
+                    },
+                  ]}
+                >
+                  {refreshingGps ? (
+                    <ActivityIndicator size="small" color={colors.primary} />
+                  ) : (
+                    <Ionicons name="locate" size={14} color={colors.primary} />
+                  )}
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    haptics.light();
+                    setLocationPickerOpen(true);
+                  }}
+                  style={[
+                    styles.locChangeBtn,
+                    {
+                      backgroundColor: colors.surfaceMuted,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                >
+                  <Ionicons name="map-outline" size={13} color={colors.text} />
+                  <AppText
+                    variant="label"
+                    style={{ color: colors.text, fontSize: 11 }}
+                  >
+                    {t('ui.location.changeBtn')}
+                  </AppText>
+                </Pressable>
+              </View>
+            </View>
 
             {/* Next Appointment Banner */}
             {nextBooking ? (
@@ -503,7 +660,7 @@ export function CustomerModeView() {
             {/* Salons & Branches Header */}
             <View style={styles.rowBetween}>
               <AppText variant="label" style={{ color: colors.textMuted }}>
-                {t('ui.cust.salonsAndBranches')}
+                {t('ui.location.nearbySalonsHeader')}
               </AppText>
               <AppText variant="caption" style={{ color: colors.textMuted }}>
                 {filteredBranches.length === 1
@@ -530,7 +687,7 @@ export function CustomerModeView() {
                 </AppText>
               </View>
             ) : (
-              filteredBranches.map((br) => {
+              filteredBranches.map(({ branch: br, distanceKm }) => {
                 const branchBarbers = staff.filter(
                   (s) => s.role === 'BARBER' && s.assignedBranchId === br.id,
                 );
@@ -555,30 +712,7 @@ export function CustomerModeView() {
                       scrim="strong"
                       style={styles.salonCover}
                     >
-                      <View style={styles.rowBetween}>
-                        <View style={styles.rowGapSm}>
-                          <AudienceBadge audience={br.audience} />
-                          <View
-                            style={[
-                              styles.pill,
-                              {
-                                backgroundColor: br.isOpenToday
-                                  ? colors.success
-                                  : colors.danger,
-                              },
-                            ]}
-                          >
-                            <AppText
-                              variant="label"
-                              style={{ color: colors.onPrimary, fontSize: 10 }}
-                            >
-                              {br.isOpenToday
-                                ? t('ui.status.openToday')
-                                : t('ui.status.closedToday')}
-                            </AppText>
-                          </View>
-                        </View>
-
+                      <View style={styles.rowEnd}>
                         <Pressable
                           onPress={(e) => {
                             e.stopPropagation();
@@ -599,7 +733,7 @@ export function CustomerModeView() {
                         </Pressable>
                       </View>
 
-                      <View>
+                      <View style={{ gap: 2 }}>
                         <View style={styles.rowBetween}>
                           <AppText
                             variant="heading3"
@@ -615,17 +749,64 @@ export function CustomerModeView() {
                             {`★ ${br.rating}`}
                           </AppText>
                         </View>
-                        <AppText
-                          variant="caption"
-                          style={{ color: colors.onGlassMuted }}
-                          numberOfLines={1}
-                        >
-                          {br.area}
-                        </AppText>
+                        <View style={styles.rowBetween}>
+                          <AppText
+                            variant="caption"
+                            style={{ color: colors.onGlassMuted, flex: 1 }}
+                            numberOfLines={1}
+                          >
+                            {br.area}
+                          </AppText>
+                          <View style={styles.distanceInline}>
+                            <Ionicons
+                              name="navigate-outline"
+                              size={11}
+                              color={colors.onInkMuted}
+                            />
+                            <AppText
+                              variant="label"
+                              style={{ color: colors.onInk, fontSize: 11 }}
+                            >
+                              {formatDistanceKm(distanceKm)}
+                            </AppText>
+                          </View>
+                        </View>
                       </View>
                     </AppImage>
 
-                    <View style={styles.salonFooter}>
+                    {/* Clean Non-Button Metadata Strip + Team Summary */}
+                    <View style={styles.salonCardBody}>
+                      <View style={styles.salonMetaLine}>
+                        <StatusDotLabel
+                          label={
+                            branchOpenNow(br)
+                              ? t('ui.status.openToday')
+                              : t('ui.status.closedToday')
+                          }
+                          tone={branchOpenNow(br) ? 'success' : 'danger'}
+                        />
+                        <AppText
+                          variant="caption"
+                          style={{ color: colors.textMuted }}
+                        >
+                          •
+                        </AppText>
+                        <AudienceBadge audience={br.audience} />
+                        <AppText
+                          variant="caption"
+                          style={{ color: colors.textMuted }}
+                        >
+                          •
+                        </AppText>
+                        <MetaTag
+                          label={t('ui.location.distanceAway', {
+                            dist: formatDistanceKm(distanceKm),
+                          })}
+                          tone="primary"
+                          icon="location-outline"
+                        />
+                      </View>
+
                       <View style={[styles.rowGapSm, styles.flex]}>
                         <View style={styles.avatarOverlapRow}>
                           {branchBarbers.slice(0, 3).map((b, idx) => (
@@ -740,13 +921,59 @@ export function CustomerModeView() {
               myBookings.map((b) => {
                 const br = branches.find((x) => x.id === b.branchId);
                 const bar = staff.find((x) => x.id === b.barberId);
-                const canModify = b.status === 'UPCOMING';
-                const statusColors =
-                  b.status === 'COMPLETED'
-                    ? { bg: colors.surfaceMuted, fg: colors.textSecondary }
-                    : b.status === 'CANCELLED'
-                      ? { bg: colors.dangerLight, fg: colors.danger }
-                      : { bg: colors.successLight, fg: colors.success };
+                const suggestedBar = b.suggestedBarberId
+                  ? staff.find((x) => x.id === b.suggestedBarberId)
+                  : bar;
+                const canCancel =
+                  b.status === 'PENDING' ||
+                  b.status === 'SUGGESTED' ||
+                  b.status === 'APPROVED';
+
+                const statusMeta: { tone: StatusTone; label: string } =
+                  b.status === 'PENDING'
+                    ? {
+                        tone: 'warning',
+                        label: t('ui.approval.statusPending'),
+                      }
+                    : b.status === 'SUGGESTED'
+                      ? {
+                          tone: 'info',
+                          label: t('ui.approval.statusSuggested'),
+                        }
+                      : b.status === 'IN_CHAIR'
+                        ? {
+                            tone: 'primary',
+                            label: t('ui.approval.statusInChair'),
+                          }
+                        : b.status === 'COMPLETED'
+                          ? {
+                              tone: 'muted',
+                              label: t('ui.approval.statusCompleted'),
+                            }
+                          : b.status === 'REJECTED'
+                            ? {
+                                tone: 'danger',
+                                label: t('ui.approval.statusRejected'),
+                              }
+                            : b.status === 'CANCELLED'
+                              ? {
+                                  tone: 'danger',
+                                  label: t('ui.approval.statusCancelled'),
+                                }
+                              : b.status === 'NO_SHOW'
+                                ? {
+                                    tone: 'warning',
+                                    label: t('ui.noshow.confirmedBadge'),
+                                  }
+                                : b.noShowFlagged
+                                  ? {
+                                      tone: 'warning',
+                                      label: t('ui.noshow.pendingBadge'),
+                                    }
+                                  : {
+                                      tone: 'success',
+                                      label: t('ui.approval.statusApproved'),
+                                    };
 
                 return (
                   <View
@@ -755,7 +982,12 @@ export function CustomerModeView() {
                       styles.cardBox,
                       {
                         backgroundColor: colors.surface,
-                        borderColor: colors.border,
+                        borderColor:
+                          b.status === 'SUGGESTED'
+                            ? colors.infoBorder
+                            : b.noShowFlagged
+                              ? colors.warningBorder
+                              : colors.border,
                       },
                     ]}
                   >
@@ -766,20 +998,132 @@ export function CustomerModeView() {
                       >
                         {`${b.dateLabel} • ${b.timeSlot}`}
                       </AppText>
+                      <StatusDotLabel
+                        label={statusMeta.label}
+                        tone={statusMeta.tone}
+                      />
+                    </View>
+
+                    {b.status === 'PENDING' ? (
+                      <AppText
+                        variant="caption"
+                        style={{ color: colors.warning, fontSize: 11 }}
+                      >
+                        {b.requestedTarget === 'BARBER' && bar
+                          ? t('ui.approval.waitingBarberHint', { name: bar.name })
+                          : t('ui.approval.waitingReceptionistHint')}
+                      </AppText>
+                    ) : null}
+
+                    {b.shiftedByMinutes ? (
+                      <AppText
+                        variant="caption"
+                        style={{ color: colors.info, fontSize: 11 }}
+                      >
+                        {t('ui.approval.shiftedNotice', {
+                          mins: b.shiftedByMinutes,
+                          slot: b.timeSlot,
+                        })}
+                      </AppText>
+                    ) : null}
+
+                    {b.status === 'SUGGESTED' && b.suggestedTimeSlot ? (
                       <View
                         style={[
-                          styles.pill,
-                          { backgroundColor: statusColors.bg },
+                          styles.suggestedBox,
+                          {
+                            backgroundColor: colors.infoLight,
+                            borderColor: colors.infoBorder,
+                          },
                         ]}
                       >
-                        <AppText
-                          variant="label"
-                          style={{ color: statusColors.fg, fontSize: 10 }}
-                        >
-                          {b.status}
-                        </AppText>
+                        <View style={styles.rowGapSm}>
+                          <Ionicons
+                            name="time-outline"
+                            size={15}
+                            color={colors.info}
+                          />
+                          <AppText
+                            variant="bodyBold"
+                            style={{ color: colors.info, fontSize: 12, flex: 1 }}
+                          >
+                            {t('ui.approval.suggestedSlotBanner', {
+                              slot: b.suggestedTimeSlot,
+                              barber: suggestedBar
+                                ? suggestedBar.name
+                                : t('ui.booking.anyBarber'),
+                            })}
+                          </AppText>
+                        </View>
+                        {b.suggestedNote ? (
+                          <AppText
+                            variant="caption"
+                            style={{ color: colors.info, fontSize: 11 }}
+                          >
+                            {b.suggestedNote}
+                          </AppText>
+                        ) : null}
+                        <View style={styles.rowGapSm}>
+                          <Pressable
+                            onPress={() => {
+                              haptics.success();
+                              acceptSuggestedTime(b.id);
+                              showToast({
+                                title: t('ui.approval.acceptedSuggestionToast', {
+                                  slot: b.suggestedTimeSlot!,
+                                }),
+                                tone: 'success',
+                              });
+                            }}
+                            style={[
+                              styles.smallActionBtn,
+                              { backgroundColor: colors.primary },
+                            ]}
+                          >
+                            <AppText
+                              variant="label"
+                              style={{ color: colors.onPrimary, fontSize: 11 }}
+                            >
+                              {t('ui.approval.acceptNewTimeBtn')}
+                            </AppText>
+                          </Pressable>
+                          <Pressable
+                            onPress={() => {
+                              haptics.medium();
+                              setCancelConfirmBookingId(b.id);
+                            }}
+                            style={[
+                              styles.smallActionBtn,
+                              {
+                                backgroundColor: colors.surface,
+                                borderColor: colors.dangerBorder,
+                                borderWidth: 1,
+                              },
+                            ]}
+                          >
+                            <AppText
+                              variant="label"
+                              style={{ color: colors.danger, fontSize: 11 }}
+                            >
+                              {t('ui.cust.cancel')}
+                            </AppText>
+                          </Pressable>
+                        </View>
                       </View>
-                    </View>
+                    ) : null}
+
+                    {b.noShowFlagged && b.status === 'APPROVED' ? (
+                      <AppText
+                        variant="caption"
+                        style={{
+                          color: colors.warning,
+                          fontSize: 11,
+                          lineHeight: 15,
+                        }}
+                      >
+                        {t('ui.noshow.pendingHint')}
+                      </AppText>
+                    ) : null}
 
                     <View>
                       <AppText variant="heading3">
@@ -787,7 +1131,13 @@ export function CustomerModeView() {
                       </AppText>
                       <AppText variant="caption">
                         {t('ui.cust.barberLabel', {
-                          name: bar ? bar.name : t('ui.booking.anyBarber'),
+                          name:
+                            b.requestedBarberId === 'ANY' &&
+                            b.status === 'PENDING'
+                              ? t('ui.booking.anyBarber')
+                              : bar
+                                ? bar.name
+                                : t('ui.booking.anyBarber'),
                         })}
                       </AppText>
                     </View>
@@ -805,7 +1155,9 @@ export function CustomerModeView() {
                         variant="caption"
                         style={{ color: colors.textSecondary }}
                       >
-                        {b.serviceNames.join(' + ')}
+                        {`${b.serviceNames.join(' + ')} • ${t('ui.booking.mins', {
+                          mins: b.duration,
+                        })}`}
                       </AppText>
                     </View>
 
@@ -813,25 +1165,31 @@ export function CustomerModeView() {
                       <AppText variant="bodyBold">
                         {formatCurrency(b.amount)}
                       </AppText>
-                      {canModify ? (
+                      {canCancel && b.status !== 'SUGGESTED' ? (
                         <View style={styles.rowGapSm}>
-                          <Pressable
-                            onPress={() => {
-                              haptics.light();
-                              openRescheduleBookingFlow(b.id);
-                            }}
-                            style={[
-                              styles.smallActionBtn,
-                              { backgroundColor: colors.surfaceMuted },
-                            ]}
-                          >
-                            <AppText
-                              variant="label"
-                              style={{ color: colors.text, fontSize: 11 }}
+                          {b.status === 'APPROVED' ? (
+                            <Pressable
+                              onPress={() => {
+                                haptics.light();
+                                openRescheduleBookingFlow(b.id);
+                              }}
+                              style={[
+                                styles.smallActionBtn,
+                                {
+                                  backgroundColor: colors.surfaceMuted,
+                                  borderColor: colors.border,
+                                  borderWidth: 1,
+                                },
+                              ]}
                             >
-                              {t('ui.cust.reschedule')}
-                            </AppText>
-                          </Pressable>
+                              <AppText
+                                variant="label"
+                                style={{ color: colors.text, fontSize: 11 }}
+                              >
+                                {t('ui.cust.reschedule')}
+                              </AppText>
+                            </Pressable>
+                          ) : null}
                           <Pressable
                             onPress={() => {
                               haptics.medium();
@@ -839,7 +1197,11 @@ export function CustomerModeView() {
                             }}
                             style={[
                               styles.smallActionBtn,
-                              { backgroundColor: colors.dangerLight },
+                              {
+                                backgroundColor: colors.surface,
+                                borderColor: colors.dangerBorder,
+                                borderWidth: 1,
+                              },
                             ]}
                           >
                             <AppText
@@ -859,328 +1221,328 @@ export function CustomerModeView() {
           </View>
         ) : null}
 
-        {/* 1C. PROFILE TAB & 1D. FAVORITES SCREEN */}
+        {/* 1C. PROFILE TAB (with My Favorites INLINE directly on Profile!) */}
         {customerTab === 'profile' ? (
-          showFavoritesScreen ? (
-            <View style={styles.sectionStack}>
-              <View style={styles.rowGapSm}>
-                <Pressable
-                  onPress={() => setShowFavoritesScreen(false)}
+          <View style={styles.sectionStack}>
+            {/* Pending Salon Team Invitation Request Card */}
+            {renderInviteRequestBanner()}
+
+            {/* Profile Identity Card */}
+            <View
+              style={[
+                styles.cardBoxRow,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                  padding: spacing.lg,
+                },
+              ]}
+            >
+              <View
+                style={[
+                  styles.avatarLg,
+                  { backgroundColor: colors.primary },
+                ]}
+              >
+                <AppText
+                  variant="heading2"
+                  style={{ color: colors.onPrimary }}
+                >
+                  {userInitials}
+                </AppText>
+              </View>
+              <View style={styles.flex}>
+                <AppText variant="heading3">{currentUser.name}</AppText>
+                <AppText variant="caption">
+                  {currentUser.phone ||
+                    currentUser.email ||
+                    `@${currentUser.username}`}
+                </AppText>
+                <View style={{ marginTop: 4 }}>
+                  <StatusDotLabel
+                    label={t('ui.cust.verifiedMember')}
+                    tone="success"
+                    size="xs"
+                  />
+                </View>
+              </View>
+            </View>
+
+            {/* Saved / Live Location Card */}
+            <View
+              style={[
+                styles.cardBoxRow,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
+              <View style={[styles.rowGapSm, styles.flex]}>
+                <View
                   style={[
-                    styles.backSquareBtn,
+                    styles.locIconBox,
+                    { backgroundColor: colors.primaryLight },
+                  ]}
+                >
+                  <Ionicons name="location" size={16} color={colors.primary} />
+                </View>
+                <View style={styles.flex}>
+                  <View style={styles.rowGapSm}>
+                    <AppText variant="label" style={{ color: colors.textMuted, fontSize: 10 }}>
+                      {t('ui.location.yourLocationLabel')}
+                    </AppText>
+                    {userLocation.isLive ? (
+                      <StatusDotLabel
+                        label={t('ui.location.liveGpsTag')}
+                        tone="success"
+                        size="xs"
+                      />
+                    ) : null}
+                  </View>
+                  <AppText variant="bodyBold" style={{ fontSize: 12 }} numberOfLines={1}>
+                    {userLocation.label}
+                  </AppText>
+                </View>
+              </View>
+              <Pressable
+                onPress={() => {
+                  haptics.light();
+                  setLocationPickerOpen(true);
+                }}
+                style={[
+                  styles.locChangeBtn,
+                  {
+                    backgroundColor: colors.surfaceMuted,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                <Ionicons name="map-outline" size={13} color={colors.text} />
+                <AppText variant="label" style={{ color: colors.text, fontSize: 11 }}>
+                  {t('ui.location.changeBtn')}
+                </AppText>
+              </Pressable>
+            </View>
+
+            {/* INLINE MY FAVORITES SECTION (No separate screen!) */}
+            <View style={styles.subStack}>
+              <View style={styles.rowBetween}>
+                <View style={styles.rowGapSm}>
+                  <Ionicons name="heart" size={15} color={colors.favourite} />
+                  <AppText variant="heading3" style={{ fontSize: 14 }}>
+                    {t('ui.cust.myFavorites')}
+                  </AppText>
+                </View>
+                <AppText variant="caption" style={{ fontSize: 11 }}>
+                  {t('ui.cust.favSummary', {
+                    salons: favSalons.length,
+                    barbers: favBarbers.length,
+                  })}
+                </AppText>
+              </View>
+
+              {/* Favourite Salons */}
+              <AppText variant="label" style={{ color: colors.textMuted, fontSize: 10 }}>
+                {t('ui.cust.favSalonsHeader')}
+              </AppText>
+              {favSalons.length === 0 ? (
+                <View
+                  style={[
+                    styles.emptyBox,
                     {
                       backgroundColor: colors.surface,
                       borderColor: colors.border,
                     },
                   ]}
                 >
-                  <Ionicons name="arrow-back" size={16} color={colors.text} />
-                </Pressable>
-                <View>
-                  <AppText variant="heading3">{t('ui.cust.myFavorites')}</AppText>
-                  <AppText variant="caption">{t('ui.cust.favSubtitle')}</AppText>
+                  <AppText variant="caption" style={{ textAlign: 'center' }}>
+                    {t('ui.cust.noFavSalons')}
+                  </AppText>
                 </View>
-              </View>
-
-              {isLoading ? (
-                <SkeletonCard />
               ) : (
-                <>
-                  <View style={styles.subStack}>
-                    <AppText variant="label" style={{ color: colors.textMuted }}>
-                      {t('ui.cust.favSalonsHeader')}
-                    </AppText>
-                    {favSalons.length === 0 ? (
-                      <View
-                        style={[
-                          styles.emptyBox,
-                          {
-                            backgroundColor: colors.surface,
-                            borderColor: colors.border,
-                          },
-                        ]}
-                      >
-                        <AppText variant="caption" style={{ textAlign: 'center' }}>
-                          {t('ui.cust.noFavSalons')}
-                        </AppText>
-                      </View>
-                    ) : (
-                      favSalons.map((br) => (
-                        <View
-                          key={br.id}
-                          style={[
-                            styles.cardBoxRow,
-                            {
-                              backgroundColor: colors.surface,
-                              borderColor: colors.border,
-                            },
-                          ]}
-                        >
-                          <View style={styles.flex}>
-                            <View style={styles.rowGapSm}>
-                              <AppText
-                                variant="bodyBold"
-                                style={{ fontSize: 13 }}
-                                numberOfLines={1}
-                              >
-                                {br.name}
-                              </AppText>
-                              <AudienceBadge audience={br.audience} />
-                            </View>
-                            <AppText variant="caption" numberOfLines={1}>
-                              {br.area}
-                            </AppText>
-                          </View>
-                          <View style={styles.rowGapSm}>
-                            <Pressable
-                              onPress={() => handleToggleSalonFav(br.id)}
-                              style={[
-                                styles.iconSquareBtn,
-                                { backgroundColor: colors.dangerLight },
-                              ]}
-                            >
-                              <Ionicons
-                                name="heart"
-                                size={16}
-                                color={colors.favourite}
-                              />
-                            </Pressable>
-                            <Pressable
-                              onPress={() => openFullScreenSalonBooking(br.id)}
-                              style={[
-                                styles.bookSlotBtn,
-                                { backgroundColor: colors.primary },
-                              ]}
-                            >
-                              <AppText
-                                variant="label"
-                                style={{ color: colors.onPrimary, fontSize: 11 }}
-                              >
-                                {t('ui.cust.book')}
-                              </AppText>
-                            </Pressable>
-                          </View>
-                        </View>
-                      ))
-                    )}
-                  </View>
-
-                  <View style={styles.subStack}>
-                    <AppText variant="label" style={{ color: colors.textMuted }}>
-                      {t('ui.cust.favBarbersHeader')}
-                    </AppText>
-                    {favBarbers.length === 0 ? (
-                      <View
-                        style={[
-                          styles.emptyBox,
-                          {
-                            backgroundColor: colors.surface,
-                            borderColor: colors.border,
-                          },
-                        ]}
-                      >
-                        <AppText variant="caption" style={{ textAlign: 'center' }}>
-                          {t('ui.cust.noFavBarbers')}
-                        </AppText>
-                      </View>
-                    ) : (
-                      favBarbers.map((bar) => {
-                        const br = branches.find(
-                          (b) => b.id === bar.assignedBranchId,
-                        );
-                        return (
-                          <View
-                            key={bar.id}
-                            style={[
-                              styles.cardBoxRow,
-                              {
-                                backgroundColor: colors.surface,
-                                borderColor: colors.border,
-                              },
-                            ]}
-                          >
-                            <View style={[styles.rowGapSm, styles.flex]}>
-                              <View
-                                style={[
-                                  styles.initialSquare,
-                                  { backgroundColor: colors.primaryLight },
-                                ]}
-                              >
-                                <AppText
-                                  variant="label"
-                                  style={{ color: colors.primary }}
-                                >
-                                  {bar.name.charAt(0)}
-                                </AppText>
-                              </View>
-                              <View style={styles.flex}>
-                                <AppText variant="bodyBold" numberOfLines={1}>
-                                  {bar.name}
-                                </AppText>
-                                <AppText variant="caption" numberOfLines={1}>
-                                  {bar.specialty}
-                                </AppText>
-                                <AppText
-                                  variant="label"
-                                  style={{ color: colors.primary, fontSize: 10 }}
-                                  numberOfLines={1}
-                                >
-                                  {br ? br.name : t('ui.header.unassigned')}
-                                </AppText>
-                              </View>
-                            </View>
-                            <View style={styles.rowGapSm}>
-                              <Pressable
-                                onPress={() => handleToggleBarberFav(bar.id)}
-                                style={[
-                                  styles.iconSquareBtn,
-                                  { backgroundColor: colors.dangerLight },
-                                ]}
-                              >
-                                <Ionicons
-                                  name="heart"
-                                  size={16}
-                                  color={colors.favourite}
-                                />
-                              </Pressable>
-                              {br ? (
-                                <Pressable
-                                  onPress={() =>
-                                    openFullScreenSalonBooking(br.id, bar.id)
-                                  }
-                                  style={[
-                                    styles.bookSlotBtn,
-                                    { backgroundColor: colors.success },
-                                  ]}
-                                >
-                                  <AppText
-                                    variant="label"
-                                    style={{
-                                      color: colors.onPrimary,
-                                      fontSize: 11,
-                                    }}
-                                  >
-                                    {t('ui.cust.book')}
-                                  </AppText>
-                                </Pressable>
-                              ) : null}
-                            </View>
-                          </View>
-                        );
-                      })
-                    )}
-                  </View>
-                </>
-              )}
-            </View>
-          ) : (
-            <View style={styles.sectionStack}>
-              {/* Pending Salon Team Invitation Request Card */}
-              {renderInviteRequestBanner()}
-
-              {/* Profile Identity Card */}
-              <View
-                style={[
-                  styles.cardBoxRow,
-                  {
-                    backgroundColor: colors.surface,
-                    borderColor: colors.border,
-                    padding: spacing.lg,
-                  },
-                ]}
-              >
-                <View
-                  style={[
-                    styles.avatarLg,
-                    { backgroundColor: colors.primary },
-                  ]}
-                >
-                  <AppText
-                    variant="heading2"
-                    style={{ color: colors.onPrimary }}
-                  >
-                    {userInitials}
-                  </AppText>
-                </View>
-                <View style={styles.flex}>
-                  <AppText variant="heading3">{currentUser.name}</AppText>
-                  <AppText variant="caption">
-                    {currentUser.phone ||
-                      currentUser.email ||
-                      `@${currentUser.username}`}
-                  </AppText>
-                  <View style={styles.rowGapSm}>
+                favSalons.map((br) => {
+                  const dist = haversineDistanceKm(
+                    userLocation.lat,
+                    userLocation.lng,
+                    br.lat,
+                    br.lng,
+                  );
+                  return (
                     <View
+                      key={br.id}
                       style={[
-                        styles.pill,
+                        styles.cardBoxRow,
                         {
-                          backgroundColor: colors.successLight,
-                          borderColor: colors.successBorder,
-                          borderWidth: 1,
-                          marginTop: 4,
+                          backgroundColor: colors.surface,
+                          borderColor: colors.border,
                         },
                       ]}
                     >
-                      <AppText
-                        variant="label"
-                        style={{ color: colors.success, fontSize: 10 }}
-                      >
-                        {t('ui.cust.verifiedMember')}
-                      </AppText>
+                      <View style={styles.flex}>
+                        <AppText
+                          variant="bodyBold"
+                          style={{ fontSize: 13 }}
+                          numberOfLines={1}
+                        >
+                          {br.name}
+                        </AppText>
+                        <View style={styles.salonMetaLine}>
+                          <AudienceBadge audience={br.audience} />
+                          <AppText variant="caption" style={{ color: colors.textMuted }}>
+                            •
+                          </AppText>
+                          <MetaTag
+                            label={formatDistanceKm(dist)}
+                            tone="primary"
+                            icon="navigate-outline"
+                          />
+                        </View>
+                      </View>
+                      <View style={styles.rowGapSm}>
+                        <Pressable
+                          onPress={() => handleToggleSalonFav(br.id)}
+                          style={[
+                            styles.iconSquareBtn,
+                            { backgroundColor: colors.dangerLight },
+                          ]}
+                        >
+                          <Ionicons
+                            name="heart"
+                            size={16}
+                            color={colors.favourite}
+                          />
+                        </Pressable>
+                        <Pressable
+                          onPress={() => openFullScreenSalonBooking(br.id)}
+                          style={[
+                            styles.bookSlotBtn,
+                            { backgroundColor: colors.primary },
+                          ]}
+                        >
+                          <AppText
+                            variant="label"
+                            style={{ color: colors.onPrimary, fontSize: 11 }}
+                          >
+                            {t('ui.cust.book')}
+                          </AppText>
+                        </Pressable>
+                      </View>
                     </View>
-                  </View>
-                </View>
-              </View>
+                  );
+                })
+              )}
 
-              {/* Prominent "My Favorites" Navigation Button Card */}
-              <Pressable
-                onPress={() => {
-                  haptics.light();
-                  setShowFavoritesScreen(true);
-                }}
-                style={[
-                  styles.favoritesBanner,
-                  {
-                    backgroundColor: colors.favourite,
-                    experimental_backgroundImage: gradients.favorites,
-                  },
-                ]}
+              {/* Favourite Barbers */}
+              <AppText
+                variant="label"
+                style={{ color: colors.textMuted, fontSize: 10, marginTop: 4 }}
               >
-                <View style={styles.rowGapSm}>
-                  <View
-                    style={[
-                      styles.favIconBox,
-                      { backgroundColor: colors.glass },
-                    ]}
-                  >
-                    <Ionicons name="heart" size={20} color={colors.onPrimary} />
-                  </View>
-                  <View>
-                    <AppText
-                      variant="heading3"
-                      style={{ color: colors.onPrimary }}
-                    >
-                      {t('ui.cust.myFavorites')}
-                    </AppText>
-                    <AppText
-                      variant="caption"
-                      style={{ color: colors.onGlassMuted }}
-                    >
-                      {t('ui.cust.favSummary', {
-                        salons: favSalons.length,
-                        barbers: favBarbers.length,
-                      })}
-                    </AppText>
-                  </View>
+                {t('ui.cust.favBarbersHeader')}
+              </AppText>
+              {favBarbers.length === 0 ? (
+                <View
+                  style={[
+                    styles.emptyBox,
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                >
+                  <AppText variant="caption" style={{ textAlign: 'center' }}>
+                    {t('ui.cust.noFavBarbers')}
+                  </AppText>
                 </View>
-                <Ionicons
-                  name="chevron-forward"
-                  size={20}
-                  color={colors.onPrimary}
-                />
-              </Pressable>
+              ) : (
+                favBarbers.map((bar) => {
+                  const br = branches.find(
+                    (b) => b.id === bar.assignedBranchId,
+                  );
+                  return (
+                    <View
+                      key={bar.id}
+                      style={[
+                        styles.cardBoxRow,
+                        {
+                          backgroundColor: colors.surface,
+                          borderColor: colors.border,
+                        },
+                      ]}
+                    >
+                      <View style={[styles.rowGapSm, styles.flex]}>
+                        <View
+                          style={[
+                            styles.initialSquare,
+                            { backgroundColor: colors.primaryLight },
+                          ]}
+                        >
+                          <AppText
+                            variant="label"
+                            style={{ color: colors.primary }}
+                          >
+                            {bar.name.charAt(0)}
+                          </AppText>
+                        </View>
+                        <View style={styles.flex}>
+                          <AppText variant="bodyBold" numberOfLines={1}>
+                            {bar.name}
+                          </AppText>
+                          <AppText variant="caption" numberOfLines={1}>
+                            {bar.specialty}
+                          </AppText>
+                          <AppText
+                            variant="label"
+                            style={{ color: colors.primary, fontSize: 10 }}
+                            numberOfLines={1}
+                          >
+                            {br ? br.name : t('ui.header.unassigned')}
+                          </AppText>
+                        </View>
+                      </View>
+                      <View style={styles.rowGapSm}>
+                        <Pressable
+                          onPress={() => handleToggleBarberFav(bar.id)}
+                          style={[
+                            styles.iconSquareBtn,
+                            { backgroundColor: colors.dangerLight },
+                          ]}
+                        >
+                          <Ionicons
+                            name="heart"
+                            size={16}
+                            color={colors.favourite}
+                          />
+                        </Pressable>
+                        {br ? (
+                          <Pressable
+                            onPress={() =>
+                              openFullScreenSalonBooking(br.id, bar.id)
+                            }
+                            style={[
+                              styles.bookSlotBtn,
+                              { backgroundColor: colors.primary },
+                            ]}
+                          >
+                            <AppText
+                              variant="label"
+                              style={{
+                                color: colors.onPrimary,
+                                fontSize: 11,
+                              }}
+                            >
+                              {t('ui.cust.book')}
+                            </AppText>
+                          </Pressable>
+                        ) : null}
+                      </View>
+                    </View>
+                  );
+                })
+              )}
+            </View>
 
-              {/* Account Preferences (with interactive Language & Theme switchers) */}
+            {/* Account Preferences (with interactive Language & Theme switchers) */}
               <View
                 style={[
                   styles.prefsCard,
@@ -1318,19 +1680,11 @@ export function CustomerModeView() {
                       {t('ui.cust.reminders')}
                     </AppText>
                   </View>
-                  <View
-                    style={[
-                      styles.pill,
-                      { backgroundColor: colors.successLight },
-                    ]}
-                  >
-                    <AppText
-                      variant="label"
-                      style={{ color: colors.success, fontSize: 11 }}
-                    >
-                      {t('ui.cust.smsPushOn')}
-                    </AppText>
-                  </View>
+                  <StatusDotLabel
+                    label={t('ui.cust.smsPushOn')}
+                    tone="success"
+                    size="xs"
+                  />
                 </View>
 
                 <View style={styles.prefRowLast}>
@@ -1375,7 +1729,6 @@ export function CustomerModeView() {
                 </AppText>
               </Pressable>
             </View>
-          )
         ) : null}
       </ScrollView>
 
@@ -1449,11 +1802,25 @@ export function CustomerModeView() {
         })}
       </View>
 
-      {/* FULL-SCREEN OVERLAY 1: CUSTOMER SALON BOOKING SCREEN */}
+      {/* FULL-SCREEN OVERLAY: CUSTOMER SALON BOOKING & PORTFOLIO SCREEN */}
       <FullScreenSalonBookingModal />
 
-      {/* FULL-SCREEN OVERLAY 2: SALON PORTFOLIO & BRANCH INFO SCREEN */}
-      <FullScreenSalonPortfolioModal />
+      {/* CUSTOMER LOCATION MAP PICKER */}
+      <LocationMapPicker
+        visible={locationPickerOpen}
+        initialLocation={userLocation}
+        title={t('ui.location.yourLocationLabel')}
+        subtitle={t('ui.location.nearbySalonsHint')}
+        onClose={() => setLocationPickerOpen(false)}
+        onConfirm={(loc) => {
+          setUserLocation(loc, false);
+          setLocationPickerOpen(false);
+          showToast({
+            title: t('ui.location.gpsUpdatedToast', { area: loc.label }),
+            tone: 'success',
+          });
+        }}
+      />
 
       {/* CUSTOMER CANCEL BOOKING CONFIRMATION BOTTOM SHEET */}
       <BottomSheet
@@ -1599,12 +1966,15 @@ function FullScreenSalonBookingModal() {
   const insets = useSafeAreaInsets();
   const { showToast } = useToast();
 
-  const visible = useMockAppStore((s) => s.bookingOverlayOpen);
+  const bookingVisible = useMockAppStore((s) => s.bookingOverlayOpen);
+  const portfolioVisible = useMockAppStore((s) => s.portfolioOverlayOpen);
+  const visible = bookingVisible || portfolioVisible;
   const bookingFlow = useMockAppStore((s) => s.bookingFlow);
   const branches = useMockAppStore((s) => s.branches);
   const staff = useMockAppStore((s) => s.staff);
-  const categories = useMockAppStore((s) => s.categories);
+  const bookings = useMockAppStore((s) => s.bookings);
   const masterServices = useMockAppStore((s) => s.masterServices);
+  const userLocation = useMockAppStore((s) => s.userLocation);
 
   const closeFullScreenSalonBooking = useMockAppStore(
     (s) => s.closeFullScreenSalonBooking,
@@ -1612,13 +1982,15 @@ function FullScreenSalonBookingModal() {
   const openFullScreenSalonPortfolio = useMockAppStore(
     (s) => s.openFullScreenSalonPortfolio,
   );
+  const closeFullScreenSalonPortfolio = useMockAppStore(
+    (s) => s.closeFullScreenSalonPortfolio,
+  );
   const toggleSalonFav = useMockAppStore((s) => s.toggleSalonFav);
   const toggleBarberFav = useMockAppStore((s) => s.toggleBarberFav);
   const goToBookingStep = useMockAppStore((s) => s.goToBookingStep);
   const setBookingBarber = useMockAppStore((s) => s.setBookingBarber);
   const setBookingCategory = useMockAppStore((s) => s.setBookingCategory);
   const toggleBookingService = useMockAppStore((s) => s.toggleBookingService);
-  const setBookingDate = useMockAppStore((s) => s.setBookingDate);
   const setBookingTimeSlot = useMockAppStore((s) => s.setBookingTimeSlot);
   const confirmCustomerAppointment = useMockAppStore(
     (s) => s.confirmCustomerAppointment,
@@ -1626,35 +1998,114 @@ function FullScreenSalonBookingModal() {
   const [confirmSheetOpen, setConfirmSheetOpen] = useState(false);
 
   const branch = branches.find((b) => b.id === bookingFlow.branchId);
+
+  const branchServices = useMemo(
+    () =>
+      branch
+        ? masterServices.filter((s) => branch.assignedServiceIds.includes(s.id))
+        : [],
+    [branch, masterServices],
+  );
+
+  const pickedServices = useMemo(
+    () =>
+      masterServices.filter((s) =>
+        bookingFlow.selectedServiceIds.includes(s.id),
+      ),
+    [masterServices, bookingFlow.selectedServiceIds],
+  );
+  const totalAmount = pickedServices.reduce((sum, s) => sum + s.price, 0);
+  const totalDuration = pickedServices.reduce((sum, s) => sum + s.duration, 0);
+
+  // Evaluate today-only slots (>= exact current time + 60 mins) matched to selected service duration
+  const evaluatedSlots = useMemo(() => {
+    if (!branch) return [];
+    const all = evaluateTodayCustomerSlots({
+      branchId: branch.id,
+      barberId: bookingFlow.barberId,
+      durationMinutes: totalDuration || 30,
+      barbers: staff,
+      bookings,
+      ignoreBookingId: bookingFlow.reschedulingBookingId,
+    });
+    // For "Any Barber", show slots where a barber is free or has a tight gap
+    if (bookingFlow.barberId === 'ANY') {
+      return all.filter((s) => s.state !== 'CONFLICT');
+    }
+    return all;
+  }, [
+    branch,
+    bookingFlow.barberId,
+    bookingFlow.reschedulingBookingId,
+    totalDuration,
+    staff,
+    bookings,
+  ]);
+
+  const selectedEvaluatedSlot =
+    evaluatedSlots.find((s) => s.slot === bookingFlow.timeSlot) ?? null;
+
+  // Ensure a valid today slot is selected when entering Step 3
+  useEffect(() => {
+    if (!visible || bookingFlow.step !== 3 || evaluatedSlots.length === 0) return;
+    const stillValid = evaluatedSlots.some(
+      (s) => s.slot === bookingFlow.timeSlot,
+    );
+    if (!stillValid) {
+      const preferred =
+        evaluatedSlots.find((s) => s.state === 'FREE') ?? evaluatedSlots[0];
+      if (preferred) {
+        setBookingTimeSlot(preferred.slot);
+      }
+    }
+  }, [
+    visible,
+    bookingFlow.step,
+    bookingFlow.timeSlot,
+    evaluatedSlots,
+    setBookingTimeSlot,
+  ]);
+
   if (!visible || !branch) return null;
+
+  const branchDistanceKm = haversineDistanceKm(
+    userLocation.lat,
+    userLocation.lng,
+    branch.lat,
+    branch.lng,
+  );
 
   const branchBarbers = [...staff]
     .filter((s) => s.role === 'BARBER' && s.assignedBranchId === branch.id)
     .sort((a, b) => Number(b.isFavorite) - Number(a.isFavorite));
 
-  const branchServices = masterServices.filter((s) =>
-    branch.assignedServiceIds.includes(s.id),
-  );
-  const availableCatIds = Array.from(
-    new Set(branchServices.map((s) => s.categoryId)),
-  );
-  const activeCatId = availableCatIds.includes(bookingFlow.activeCatId)
-    ? bookingFlow.activeCatId
-    : (availableCatIds[0] ?? 'cat-1');
-  const visibleServices = branchServices.filter(
-    (s) => s.categoryId === activeCatId,
-  );
-
-  const pickedServices = masterServices.filter((s) =>
-    bookingFlow.selectedServiceIds.includes(s.id),
-  );
-  const totalAmount = pickedServices.reduce((sum, s) => sum + s.price, 0);
-  const totalDuration = pickedServices.reduce((sum, s) => sum + s.duration, 0);
+  // Fixed 3 catalog tabs: All / Special / Packages
+  const fixedCatalogTabs: { id: 'ALL' | FixedCategoryId; label: string }[] = [
+    { id: 'ALL', label: t('ui.catalog.tabAll') },
+    { id: 'cat-special', label: t('ui.catalog.tabSpecial') },
+    { id: 'cat-package', label: t('ui.catalog.tabPackages') },
+  ];
+  const activeCatId: 'ALL' | FixedCategoryId =
+    bookingFlow.activeCatId === 'cat-special' ||
+    bookingFlow.activeCatId === 'cat-package'
+      ? bookingFlow.activeCatId
+      : 'ALL';
+  const visibleServices =
+    activeCatId === 'ALL'
+      ? branchServices
+      : branchServices.filter((s) => s.categoryId === activeCatId);
 
   const selectedBarberObj =
     bookingFlow.barberId === 'ANY'
       ? null
       : staff.find((s) => s.id === bookingFlow.barberId);
+
+  const requestTargetLabel =
+    selectedBarberObj &&
+    selectedBarberObj.hasSmartphone &&
+    selectedBarberObj.inviteStatus === 'ACCEPTED'
+      ? selectedBarberObj.name
+      : t('ui.role.receptionist');
 
   const handleNext = () => {
     haptics.light();
@@ -1667,7 +2118,24 @@ function FullScreenSalonBookingModal() {
       }
       goToBookingStep(3);
     } else {
+      if (bookingFlow.selectedServiceIds.length === 0) {
+        showToast({ title: t('ui.toast.selectOneService'), tone: 'warning' });
+        goToBookingStep(2);
+        return;
+      }
+      if (!selectedEvaluatedSlot) {
+        showToast({ title: t('ui.booking.noSlotsToday'), tone: 'warning' });
+        return;
+      }
       setConfirmSheetOpen(true);
+    }
+  };
+
+  const handleRequestClose = () => {
+    if (portfolioVisible) {
+      closeFullScreenSalonPortfolio();
+    } else {
+      closeFullScreenSalonBooking();
     }
   };
 
@@ -1675,50 +2143,32 @@ function FullScreenSalonBookingModal() {
     <Modal
       visible={visible}
       animationType="slide"
-      onRequestClose={closeFullScreenSalonBooking}
+      onRequestClose={handleRequestClose}
     >
-      <View
-        style={[
-          styles.flex,
-          { backgroundColor: colors.background, paddingBottom: insets.bottom },
-        ]}
-      >
-        {/* Top Hero Cover Photo */}
-        <AppImage
-          source={getBranchCover(branch.id, branch.coverIndex)}
-          scrim="strong"
-          style={[styles.fsbHero, { paddingTop: Math.max(insets.top, 12) }]}
+      {portfolioVisible ? (
+        <SalonPortfolioContent />
+      ) : (
+        <View
+          style={[
+            styles.flex,
+            { backgroundColor: colors.background, paddingBottom: insets.bottom },
+          ]}
         >
-          <View style={styles.rowBetween}>
-            <Pressable
-              onPress={closeFullScreenSalonBooking}
-              style={[
-                styles.heroCircleBtn,
-                { backgroundColor: colors.glassStrong },
-              ]}
-            >
-              <Ionicons name="arrow-back" size={18} color={colors.text} />
-            </Pressable>
-
-            <View style={styles.rowGapSm}>
+          {/* Clean Decluttered Hero Cover Photo */}
+          <AppImage
+            source={getBranchCover(branch.id, branch.coverIndex)}
+            scrim="strong"
+            style={[styles.fsbHero, { paddingTop: Math.max(insets.top, 12) }]}
+          >
+            <View style={styles.rowBetween}>
               <Pressable
-                onPress={openFullScreenSalonPortfolio}
+                onPress={closeFullScreenSalonBooking}
                 style={[
-                  styles.portfolioPillBtn,
+                  styles.heroCircleBtn,
                   { backgroundColor: colors.glassStrong },
                 ]}
               >
-                <Ionicons
-                  name="images-outline"
-                  size={14}
-                  color={colors.primary}
-                />
-                <AppText
-                  variant="label"
-                  style={{ color: colors.text, fontSize: 11 }}
-                >
-                  {t('ui.booking.portfolioInfoBtn')}
-                </AppText>
+                <Ionicons name="arrow-back" size={18} color={colors.text} />
               </Pressable>
 
               <Pressable
@@ -1746,53 +2196,71 @@ function FullScreenSalonBookingModal() {
                 />
               </Pressable>
             </View>
-          </View>
 
-          <View style={{ gap: 4 }}>
-            <View style={styles.rowGapSm}>
-              <AudienceBadge audience={branch.audience} inverse />
-              <View
-                style={[
-                  styles.pill,
-                  {
-                    backgroundColor: branch.isOpenToday
-                      ? colors.success
-                      : colors.danger,
-                  },
+            <View style={{ gap: 6 }}>
+              {/* Tappable Salon Name + ">" icon opens Salon Portfolio & Info */}
+              <Pressable
+                onPress={() => {
+                  haptics.light();
+                  openFullScreenSalonPortfolio();
+                }}
+                hitSlop={6}
+                style={({ pressed }) => [
+                  styles.heroNameLink,
+                  { opacity: pressed ? 0.78 : 1 },
                 ]}
               >
                 <AppText
-                  variant="label"
-                  style={{ color: colors.onPrimary, fontSize: 10 }}
+                  variant="heading2"
+                  style={{ color: colors.onInk, flexShrink: 1 }}
+                  numberOfLines={1}
                 >
-                  {branch.isOpenToday
-                    ? t('ui.status.openToday')
-                    : t('ui.status.closedToday')}
+                  {branch.name}
+                </AppText>
+                <Ionicons
+                  name="chevron-forward"
+                  size={20}
+                  color={colors.onInk}
+                />
+              </Pressable>
+
+              {/* Calm non-button metadata row: Status · Type · Rating · Distance */}
+              <View style={styles.heroMetaRow}>
+                <StatusDotLabel
+                  label={
+                    branchOpenNow(branch)
+                      ? t('ui.status.openToday')
+                      : t('ui.status.closedToday')
+                  }
+                  tone={branchOpenNow(branch) ? 'success' : 'danger'}
+                  onDark
+                  size="xs"
+                />
+                <AppText variant="caption" style={{ color: colors.onGlassMuted }}>
+                  •
+                </AppText>
+                <AudienceBadge audience={branch.audience} inverse />
+                <AppText variant="caption" style={{ color: colors.onGlassMuted }}>
+                  •
+                </AppText>
+                <AppText
+                  variant="label"
+                  style={{ color: colors.star, fontSize: 11 }}
+                >
+                  {`★ ${branch.rating}`}
+                </AppText>
+                <AppText variant="caption" style={{ color: colors.onGlassMuted }}>
+                  •
+                </AppText>
+                <AppText
+                  variant="caption"
+                  style={{ color: colors.onGlassMuted, fontSize: 11 }}
+                >
+                  {formatDistanceKm(branchDistanceKm)}
                 </AppText>
               </View>
-              <AppText
-                variant="label"
-                style={{ color: colors.star, fontSize: 11 }}
-              >
-                {`★ ${branch.rating}`}
-              </AppText>
             </View>
-            <AppText
-              variant="heading2"
-              style={{ color: colors.onInk }}
-              numberOfLines={1}
-            >
-              {branch.name}
-            </AppText>
-            <AppText
-              variant="caption"
-              style={{ color: colors.onGlassMuted }}
-              numberOfLines={1}
-            >
-              {branch.area}
-            </AppText>
-          </View>
-        </AppImage>
+          </AppImage>
 
         {/* 3-Step Indicator Bar */}
         <View
@@ -1950,26 +2418,9 @@ function FullScreenSalonBookingModal() {
                         </AppText>
                       </View>
                       <View style={styles.flex}>
-                        <View style={styles.rowGapSm}>
-                          <AppText variant="bodyBold" style={{ fontSize: 13 }}>
-                            {b.name}
-                          </AppText>
-                          {b.isFavorite ? (
-                            <View
-                              style={[
-                                styles.tinyTag,
-                                { backgroundColor: colors.dangerLight },
-                              ]}
-                            >
-                              <AppText
-                                variant="label"
-                                style={{ color: colors.danger, fontSize: 9 }}
-                              >
-                                {t('ui.booking.favoriteTag')}
-                              </AppText>
-                            </View>
-                          ) : null}
-                        </View>
+                        <AppText variant="bodyBold" style={{ fontSize: 13 }}>
+                          {b.name}
+                        </AppText>
                         <AppText variant="caption">{b.specialty}</AppText>
                       </View>
                     </View>
@@ -1978,6 +2429,7 @@ function FullScreenSalonBookingModal() {
                       <Pressable
                         onPress={(e) => {
                           e.stopPropagation();
+                          haptics.light();
                           toggleBarberFav(b.id);
                         }}
                         style={[
@@ -2017,7 +2469,7 @@ function FullScreenSalonBookingModal() {
             </View>
           ) : null}
 
-          {/* STEP 2: SELECT SERVICES BY CATEGORY */}
+          {/* STEP 2: SELECT SERVICES (Fixed 3 Catalog Tabs: All / Special / Packages) */}
           {bookingFlow.step === 2 ? (
             <View style={styles.subStack}>
               <View style={styles.rowBetween}>
@@ -2029,20 +2481,18 @@ function FullScreenSalonBookingModal() {
                 </AppText>
               </View>
 
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.horizontalPills}
-              >
-                {availableCatIds.map((cid) => {
-                  const cat = categories.find((c) => c.id === cid);
-                  const active = activeCatId === cid;
+              <View style={styles.fixedCatRow}>
+                {fixedCatalogTabs.map((tab) => {
+                  const active = activeCatId === tab.id;
                   return (
                     <Pressable
-                      key={cid}
-                      onPress={() => setBookingCategory(cid)}
+                      key={tab.id}
+                      onPress={() => {
+                        haptics.selection();
+                        setBookingCategory(tab.id);
+                      }}
                       style={[
-                        styles.filterPill,
+                        styles.fixedCatBtn,
                         {
                           backgroundColor: active
                             ? colors.primary
@@ -2060,80 +2510,102 @@ function FullScreenSalonBookingModal() {
                           fontSize: 12,
                         }}
                       >
-                        {cat ? cat.name : 'Service'}
+                        {tab.label}
                       </AppText>
                     </Pressable>
                   );
                 })}
-              </ScrollView>
+              </View>
 
-              {visibleServices.map((s) => {
-                const checked = bookingFlow.selectedServiceIds.includes(s.id);
-                return (
-                  <Pressable
-                    key={s.id}
-                    onPress={() => toggleBookingService(s.id)}
-                    style={[
-                      styles.optionCard,
-                      {
-                        backgroundColor: checked
-                          ? colors.primaryLight
-                          : colors.surface,
-                        borderColor: checked ? colors.primary : colors.border,
-                      },
-                    ]}
-                  >
-                    <View style={[styles.rowGapSm, styles.flex]}>
-                      <ServiceThumbBox tone={s.tone} label={s.imgLabel} />
-                      <View style={styles.flex}>
+              {visibleServices.length === 0 ? (
+                <View
+                  style={[
+                    styles.emptyBox,
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                >
+                  <AppText variant="caption" style={{ textAlign: 'center' }}>
+                    {t('ui.owner.noServicesInCategory')}
+                  </AppText>
+                </View>
+              ) : (
+                visibleServices.map((s) => {
+                  const checked = bookingFlow.selectedServiceIds.includes(s.id);
+                  return (
+                    <Pressable
+                      key={s.id}
+                      onPress={() => {
+                        haptics.selection();
+                        toggleBookingService(s.id);
+                      }}
+                      style={[
+                        styles.optionCard,
+                        {
+                          backgroundColor: checked
+                            ? colors.primaryLight
+                            : colors.surface,
+                          borderColor: checked ? colors.primary : colors.border,
+                        },
+                      ]}
+                    >
+                      <View style={[styles.rowGapSm, styles.flex]}>
+                        <ServiceIconTile
+                          categoryId={s.categoryId}
+                          iconName={s.icon}
+                        />
+                        <View style={styles.flex}>
+                          <AppText
+                            variant="bodyBold"
+                            style={{ fontSize: 13 }}
+                            numberOfLines={2}
+                          >
+                            {s.name}
+                          </AppText>
+                          <AppText variant="caption">
+                            {t('ui.booking.mins', { mins: s.duration })}
+                          </AppText>
+                        </View>
+                      </View>
+                      <View style={styles.rowGapSm}>
                         <AppText
                           variant="bodyBold"
-                          style={{ fontSize: 13 }}
-                          numberOfLines={2}
+                          style={{ color: colors.success, fontSize: 12 }}
                         >
-                          {s.name}
+                          {formatCurrency(s.price)}
                         </AppText>
-                        <AppText variant="caption">
-                          {t('ui.booking.mins', { mins: s.duration })}
-                        </AppText>
+                        <View
+                          style={[
+                            styles.checkboxSquare,
+                            {
+                              backgroundColor: checked
+                                ? colors.primary
+                                : colors.surface,
+                              borderColor: checked
+                                ? colors.primary
+                                : colors.border,
+                            },
+                          ]}
+                        >
+                          {checked ? (
+                            <Ionicons
+                              name="checkmark"
+                              size={13}
+                              color={colors.onPrimary}
+                            />
+                          ) : null}
+                        </View>
                       </View>
-                    </View>
-                    <View style={styles.rowGapSm}>
-                      <AppText
-                        variant="bodyBold"
-                        style={{ color: colors.success, fontSize: 12 }}
-                      >
-                        {formatCurrency(s.price)}
-                      </AppText>
-                      <View
-                        style={[
-                          styles.checkboxSquare,
-                          {
-                            backgroundColor: checked
-                              ? colors.primary
-                              : colors.surface,
-                            borderColor: checked
-                              ? colors.primary
-                              : colors.border,
-                          },
-                        ]}
-                      >
-                        {checked ? (
-                          <Ionicons
-                            name="checkmark"
-                            size={13}
-                            color={colors.onPrimary}
-                          />
-                        ) : null}
-                      </View>
-                    </View>
-                  </Pressable>
-                );
-              })}
+                    </Pressable>
+                  );
+                })
+              )}
             </View>
           ) : null}
 
-          {/* STEP 3: SELECT DATE & TIME SLOT (Booking Summary opens in Form Sheet on Confirm) */}
+          {/* STEP 3: TODAY-ONLY TIME SLOTS (Min 1 Hour Lead Time + Duration/Gap Check) */}
           {bookingFlow.step === 3 ? (
             <View style={styles.sectionStack}>
               {bookingFlow.reschedulingBookingId ? (
@@ -2157,91 +2629,213 @@ function FullScreenSalonBookingModal() {
               ) : null}
 
               <View style={styles.subStack}>
-                <AppText variant="bodyBold" style={{ fontSize: 13 }}>
-                  {t('ui.booking.selectDate')}
-                </AppText>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.horizontalPills}
-                >
-                  {BOOKING_DATES.map((d) => {
-                    const active = bookingFlow.dateLabel === d;
-                    return (
-                      <Pressable
-                        key={d}
-                        onPress={() => setBookingDate(d)}
-                        style={[
-                          styles.filterPill,
-                          {
-                            backgroundColor: active
-                              ? colors.text
-                              : colors.surface,
-                            borderColor: active ? colors.text : colors.border,
-                          },
-                        ]}
-                      >
-                        <AppText
-                          variant="label"
-                          style={{
-                            color: active
-                              ? colors.surface
-                              : colors.textSecondary,
-                            fontSize: 11,
-                          }}
-                        >
-                          {d}
-                        </AppText>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
-              </View>
+                <View style={styles.rowBetween}>
+                  <AppText variant="bodyBold" style={{ fontSize: 13 }}>
+                    {t('ui.booking.todaySlotsTitle')}
+                  </AppText>
+                  <StatusDotLabel
+                    label={t('ui.booking.leadTimeHint')}
+                    tone="info"
+                    size="xs"
+                  />
+                </View>
 
-              <View style={styles.subStack}>
-                <AppText variant="bodyBold" style={{ fontSize: 13 }}>
-                  {t('ui.booking.availableSlots')}
-                </AppText>
-                <View style={styles.slotsGrid}>
-                  {BOOKING_SLOTS.map((slot) => {
-                    const active = bookingFlow.timeSlot === slot;
-                    return (
-                      <Pressable
-                        key={slot}
-                        onPress={() => setBookingTimeSlot(slot)}
-                        style={[
-                          styles.slotCell,
-                          {
-                            backgroundColor: active
-                              ? colors.primary
-                              : colors.surface,
-                            borderColor: active
-                              ? colors.primary
-                              : colors.border,
-                          },
-                        ]}
-                      >
-                        <AppText
-                          variant="label"
-                          style={{
-                            color: active
-                              ? colors.onPrimary
-                              : colors.textSecondary,
-                            fontSize: 11,
-                          }}
-                        >
-                          {slot}
-                        </AppText>
-                      </Pressable>
-                    );
+                <AppText variant="caption" style={{ fontSize: 11 }}>
+                  {t('ui.booking.durationMatchHint', {
+                    mins: totalDuration || 30,
                   })}
+                </AppText>
+
+                {evaluatedSlots.length === 0 ? (
+                  <View
+                    style={[
+                      styles.emptyBox,
+                      {
+                        backgroundColor: colors.surface,
+                        borderColor: colors.border,
+                      },
+                    ]}
+                  >
+                    <AppText variant="caption" style={{ textAlign: 'center' }}>
+                      {t('ui.booking.noSlotsToday')}
+                    </AppText>
+                  </View>
+                ) : (
+                  <View style={styles.slotsGrid}>
+                    {evaluatedSlots.map((item) => {
+                      const active = bookingFlow.timeSlot === item.slot;
+                      const isTight = item.state === 'TIGHT_GAP';
+                      const isConflict = item.state === 'CONFLICT';
+                      return (
+                        <Pressable
+                          key={item.slot}
+                          onPress={() => {
+                            haptics.selection();
+                            setBookingTimeSlot(item.slot);
+                          }}
+                          style={[
+                            styles.slotCell,
+                            {
+                              backgroundColor: active
+                                ? colors.primary
+                                : isTight
+                                  ? colors.warningLight
+                                  : isConflict
+                                    ? colors.surfaceMuted
+                                    : colors.surface,
+                              borderColor: active
+                                ? colors.primary
+                                : isTight
+                                  ? colors.warningBorder
+                                  : isConflict
+                                    ? colors.dangerBorder
+                                    : colors.border,
+                            },
+                          ]}
+                        >
+                          <AppText
+                            variant="label"
+                            style={{
+                              color: active
+                                ? colors.onPrimary
+                                : isTight
+                                  ? colors.warning
+                                  : isConflict
+                                    ? colors.danger
+                                    : colors.text,
+                              fontSize: 11,
+                            }}
+                          >
+                            {item.slot}
+                          </AppText>
+                          {isTight || isConflict ? (
+                            <View style={styles.slotWarnRow}>
+                              <Ionicons
+                                name="alert-circle-outline"
+                                size={10}
+                                color={
+                                  active
+                                    ? colors.onPrimary
+                                    : isTight
+                                      ? colors.warning
+                                      : colors.danger
+                                }
+                              />
+                              <AppText
+                                variant="caption"
+                                style={{
+                                  fontSize: 9,
+                                  color: active
+                                    ? colors.onPrimary
+                                    : isTight
+                                      ? colors.warning
+                                      : colors.danger,
+                                }}
+                              >
+                                {isTight
+                                  ? t('ui.booking.tightGapShort')
+                                  : t('ui.booking.busyShort')}
+                              </AppText>
+                            </View>
+                          ) : null}
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                )}
+
+                {/* Small Gap or Busy Warning Banner */}
+                {selectedEvaluatedSlot?.state === 'TIGHT_GAP' ? (
+                  <View
+                    style={[
+                      styles.warningBannerBox,
+                      {
+                        backgroundColor: colors.warningLight,
+                        borderColor: colors.warningBorder,
+                      },
+                    ]}
+                  >
+                    <Ionicons
+                      name="alert-circle-outline"
+                      size={16}
+                      color={colors.warning}
+                    />
+                    <AppText
+                      variant="caption"
+                      style={{
+                        color: colors.warning,
+                        flex: 1,
+                        fontSize: 11,
+                        lineHeight: 16,
+                      }}
+                    >
+                      {t('ui.booking.tightGapWarning')}
+                    </AppText>
+                  </View>
+                ) : selectedEvaluatedSlot?.state === 'CONFLICT' ? (
+                  <View
+                    style={[
+                      styles.warningBannerBox,
+                      {
+                        backgroundColor: colors.dangerLight,
+                        borderColor: colors.dangerBorder,
+                      },
+                    ]}
+                  >
+                    <Ionicons
+                      name="warning-outline"
+                      size={16}
+                      color={colors.danger}
+                    />
+                    <AppText
+                      variant="caption"
+                      style={{
+                        color: colors.danger,
+                        flex: 1,
+                        fontSize: 11,
+                        lineHeight: 16,
+                      }}
+                    >
+                      {t('ui.booking.conflictWarning')}
+                    </AppText>
+                  </View>
+                ) : null}
+
+                {/* Approval routing info */}
+                <View
+                  style={[
+                    styles.approvalInfoRow,
+                    {
+                      backgroundColor: colors.inputBackground,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name="shield-checkmark-outline"
+                    size={15}
+                    color={colors.primary}
+                  />
+                  <AppText
+                    variant="caption"
+                    style={{
+                      color: colors.textSecondary,
+                      flex: 1,
+                      fontSize: 11,
+                      lineHeight: 15,
+                    }}
+                  >
+                    {t('ui.approval.requestRouteHint', {
+                      target: requestTargetLabel,
+                    })}
+                  </AppText>
                 </View>
               </View>
             </View>
           ) : null}
         </ScrollView>
 
-        {/* Bottom Sticky Action Bar */}
+        {/* Bottom Sticky Action Bar (No Back btn; hide price/duration until services are selected) */}
         <View
           style={[
             styles.stickyFooter,
@@ -2251,69 +2845,68 @@ function FullScreenSalonBookingModal() {
             },
           ]}
         >
-          <View>
-            <AppText variant="caption" style={{ fontSize: 10 }}>
-              {t('ui.booking.selectedTotal')}
-            </AppText>
-            <AppText variant="bodyBold" style={{ fontSize: 13 }}>
-              {`${formatCurrency(totalAmount)} • ${t('ui.booking.mins', {
-                mins: totalDuration,
-              })}`}
-            </AppText>
-          </View>
-          <View style={styles.rowGapSm}>
-            {bookingFlow.step > 1 ? (
-              <Pressable
-                onPress={() =>
-                  goToBookingStep((bookingFlow.step - 1) as 1 | 2)
-                }
-                style={[
-                  styles.footerBackBtn,
-                  { backgroundColor: colors.surfaceMuted },
-                ]}
-              >
-                <AppText variant="label" style={{ color: colors.text }}>
-                  {t('ui.booking.back')}
-                </AppText>
-              </Pressable>
-            ) : null}
-            <Pressable
-              onPress={handleNext}
-              style={[
-                styles.footerNextBtn,
-                { backgroundColor: colors.primary },
-              ]}
-            >
-              <AppText
-                variant="label"
-                style={{ color: colors.onPrimary, fontSize: 12 }}
-              >
-                {bookingFlow.step === 1
-                  ? t('ui.booking.nextServices')
-                  : bookingFlow.step === 2
-                    ? t('ui.booking.nextTimeSlot')
-                    : t('ui.booking.confirmAppointment')}
+          {pickedServices.length > 0 ? (
+            <View>
+              <AppText variant="caption" style={{ fontSize: 10 }}>
+                {t('ui.booking.selectedTotal')}
               </AppText>
-            </Pressable>
-          </View>
+              <AppText variant="bodyBold" style={{ fontSize: 13 }}>
+                {`${formatCurrency(totalAmount)} • ${t('ui.booking.mins', {
+                  mins: totalDuration,
+                })}`}
+              </AppText>
+            </View>
+          ) : null}
+          <Pressable
+            onPress={handleNext}
+            style={[
+              styles.footerNextBtn,
+              pickedServices.length === 0 && styles.flex,
+              { backgroundColor: colors.primary },
+            ]}
+          >
+            <AppText
+              variant="label"
+              style={{
+                color: colors.onPrimary,
+                fontSize: 12,
+                textAlign: 'center',
+              }}
+            >
+              {bookingFlow.step === 1
+                ? t('ui.booking.selectServicesBtn')
+                : bookingFlow.step === 2
+                  ? t('ui.booking.selectTimeSlotBtn')
+                  : t('ui.booking.sendRequestBtn')}
+            </AppText>
+          </Pressable>
         </View>
 
-        {/* Booking Summary Confirmation Bottom Form Sheet */}
+        {/* Booking Request Summary Confirmation Bottom Form Sheet */}
         <BottomSheet
           visible={confirmSheetOpen}
           onClose={() => setConfirmSheetOpen(false)}
           title={t('ui.booking.confirmSheetTitle')}
-          subtitle={t('ui.booking.confirmSheetSub')}
+          subtitle={t('ui.approval.confirmSheetSub', {
+            target: requestTargetLabel,
+          })}
           footer={
             <Pressable
               onPress={() => {
                 haptics.success();
                 setConfirmSheetOpen(false);
-                const { slot, isReschedule } = confirmCustomerAppointment();
+                const { slot, isReschedule, routedTo } =
+                  confirmCustomerAppointment({
+                    recommendedBarberId:
+                      selectedEvaluatedSlot?.recommendedBarberId ?? null,
+                    hasTightGap: selectedEvaluatedSlot?.state === 'TIGHT_GAP',
+                  });
                 showToast({
                   title: isReschedule
                     ? t('ui.toast.rescheduledTo', { slot })
-                    : t('ui.toast.appointmentBooked', { slot }),
+                    : routedTo === 'BARBER'
+                      ? t('ui.approval.sentToBarberToast', { slot })
+                      : t('ui.approval.sentToReceptionistToast', { slot }),
                   tone: 'success',
                 });
               }}
@@ -2328,7 +2921,7 @@ function FullScreenSalonBookingModal() {
               >
                 {bookingFlow.reschedulingBookingId
                   ? t('ui.booking.confirmRescheduleBtn')
-                  : t('ui.booking.confirmAndBookBtn')}
+                  : t('ui.booking.sendRequestBtn')}
               </AppText>
             </Pressable>
           }
@@ -2406,16 +2999,17 @@ function FullScreenSalonBookingModal() {
           </View>
         </BottomSheet>
       </View>
+      )}
     </Modal>
   );
 }
 
-function FullScreenSalonPortfolioModal() {
+function SalonPortfolioContent() {
   const t = useT();
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
+  const { showToast } = useToast();
 
-  const visible = useMockAppStore((s) => s.portfolioOverlayOpen);
   const bookingFlow = useMockAppStore((s) => s.bookingFlow);
   const branches = useMockAppStore((s) => s.branches);
   const staff = useMockAppStore((s) => s.staff);
@@ -2430,7 +3024,7 @@ function FullScreenSalonPortfolioModal() {
   const toggleBarberFav = useMockAppStore((s) => s.toggleBarberFav);
 
   const branch = branches.find((b) => b.id === bookingFlow.branchId);
-  if (!visible || !branch) return null;
+  if (!branch) return null;
 
   const services = masterServices.filter((s) =>
     branch.assignedServiceIds.includes(s.id),
@@ -2443,65 +3037,66 @@ function FullScreenSalonPortfolioModal() {
   );
 
   return (
-    <Modal
-      visible={visible}
-      animationType="slide"
-      onRequestClose={closeFullScreenSalonPortfolio}
+    <View
+      style={[
+        styles.flex,
+        {
+          backgroundColor: colors.background,
+          paddingTop: insets.top,
+          paddingBottom: insets.bottom,
+        },
+      ]}
     >
+      {/* Top Bar */}
       <View
         style={[
-          styles.flex,
+          styles.modalTopBar,
           {
-            backgroundColor: colors.background,
-            paddingTop: insets.top,
-            paddingBottom: insets.bottom,
+            backgroundColor: colors.surface,
+            borderBottomColor: colors.border,
           },
         ]}
       >
-        {/* Top Bar */}
-        <View
-          style={[
-            styles.modalTopBar,
-            {
-              backgroundColor: colors.surface,
-              borderBottomColor: colors.border,
-            },
-          ]}
-        >
-          <View style={[styles.rowGapSm, styles.flex]}>
-            <Pressable
-              onPress={closeFullScreenSalonPortfolio}
-              style={[
-                styles.backSquareBtn,
-                {
-                  backgroundColor: colors.surfaceMuted,
-                  borderColor: colors.border,
-                },
-              ]}
-            >
-              <Ionicons name="arrow-back" size={16} color={colors.text} />
-            </Pressable>
-            <View style={styles.flex}>
-              <AppText variant="bodyBold" numberOfLines={1}>
-                {branch.name}
-              </AppText>
-              <AppText variant="caption" style={{ fontSize: 10 }}>
-                {t('ui.portfolio.sub')}
-              </AppText>
-            </View>
-          </View>
+        <View style={[styles.rowGapSm, styles.flex]}>
           <Pressable
-            onPress={closeFullScreenSalonPortfolio}
-            style={[styles.bookSlotBtn, { backgroundColor: colors.primary }]}
+            onPress={() => {
+              haptics.light();
+              closeFullScreenSalonPortfolio();
+            }}
+            style={[
+              styles.backSquareBtn,
+              {
+                backgroundColor: colors.surfaceMuted,
+                borderColor: colors.border,
+              },
+            ]}
           >
-            <AppText
-              variant="label"
-              style={{ color: colors.onPrimary, fontSize: 11 }}
-            >
-              {t('ui.portfolio.bookSlot')}
-            </AppText>
+            <Ionicons name="arrow-back" size={16} color={colors.text} />
           </Pressable>
+          <View style={styles.flex}>
+            <AppText variant="bodyBold" numberOfLines={1}>
+              {branch.name}
+            </AppText>
+            <AppText variant="caption" style={{ fontSize: 10 }}>
+              {t('ui.portfolio.sub')}
+            </AppText>
+          </View>
         </View>
+        <Pressable
+          onPress={() => {
+            haptics.light();
+            closeFullScreenSalonPortfolio();
+          }}
+          style={[styles.bookSlotBtn, { backgroundColor: colors.primary }]}
+        >
+          <AppText
+            variant="label"
+            style={{ color: colors.onPrimary, fontSize: 11 }}
+          >
+            {t('ui.portfolio.bookSlot')}
+          </AppText>
+        </Pressable>
+      </View>
 
         <ScrollView
           style={styles.flex}
@@ -2516,48 +3111,64 @@ function FullScreenSalonPortfolioModal() {
               borderRadius={radius.lg}
               style={styles.portfolioCover}
             >
-              <View style={styles.rowGapSm}>
-                <AudienceBadge audience={branch.audience} />
-                <View style={[styles.pill, { backgroundColor: colors.glass }]}>
-                  <AppText
-                    variant="label"
-                    style={{ color: colors.onPrimary, fontSize: 10 }}
-                  >
-                    {`★ ${branch.rating}`}
-                  </AppText>
-                </View>
-              </View>
               <AppText variant="heading2" style={{ color: colors.onInk }}>
                 {branch.name}
               </AppText>
+              <View style={styles.heroMetaRow}>
+                <StatusDotLabel
+                  label={
+                    branchOpenNow(branch)
+                      ? t('ui.status.openToday')
+                      : t('ui.status.closedToday')
+                  }
+                  tone={branchOpenNow(branch) ? 'success' : 'danger'}
+                  onDark
+                  size="xs"
+                />
+                <AppText variant="caption" style={{ color: colors.onGlassMuted }}>
+                  •
+                </AppText>
+                <AudienceBadge audience={branch.audience} inverse />
+                <AppText variant="caption" style={{ color: colors.onGlassMuted }}>
+                  •
+                </AppText>
+                <AppText
+                  variant="label"
+                  style={{ color: colors.star, fontSize: 11 }}
+                >
+                  {`★ ${branch.rating}`}
+                </AppText>
+              </View>
               <AppText variant="caption" style={{ color: colors.onGlassMuted }}>
                 {branch.area}
               </AppText>
             </AppImage>
 
-            <View style={styles.galleryRow}>
-              {branch.gallery.map((g, i) => (
-                <AppImage
-                  key={`${g.title}-${i}`}
-                  source={
-                    SALON_COVERS[
-                      (typeof g.coverIndex === 'number' ? g.coverIndex : i + 1) %
-                        SALON_COVERS.length
-                    ]
-                  }
-                  scrim="strong"
-                  borderRadius={radius.md}
-                  style={styles.galleryTile}
-                >
-                  <AppText
-                    variant="label"
-                    style={{ color: colors.onInk, fontSize: 10 }}
+            {branch.gallery.length > 0 ? (
+              <View style={styles.galleryRow}>
+                {branch.gallery.map((g, i) => (
+                  <AppImage
+                    key={`${g.title}-${i}`}
+                    source={
+                      SALON_COVERS[
+                        (typeof g.coverIndex === 'number' ? g.coverIndex : i + 1) %
+                          SALON_COVERS.length
+                      ]
+                    }
+                    scrim="strong"
+                    borderRadius={radius.md}
+                    style={styles.galleryTile}
                   >
-                    {g.title}
-                  </AppText>
-                </AppImage>
-              ))}
-            </View>
+                    <AppText
+                      variant="label"
+                      style={{ color: colors.onInk, fontSize: 10 }}
+                    >
+                      {g.title}
+                    </AppText>
+                  </AppImage>
+                ))}
+              </View>
+            ) : null}
           </View>
 
           {/* About This Branch */}
@@ -2629,7 +3240,11 @@ function FullScreenSalonPortfolioModal() {
                 ]}
               >
                 <View style={[styles.rowGapSm, styles.flex]}>
-                  <ServiceThumbBox tone={s.tone} label={s.imgLabel} size={40} />
+                  <ServiceIconTile
+                    categoryId={s.categoryId}
+                    iconName={s.icon}
+                    size={40}
+                  />
                   <View style={styles.flex}>
                     <AppText
                       variant="bodyBold"
@@ -2684,7 +3299,16 @@ function FullScreenSalonPortfolioModal() {
                   </View>
                 </View>
                 <Pressable
-                  onPress={() => toggleBarberFav(b.id)}
+                  onPress={() => {
+                    haptics.light();
+                    const added = toggleBarberFav(b.id);
+                    showToast({
+                      title: added
+                        ? t('ui.toast.addedFav')
+                        : t('ui.toast.removedFav'),
+                      tone: 'success',
+                    });
+                  }}
                   style={[
                     styles.iconSquareBtn,
                     {
@@ -2705,50 +3329,51 @@ function FullScreenSalonPortfolioModal() {
           </View>
 
           {/* Other Related Branches */}
-          <View
-            style={[
-              styles.cardBox,
-              { backgroundColor: colors.surface, borderColor: colors.border },
-            ]}
-          >
-            <AppText variant="bodyBold" style={{ fontSize: 13 }}>
-              {t('ui.portfolio.otherBranches', { group: branch.groupName })}
-            </AppText>
-            {otherBranches.map((ob) => (
-              <Pressable
-                key={ob.id}
-                onPress={() => {
-                  closeFullScreenSalonPortfolio();
-                  openFullScreenSalonBooking(ob.id);
-                }}
-                style={[
-                  styles.nestedItemRow,
-                  {
-                    backgroundColor: colors.surface,
-                    borderColor: colors.border,
-                  },
-                ]}
-              >
-                <View style={styles.flex}>
-                  <View style={styles.rowGapSm}>
-                    <AppText variant="bodyBold" style={{ fontSize: 12 }}>
-                      {ob.name}
-                    </AppText>
-                    <AudienceBadge audience={ob.audience} />
+          {otherBranches.length > 0 ? (
+            <View
+              style={[
+                styles.cardBox,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}
+            >
+              <AppText variant="bodyBold" style={{ fontSize: 13 }}>
+                {t('ui.portfolio.otherBranches', { group: branch.groupName })}
+              </AppText>
+              {otherBranches.map((ob) => (
+                <Pressable
+                  key={ob.id}
+                  onPress={() => {
+                    haptics.light();
+                    openFullScreenSalonBooking(ob.id);
+                  }}
+                  style={[
+                    styles.nestedItemRow,
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                >
+                  <View style={styles.flex}>
+                    <View style={styles.rowGapSm}>
+                      <AppText variant="bodyBold" style={{ fontSize: 12 }}>
+                        {ob.name}
+                      </AppText>
+                      <AudienceBadge audience={ob.audience} />
+                    </View>
+                    <AppText variant="caption">{ob.area}</AppText>
                   </View>
-                  <AppText variant="caption">{ob.area}</AppText>
-                </View>
-                <Ionicons
-                  name="chevron-forward"
-                  size={16}
-                  color={colors.textMuted}
-                />
-              </Pressable>
-            ))}
-          </View>
+                  <Ionicons
+                    name="chevron-forward"
+                    size={16}
+                    color={colors.textMuted}
+                  />
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
         </ScrollView>
       </View>
-    </Modal>
   );
 }
 
@@ -3151,5 +3776,113 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  locationBar: {
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm + 2,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  locIconBox: {
+    width: 34,
+    height: 34,
+    borderRadius: radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  locMiniBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  locChangeBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: radius.md,
+    borderWidth: 1,
+  },
+  rowEnd: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+  },
+  distanceInline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    marginLeft: spacing.sm,
+  },
+  salonCardBody: {
+    paddingHorizontal: spacing.md + 2,
+    paddingVertical: spacing.sm + 4,
+    gap: spacing.sm,
+  },
+  salonMetaLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  suggestedBox: {
+    borderRadius: radius.md,
+    borderWidth: 1,
+    padding: spacing.sm + 2,
+    gap: spacing.sm,
+  },
+  heroNameLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    alignSelf: 'flex-start',
+  },
+  heroMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  fixedCatRow: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+  },
+  fixedCatBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  slotWarnRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    marginTop: 2,
+  },
+  warningBannerBox: {
+    borderRadius: radius.md,
+    borderWidth: 1,
+    padding: spacing.sm + 2,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.sm,
+  },
+  approvalInfoRow: {
+    borderRadius: radius.md,
+    borderWidth: 1,
+    padding: spacing.sm + 2,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
   },
 });

@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Modal,
   Pressable,
@@ -20,9 +20,14 @@ import {
   useMockAppStore,
   type AppRole,
   type AudienceType,
+  type CommissionType,
   type DateFilterKey,
+  type FixedCategoryId,
   type GalleryItem,
+  type MasterService,
   type PaymentMethod,
+  type SalonBooking,
+  type ServiceCategory,
   type StaffMemberRole,
 } from '../../store/mockAppStore';
 import { useSettingsStore, type ThemePreference } from '../../store/settingsStore';
@@ -30,16 +35,41 @@ import { useTheme } from '../../theme/ThemeProvider';
 import {
   AppImage,
   BottomSheet,
+  LocationMapPicker,
   SALON_COVERS,
+  ServiceIconTile,
   SkeletonCard,
+  StatusDotLabel,
   haptics,
   radius,
   spacing,
   useToast,
 } from '../../ui';
 import { ChairDeskSkeleton, DashboardSkeleton } from '../../ui/InteractiveSkeletons';
+import {
+  evaluateStaffRequestImpact,
+  formatMinutesToTimeSlot,
+  generateDaySlotMinutes,
+  getLocalTodayIso,
+  checkBarberIntervalFit,
+} from '../../utils/bookingSlots';
 import { formatCurrency } from '../../utils/format';
+import { branchOpenNow } from '../../utils/branchHours';
+import {
+  bookingMatchesDateFilter,
+  formatIsoDateReadable,
+  formatIsoDateShort,
+  getBookingIsoDate,
+  getDateFilterMeta,
+} from '../../utils/reportDates';
+import {
+  DEFAULT_SRI_LANKA_LOCATION,
+  type GeoLocation,
+} from '../../utils/location';
 import { AudienceBadge, ServiceThumbBox, getBranchCover } from './CustomerModeView';
+import { OwnerBranchAnalyticsModal } from './OwnerBranchAnalyticsModal';
+import { OwnerDashboardCards } from './OwnerDashboardCards';
+import { OwnerExpensesModal } from './OwnerExpensesModal';
 
 interface BranchPickerConfig {
   visible: boolean;
@@ -57,6 +87,140 @@ interface DeleteConfirmConfig {
   itemDetails: string;
   warningText: string;
   onConfirm: () => void;
+}
+
+const MONTH_FULL_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+
+export const SALON_DAY_SLOTS = [
+  '9:00 AM',
+  '9:30 AM',
+  '10:00 AM',
+  '10:30 AM',
+  '11:00 AM',
+  '11:30 AM',
+  '12:00 PM',
+  '12:30 PM',
+  '1:00 PM',
+  '1:30 PM',
+  '2:00 PM',
+  '2:30 PM',
+  '3:00 PM',
+  '3:30 PM',
+  '4:00 PM',
+  '4:30 PM',
+  '5:00 PM',
+  '5:30 PM',
+  '6:00 PM',
+  '6:30 PM',
+  '7:00 PM',
+  '7:30 PM',
+];
+
+export function parseSlotToMins(slot: string): number {
+  const trimmed = (slot || '').trim();
+  if (!trimmed || trimmed.toLowerCase() === 'walk-in') {
+    return 16 * 60; // default 4:00 PM for walk-in
+  }
+  const m = trimmed.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+  if (!m) return 16 * 60;
+  let h = parseInt(m[1]!, 10);
+  const mins = parseInt(m[2]!, 10);
+  const ampm = m[3]!.toUpperCase();
+  if (ampm === 'PM' && h < 12) h += 12;
+  if (ampm === 'AM' && h === 12) h = 0;
+  return h * 60 + mins;
+}
+
+export function minsToSlotStr(totalMins: number): string {
+  const h24 = Math.floor(totalMins / 60) % 24;
+  const m = totalMins % 60;
+  const ampm = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h12}:${String(m).padStart(2, '0')} ${ampm}`;
+}
+
+export function evaluateSlotForBarber(params: {
+  slotStr: string;
+  neededDuration: number;
+  barberId: string;
+  isoDate: string;
+  excludeBookingId: string;
+  bookings: SalonBooking[];
+}): {
+  available: boolean;
+  startMins: number;
+  endMins: number;
+  endTimeStr: string;
+  conflictBooking: SalonBooking | null;
+} {
+  const {
+    slotStr,
+    neededDuration,
+    barberId,
+    isoDate,
+    excludeBookingId,
+    bookings,
+  } = params;
+  const startMins = parseSlotToMins(slotStr);
+  const duration = Math.max(neededDuration || 30, 15);
+  const endMins = startMins + duration;
+  const endTimeStr = minsToSlotStr(endMins);
+
+  const otherActive = bookings.filter(
+    (b) =>
+      b.id !== excludeBookingId &&
+      b.barberId === barberId &&
+      getBookingIsoDate(b) === isoDate &&
+      (b.status === 'APPROVED' || b.status === 'IN_CHAIR'),
+  );
+
+  for (const ob of otherActive) {
+    const obStart = parseSlotToMins(ob.timeSlot);
+    const obEnd = obStart + Math.max(ob.duration || 30, 15);
+    if (startMins < obEnd && endMins > obStart) {
+      return {
+        available: false,
+        startMins,
+        endMins,
+        endTimeStr,
+        conflictBooking: ob,
+      };
+    }
+  }
+
+  // Closing time check (8:30 PM = 1230 mins)
+  if (endMins > 20 * 60 + 30) {
+    return {
+      available: false,
+      startMins,
+      endMins,
+      endTimeStr,
+      conflictBooking: null,
+    };
+  }
+
+  return {
+    available: true,
+    startMins,
+    endMins,
+    endTimeStr,
+    conflictBooking: null,
+  };
+}
+
+export function matchesScheduleDayKey(
+  b: SalonBooking,
+  dayKey: string,
+): boolean {
+  const todayIso = getLocalTodayIso();
+  const iso = getBookingIsoDate(b);
+  if (dayKey === 'ALL_UPCOMING') {
+    return iso > todayIso;
+  }
+  return iso === dayKey;
 }
 
 export function StaffWorkspacesView() {
@@ -91,29 +255,40 @@ export function StaffWorkspacesView() {
 
   const openOwnerBranchDetail = useMockAppStore((s) => s.openOwnerBranchDetail);
   const setBranchAudience = useMockAppStore((s) => s.setBranchAudience);
-  const toggleBranchOpenToday = useMockAppStore((s) => s.toggleBranchOpenToday);
+  const setBranchOpenStatus = useMockAppStore((s) => s.setBranchOpenStatus);
   const toggleBranchService = useMockAppStore((s) => s.toggleBranchService);
   const toggleBranchBarber = useMockAppStore((s) => s.toggleBranchBarber);
   const createBranch = useMockAppStore((s) => s.createBranch);
   const removeBranch = useMockAppStore((s) => s.removeBranch);
-  const addCategory = useMockAppStore((s) => s.addCategory);
-  const updateCategory = useMockAppStore((s) => s.updateCategory);
-  const removeCategory = useMockAppStore((s) => s.removeCategory);
   const addMasterService = useMockAppStore((s) => s.addMasterService);
   const updateMasterService = useMockAppStore((s) => s.updateMasterService);
   const removeMasterService = useMockAppStore((s) => s.removeMasterService);
   const registeredUsers = useMockAppStore((s) => s.registeredUsers);
   const addStaffMemberByIdentifier = useMockAppStore((s) => s.addStaffMemberByIdentifier);
   const updateStaffMember = useMockAppStore((s) => s.updateStaffMember);
+  const updateStaffCommission = useMockAppStore((s) => s.updateStaffCommission);
   const removeStaffMember = useMockAppStore((s) => s.removeStaffMember);
   const simulateAcceptInvite = useMockAppStore((s) => s.simulateAcceptInvite);
   const assignStaffBranch = useMockAppStore((s) => s.assignStaffBranch);
   const seatBooking = useMockAppStore((s) => s.seatBooking);
+  const approveBookingRequest = useMockAppStore((s) => s.approveBookingRequest);
+  const suggestBookingTime = useMockAppStore((s) => s.suggestBookingTime);
+  const rejectBookingRequest = useMockAppStore((s) => s.rejectBookingRequest);
+  const toggleBookingNoShowFlag = useMockAppStore(
+    (s) => s.toggleBookingNoShowFlag,
+  );
+  const confirmEndOfDayNoShows = useMockAppStore(
+    (s) => s.confirmEndOfDayNoShows,
+  );
   const addWalkInBooking = useMockAppStore((s) => s.addWalkInBooking);
   const updateQueueBooking = useMockAppStore((s) => s.updateQueueBooking);
   const removeQueueBooking = useMockAppStore((s) => s.removeQueueBooking);
   const completeBookingWork = useMockAppStore((s) => s.completeBookingWork);
   const signOutToAuth = useMockAppStore((s) => s.signOutToAuth);
+  const currentUser = useMockAppStore((s) => s.currentUser);
+  const updateCurrentUser = useMockAppStore((s) => s.updateCurrentUser);
+  const enableOwnerBarber = useMockAppStore((s) => s.enableOwnerBarber);
+  const switchRole = useMockAppStore((s) => s.switchRole);
 
   const language = useSettingsStore((s) => s.language) ?? 'en';
   const setLanguage = useSettingsStore((s) => s.setLanguage);
@@ -132,6 +307,19 @@ export function StaffWorkspacesView() {
   const [dateSheetOpen, setDateSheetOpen] = useState(false);
   const [assignServicesBranchId, setAssignServicesBranchId] = useState<string | null>(null);
   const [assignBarbersBranchId, setAssignBarbersBranchId] = useState<string | null>(null);
+  const [analyticsBranchId, setAnalyticsBranchId] = useState<string | null>(null);
+  const [editProfileOpen, setEditProfileOpen] = useState(false);
+  const [profileName, setProfileName] = useState('');
+  const [profilePhone, setProfilePhone] = useState('');
+  const [profileBusinessName, setProfileBusinessName] = useState('');
+  const [expensesBranchId, setExpensesBranchId] = useState<string | null>(null);
+  const [barberBranchPickerOpen, setBarberBranchPickerOpen] = useState(false);
+
+  useEffect(() => {
+    if (role === 'owner' && ownerTab === 'dashboard' && branches.length === 1) {
+      setAnalyticsBranchId(branches[0]?.id ?? null);
+    }
+  }, [role, ownerTab, branches.length]);
 
   // Add Staff Sheet state (Identifier lookup: Phone, Email, or Username)
   const [addStaffOpen, setAddStaffOpen] = useState(false);
@@ -140,26 +328,38 @@ export function StaffWorkspacesView() {
   const [stRole, setStRole] = useState<StaffMemberRole>('BARBER');
   const [stSpecialty, setStSpecialty] = useState('');
   const [stHasPhone, setStHasPhone] = useState(true);
+  const [stCommissionType, setStCommissionType] = useState<CommissionType>('PERCENT');
+  const [stCommissionValue, setStCommissionValue] = useState('40');
 
   const matchedStaffUser = findMatchingRegisteredUser(registeredUsers, stIdentifier);
   const stIdKind = detectIdentifierKind(stIdentifier);
 
-  // Create Branch Sheet state
+  // Create Branch Sheet state (with exact map location!)
   const [newBranchOpen, setNewBranchOpen] = useState(false);
   const [nbName, setNbName] = useState('');
   const [nbArea, setNbArea] = useState('');
+  const [nbLocation, setNbLocation] = useState<GeoLocation | null>(null);
+  const [nbMapPickerOpen, setNbMapPickerOpen] = useState(false);
   const [nbDesc, setNbDesc] = useState('');
   const [nbAud, setNbAud] = useState<AudienceType>('BOTH');
 
-  // Catalog form sheets, category filter & edit states
+  // Booking Request Approval & Suggest-Another-Time Sheet states
+  const [requestBarberOverrides, setRequestBarberOverrides] = useState<
+    Record<string, string>
+  >({});
+  const [suggestSheetBookingId, setSuggestSheetBookingId] = useState<
+    string | null
+  >(null);
+  const [suggestSlot, setSuggestSlot] = useState('');
+  const [suggestBarberId, setSuggestBarberId] = useState('');
+  const [suggestNote, setSuggestNote] = useState('');
+
+  // Catalog form sheets & fixed 3-tier category filter states
   const [catalogFilterCatId, setCatalogFilterCatId] = useState<string>('ALL');
-  const [addCategorySheetOpen, setAddCategorySheetOpen] = useState(false);
-  const [editingCatId, setEditingCatId] = useState<string | null>(null);
   const [addServiceSheetOpen, setAddServiceSheetOpen] = useState(false);
   const [editingSrvId, setEditingSrvId] = useState<string | null>(null);
-  const [newCatName, setNewCatName] = useState('');
   const [newSrvName, setNewSrvName] = useState('');
-  const [newSrvCatId, setNewSrvCatId] = useState('cat-1');
+  const [newSrvCatId, setNewSrvCatId] = useState<FixedCategoryId>('cat-standard');
   const [newSrvPrice, setNewSrvPrice] = useState('');
   const [newSrvDur, setNewSrvDur] = useState('');
 
@@ -170,13 +370,27 @@ export function StaffWorkspacesView() {
   const [editStSpecialty, setEditStSpecialty] = useState('');
   const [editStPhone, setEditStPhone] = useState('');
   const [editStHasPhone, setEditStHasPhone] = useState(true);
+  const [editStCommissionType, setEditStCommissionType] = useState<CommissionType>('PERCENT');
+  const [editStCommissionValue, setEditStCommissionValue] = useState('40');
 
-  // Edit Queue / Walk-In Booking Sheet state
+  // Edit Queue / Walk-In Booking Sheet state (supports multiple services)
   const [editingBookingId, setEditingBookingId] = useState<string | null>(null);
   const [editBkName, setEditBkName] = useState('');
   const [editBkBarberId, setEditBkBarberId] = useState('');
-  const [editBkServiceId, setEditBkServiceId] = useState('');
+  const [editBkServiceIds, setEditBkServiceIds] = useState<string[]>(['srv-1']);
   const [editBkTimeSlot, setEditBkTimeSlot] = useState('');
+
+  // Schedule Day Filter (always anchored to real local today!)
+  const todayIso = getLocalTodayIso();
+  const [scheduleDayKey, setScheduleDayKey] = useState<string>(todayIso);
+  const isTodaySchedule = scheduleDayKey === todayIso;
+
+  const scheduleDayTabs = [
+    { key: todayIso, label: t('ui.schedule.todayTab') },
+  ];
+  const activeScheduleDayLabel =
+    scheduleDayTabs.find((d) => d.key === scheduleDayKey)?.label ??
+    t('ui.schedule.todayTab');
 
   // Universal Delete Confirmation Bottom Sheet state
   const [deleteConfirm, setDeleteConfirm] = useState<DeleteConfirmConfig>({
@@ -196,18 +410,17 @@ export function StaffWorkspacesView() {
     });
   };
 
-  const openAddCategorySheet = () => {
+  const openSuggestTimeSheet = (req: SalonBooking, targetBarberId: string) => {
     haptics.light();
-    setEditingCatId(null);
-    setNewCatName('');
-    setAddCategorySheetOpen(true);
-  };
-
-  const openEditCategorySheet = (catId: string, currentName: string) => {
-    haptics.light();
-    setEditingCatId(catId);
-    setNewCatName(currentName);
-    setAddCategorySheetOpen(true);
+    const impact = evaluateStaffRequestImpact({
+      request: req,
+      targetBarberId,
+      bookings,
+    });
+    setSuggestSheetBookingId(req.id);
+    setSuggestBarberId(targetBarberId);
+    setSuggestSlot(impact.suggestedNextFreeSlot ?? req.timeSlot);
+    setSuggestNote('');
   };
 
   const openAddServiceSheet = () => {
@@ -215,9 +428,9 @@ export function StaffWorkspacesView() {
     setEditingSrvId(null);
     setNewSrvName('');
     setNewSrvCatId(
-      catalogFilterCatId !== 'ALL'
+      catalogFilterCatId === 'cat-special' || catalogFilterCatId === 'cat-package'
         ? catalogFilterCatId
-        : (categories[0]?.id ?? 'cat-1'),
+        : 'cat-standard',
     );
     setNewSrvPrice('');
     setNewSrvDur('');
@@ -246,29 +459,53 @@ export function StaffWorkspacesView() {
     setEditStSpecialty(st.specialty);
     setEditStPhone(st.phone || st.email || '');
     setEditStHasPhone(st.hasSmartphone);
+    setEditStCommissionType(st.commissionType);
+    setEditStCommissionValue(String(st.commissionValue));
   };
 
   const openEditBookingSheet = (bookingId: string) => {
     const bk = bookings.find((b) => b.id === bookingId);
     if (!bk) return;
     haptics.light();
-    const matchedSrv = masterServices.find((s) =>
-      bk.serviceNames.includes(s.name),
-    );
+    const matchedIds = masterServices
+      .filter((s) => bk.serviceNames.includes(s.name))
+      .map((s) => s.id);
     setEditingBookingId(bk.id);
     setEditBkName(bk.customerName);
     setEditBkBarberId(bk.barberId);
-    setEditBkServiceId(matchedSrv?.id ?? masterServices[0]?.id ?? 'srv-1');
+    setEditBkServiceIds(
+      matchedIds.length > 0
+        ? matchedIds
+        : [masterServices[0]?.id ?? 'srv-1'],
+    );
     setEditBkTimeSlot(bk.timeSlot);
   };
 
-  // Walk-In Sheet state
+  const toggleEditBookingService = (serviceId: string) => {
+    haptics.selection();
+    setEditBkServiceIds((prev) =>
+      prev.includes(serviceId)
+        ? prev.filter((id) => id !== serviceId)
+        : [...prev, serviceId],
+    );
+  };
+
+  // Walk-In Sheet state (supports multiple services)
   const [walkInOpen, setWalkInOpen] = useState(false);
   const [wiRoleContext, setWiRoleContext] = useState<AppRole>('owner');
   const [wiBranchId, setWiBranchId] = useState('br-1');
   const [wiBarberId, setWiBarberId] = useState('st-1');
-  const [wiServiceId, setWiServiceId] = useState('srv-1');
+  const [wiServiceIds, setWiServiceIds] = useState<string[]>(['srv-1']);
   const [wiCustName, setWiCustName] = useState('');
+
+  const toggleWalkInService = (serviceId: string) => {
+    haptics.selection();
+    setWiServiceIds((prev) =>
+      prev.includes(serviceId)
+        ? prev.filter((id) => id !== serviceId)
+        : [...prev, serviceId],
+    );
+  };
 
   // Complete Work Sheet state (NO tip field!)
   const [completeBookingId, setCompleteBookingId] = useState<string | null>(null);
@@ -313,7 +550,7 @@ export function StaffWorkspacesView() {
     setWiRoleContext(ctxRole);
     setWiBranchId(br.id);
     setWiBarberId(defaultBarberId ?? brBarbers[0]?.id ?? 'st-1');
-    setWiServiceId(brServices[0]?.id ?? 'srv-1');
+    setWiServiceIds([brServices[0]?.id ?? 'srv-1']);
     setWiCustName('');
     setWalkInOpen(true);
   };
@@ -335,28 +572,13 @@ export function StaffWorkspacesView() {
   const dashBranchLabel = dashBranchObj
     ? dashBranchObj.name.replace('Velvet Blade — ', '')
     : t('ui.owner.allBranches');
-  const dashDateLabel =
-    ownerDashDateKey === 'TODAY'
-      ? t('ui.owner.date.today')
-      : ownerDashDateKey === 'YESTERDAY'
-        ? t('ui.owner.date.yesterday')
-        : ownerDashDateKey === 'WEEK'
-          ? t('ui.owner.date.week')
-          : t('ui.owner.date.month');
+  const dashDateMeta = getDateFilterMeta(ownerDashDateKey, t);
+  const dashDateLabel = dashDateMeta.titleLabel;
 
   const matchingBookings = bookings.filter((b) => {
     const matchBranch =
       ownerDashBranchId === 'ALL' || b.branchId === ownerDashBranchId;
-    const matchDate =
-      ownerDashDateKey === 'MONTH'
-        ? true
-        : ownerDashDateKey === 'WEEK'
-          ? b.dateKey === 'TODAY' ||
-            b.dateKey === 'YESTERDAY' ||
-            b.dateKey === 'WEEK'
-          : ownerDashDateKey === 'YESTERDAY'
-            ? b.dateKey === 'YESTERDAY'
-            : b.dateKey === 'TODAY';
+    const matchDate = bookingMatchesDateFilter(b, ownerDashDateKey, t);
     return matchBranch && matchDate && b.status !== 'CANCELLED';
   });
 
@@ -401,20 +623,467 @@ export function StaffWorkspacesView() {
       );
     }
 
+    const branchFlaggedNoShows = bookings.filter(
+      (b) =>
+        b.branchId === branchId &&
+        getBookingIsoDate(b) === todayIso &&
+        b.status === 'APPROVED' &&
+        Boolean(b.noShowFlagged),
+    );
+
+    const branchPendingRequests = bookings.filter(
+      (b) =>
+        b.branchId === branchId &&
+        b.dateKey === 'TODAY' &&
+        (b.status === 'PENDING' || b.status === 'SUGGESTED'),
+    );
+
+    const branchScheduledForDay = bookings.filter(
+      (b) =>
+        b.branchId === branchId &&
+        b.status === 'APPROVED' &&
+        matchesScheduleDayKey(b, scheduleDayKey),
+    );
+    const branchDayExpectedRevenue = branchScheduledForDay.reduce(
+      (sum, b) => sum + b.amount,
+      0,
+    );
+    const occupiedChairs = branchBarbers.filter((barber) =>
+      bookings.some((booking) => booking.branchId === branchId && booking.barberId === barber.id && booking.status === 'IN_CHAIR'),
+    ).length;
+
     return (
       <View style={styles.subStack}>
+        <View style={[styles.floorStatusCard, { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1 }]}>
+          <View style={styles.rowGapSm}>
+            <Ionicons name="people-outline" size={20} color={colors.textSecondary} />
+            <AppText variant="heading3">{t('ui.desk.activeChairs')}</AppText>
+          </View>
+          <View style={styles.grid2}>
+            <View style={[styles.floorStatusMetric, { backgroundColor: colors.surfaceMuted }]}>
+              <AppText variant="heading2">{occupiedChairs}</AppText>
+              <AppText variant="caption">{t('ui.desk.chairsBusy', { count: occupiedChairs })}</AppText>
+            </View>
+            <View style={[styles.floorStatusMetric, { backgroundColor: colors.surfaceMuted }]}>
+              <AppText variant="heading2">{branchBarbers.length - occupiedChairs}</AppText>
+              <AppText variant="caption">{t('ui.desk.chairsReady', { count: branchBarbers.length - occupiedChairs })}</AppText>
+            </View>
+          </View>
+        </View>
+        {/* Incoming Booking Requests (Approval Queue for Receptionist / Desk) */}
+        {branchPendingRequests.length > 0 ? (
+          <View style={styles.subStack}>
+            <View style={styles.rowBetween}>
+              <AppText variant="label" style={{ color: colors.warning }}>
+                {t('ui.approval.pendingRequestsHeader', {
+                  count: branchPendingRequests.length,
+                })}
+              </AppText>
+              <StatusDotLabel
+                label={t('ui.approval.approvalRequiredTag')}
+                tone="warning"
+                size="xs"
+              />
+            </View>
+
+            {branchPendingRequests.map((req) => {
+              const chosenBarberId =
+                requestBarberOverrides[req.id] ??
+                req.barberId ??
+                branchBarbers[0]?.id ??
+                '';
+              const chosenBarber = staff.find((s) => s.id === chosenBarberId);
+              const impact = evaluateStaffRequestImpact({
+                request: req,
+                targetBarberId: chosenBarberId,
+                bookings,
+              });
+              const isSuggested = req.status === 'SUGGESTED';
+
+              return (
+                <View
+                  key={req.id}
+                  style={[
+                    styles.cardBox,
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor: isSuggested
+                        ? colors.infoBorder
+                        : impact.state === 'CONFLICT'
+                          ? colors.dangerBorder
+                          : colors.warningBorder,
+                      borderWidth: 1.5,
+                    },
+                  ]}
+                >
+                  <View style={styles.rowBetween}>
+                    <View style={[styles.rowGapSm, styles.flex]}>
+                      <AppText
+                        variant="label"
+                        style={{ color: colors.primary, fontSize: 12 }}
+                      >
+                        {req.timeSlot}
+                      </AppText>
+                      <AppText
+                        variant="bodyBold"
+                        style={{ fontSize: 13 }}
+                        numberOfLines={1}
+                      >
+                        {req.customerName}
+                      </AppText>
+                    </View>
+                    <StatusDotLabel
+                      label={
+                        isSuggested
+                          ? t('ui.approval.awaitingCustomerTag')
+                          : req.requestedBarberId === 'ANY'
+                            ? t('ui.approval.anyBarberReqTag')
+                            : t('ui.approval.statusPending')
+                      }
+                      tone={isSuggested ? 'info' : 'warning'}
+                      size="xs"
+                    />
+                  </View>
+
+                  <AppText variant="caption">
+                    {`${req.serviceNames.join(' + ')} • ${req.duration}m • ${formatCurrency(req.amount)}`}
+                  </AppText>
+
+                  {/* Barber selector for Receptionist when request is ANY or unassigned */}
+                  {!isSuggested && branchBarbers.length > 0 ? (
+                    <View style={{ gap: 4 }}>
+                      <AppText
+                        variant="caption"
+                        style={{ color: colors.textMuted, fontSize: 10 }}
+                      >
+                        {t('ui.approval.assignBarberLabel')}
+                      </AppText>
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        contentContainerStyle={styles.horizontalPills}
+                      >
+                        {branchBarbers.map((bar) => {
+                          const active = chosenBarberId === bar.id;
+                          return (
+                            <Pressable
+                              key={bar.id}
+                              onPress={() => {
+                                haptics.selection();
+                                setRequestBarberOverrides((prev) => ({
+                                  ...prev,
+                                  [req.id]: bar.id,
+                                }));
+                              }}
+                              style={[
+                                styles.filterPill,
+                                {
+                                  backgroundColor: active
+                                    ? colors.primary
+                                    : colors.inputBackground,
+                                  borderColor: active
+                                    ? colors.primary
+                                    : colors.border,
+                                },
+                              ]}
+                            >
+                              <AppText
+                                variant="label"
+                                style={{
+                                  color: active
+                                    ? colors.onPrimary
+                                    : colors.textSecondary,
+                                  fontSize: 11,
+                                }}
+                              >
+                                {bar.name}
+                              </AppText>
+                            </Pressable>
+                          );
+                        })}
+                      </ScrollView>
+                    </View>
+                  ) : null}
+
+                  {/* Schedule Conflict / Tight Gap Live Check */}
+                  {isSuggested && req.suggestedTimeSlot ? (
+                    <AppText
+                      variant="caption"
+                      style={{ color: colors.info, fontSize: 11 }}
+                    >
+                      {t('ui.approval.suggestedWaitingCustomer', {
+                        slot: req.suggestedTimeSlot,
+                      })}
+                    </AppText>
+                  ) : impact.state === 'FREE' ? (
+                    <StatusDotLabel
+                      label={t('ui.approval.slotFreeReady', {
+                        barber: chosenBarber?.name ?? t('term.barber'),
+                      })}
+                      tone="success"
+                      size="xs"
+                    />
+                  ) : impact.state === 'TIGHT_GAP' ? (
+                    <View
+                      style={[
+                        styles.infoBanner,
+                        {
+                          backgroundColor: colors.warningLight,
+                          borderColor: colors.warningBorder,
+                        },
+                      ]}
+                    >
+                      <Ionicons
+                        name="alert-circle-outline"
+                        size={15}
+                        color={colors.warning}
+                      />
+                      <AppText
+                        variant="caption"
+                        style={{ color: colors.warning, flex: 1, fontSize: 11 }}
+                      >
+                        {t('ui.approval.tightGapStaffWarn', {
+                          customer: impact.affectedCustomerName ?? '',
+                          slot: impact.affectedTimeSlot ?? '',
+                          mins: impact.shiftMinutes ?? 10,
+                        })}
+                      </AppText>
+                    </View>
+                  ) : (
+                    <View
+                      style={[
+                        styles.infoBanner,
+                        {
+                          backgroundColor: colors.dangerLight,
+                          borderColor: colors.dangerBorder,
+                        },
+                      ]}
+                    >
+                      <Ionicons
+                        name="warning-outline"
+                        size={15}
+                        color={colors.danger}
+                      />
+                      <AppText
+                        variant="caption"
+                        style={{ color: colors.danger, flex: 1, fontSize: 11 }}
+                      >
+                        {t('ui.approval.conflictStaffWarn', {
+                          customer: impact.affectedCustomerName ?? '',
+                          slot: impact.affectedTimeSlot ?? '',
+                        })}
+                      </AppText>
+                    </View>
+                  )}
+
+                  {/* Staff Decision Buttons: Accept / Suggest Time / Reject */}
+                  {!isSuggested ? (
+                    <View style={styles.approvalBtnRow}>
+                      <Pressable
+                        onPress={() => {
+                          haptics.success();
+                          const res = approveBookingRequest(
+                            req.id,
+                            chosenBarberId,
+                          );
+                          showToast({
+                            title: res.shiftedCustomerName
+                              ? t('ui.approval.approvedWithShiftToast', {
+                                  customer: res.customerName,
+                                  shifted: res.shiftedCustomerName,
+                                  newSlot: res.shiftedToSlot ?? '',
+                                })
+                              : t('ui.approval.approvedToast', {
+                                  customer: res.customerName,
+                                }),
+                            tone: 'success',
+                          });
+                        }}
+                        style={[
+                          styles.approvalActionBtn,
+                          { backgroundColor: colors.success },
+                        ]}
+                      >
+                        <Ionicons
+                          name="checkmark"
+                          size={14}
+                          color={colors.onPrimary}
+                        />
+                        <AppText
+                          variant="label"
+                          style={{ color: colors.onPrimary, fontSize: 11 }}
+                        >
+                          {t('ui.approval.acceptBtn')}
+                        </AppText>
+                      </Pressable>
+
+                      <Pressable
+                        onPress={() =>
+                          openSuggestTimeSheet(req, chosenBarberId)
+                        }
+                        style={[
+                          styles.approvalActionBtn,
+                          {
+                            backgroundColor: colors.primaryLight,
+                            borderColor: colors.primaryBorder,
+                            borderWidth: 1,
+                          },
+                        ]}
+                      >
+                        <Ionicons
+                          name="time-outline"
+                          size={14}
+                          color={colors.primary}
+                        />
+                        <AppText
+                          variant="label"
+                          style={{ color: colors.primary, fontSize: 11 }}
+                        >
+                          {t('ui.approval.suggestBtn')}
+                        </AppText>
+                      </Pressable>
+
+                      <Pressable
+                        onPress={() => {
+                          haptics.medium();
+                          rejectBookingRequest(req.id);
+                          showToast({
+                            title: t('ui.approval.rejectedToast', {
+                              customer: req.customerName,
+                            }),
+                            tone: 'warning',
+                          });
+                        }}
+                        style={[
+                          styles.approvalRejectBtn,
+                          {
+                            backgroundColor: colors.surface,
+                            borderColor: colors.dangerBorder,
+                            borderWidth: 1,
+                          },
+                        ]}
+                      >
+                        <Ionicons
+                          name="close"
+                          size={14}
+                          color={colors.danger}
+                        />
+                        <AppText
+                          variant="label"
+                          style={{ color: colors.danger, fontSize: 11 }}
+                        >
+                          {t('ui.approval.rejectBtn')}
+                        </AppText>
+                      </Pressable>
+                    </View>
+                  ) : null}
+                </View>
+              );
+            })}
+          </View>
+        ) : null}
+
+        {/* Today Schedule Summary Header */}
+        <View
+          style={[
+            styles.cardBox,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.border,
+              paddingVertical: spacing.sm + 2,
+            },
+          ]}
+        >
+          <View style={styles.rowBetween}>
+            <View style={styles.rowGapSm}>
+              <Ionicons
+                name="calendar-outline"
+                size={15}
+                color={colors.primary}
+              />
+              <AppText variant="bodyBold" style={{ fontSize: 12 }}>
+                {t('ui.schedule.todayTab')}
+              </AppText>
+            </View>
+            <StatusDotLabel
+              label={`${branchScheduledForDay.length} ${t('ui.approval.approvedBookingsLabel')}`}
+              tone="primary"
+              size="xs"
+            />
+          </View>
+        </View>
+
+        {/* End-of-Day Pending No-Show Banner (if any bookings in this branch are flagged today) */}
+        {isTodaySchedule && branchFlaggedNoShows.length > 0 ? (
+          <View
+            style={[
+              styles.cardBox,
+              {
+                backgroundColor: colors.warningLight,
+                borderColor: colors.warningBorder,
+              },
+            ]}
+          >
+            <View style={styles.rowGapSm}>
+              <Ionicons
+                name="time-outline"
+                size={18}
+                color={colors.warning}
+              />
+              <AppText
+                variant="bodyBold"
+                style={{ color: colors.warning, fontSize: 12, flex: 1 }}
+              >
+                {t('ui.noshow.eodBannerTitle', {
+                  count: branchFlaggedNoShows.length,
+                })}
+              </AppText>
+            </View>
+            <AppText
+              variant="caption"
+              style={{ color: colors.warning, fontSize: 11, lineHeight: 16 }}
+            >
+              {t('ui.noshow.eodBannerSub')}
+            </AppText>
+            <Pressable
+              onPress={() => {
+                haptics.medium();
+                const count = confirmEndOfDayNoShows(branchId);
+                showToast({
+                  title: t('ui.noshow.eodConfirmedToast', { count }),
+                  tone: 'warning',
+                });
+              }}
+              style={[
+                styles.fullActionBtn,
+                { backgroundColor: colors.warning },
+              ]}
+            >
+              <AppText
+                variant="label"
+                style={{ color: colors.onPrimary, fontSize: 11 }}
+              >
+                {t('ui.noshow.confirmEodBtn')}
+              </AppText>
+            </Pressable>
+          </View>
+        ) : null}
+
         {branchBarbers.map((barber) => {
-          const inChair = bookings.find(
-            (b) =>
-              b.branchId === branchId &&
-              b.barberId === barber.id &&
-              b.status === 'IN_CHAIR',
-          );
+          const inChair = isTodaySchedule
+            ? bookings.find(
+                (b) =>
+                  b.branchId === branchId &&
+                  b.barberId === barber.id &&
+                  b.status === 'IN_CHAIR',
+              )
+            : undefined;
           const upcoming = bookings.filter(
             (b) =>
               b.branchId === branchId &&
               b.barberId === barber.id &&
-              b.status === 'UPCOMING',
+              b.status === 'APPROVED' &&
+              matchesScheduleDayKey(b, scheduleDayKey),
           );
 
           return (
@@ -436,10 +1105,10 @@ export function StaffWorkspacesView() {
                   <View
                     style={[
                       styles.initialSquare,
-                      { backgroundColor: colors.primaryLight },
+                      { backgroundColor: colors.surfaceMuted },
                     ]}
                   >
-                    <AppText variant="bodyBold" style={{ color: colors.primary }}>
+                    <AppText variant="bodyBold">
                       {barber.name.charAt(0)}
                     </AppText>
                   </View>
@@ -506,15 +1175,15 @@ export function StaffWorkspacesView() {
                   style={[
                     styles.inChairBox,
                     {
-                      backgroundColor: colors.successLight,
-                      borderColor: colors.successBorder,
+                      backgroundColor: colors.surfaceMuted,
+                      borderColor: colors.border,
                     },
                   ]}
                 >
                   <View style={styles.rowBetween}>
                     <AppText
                       variant="label"
-                      style={{ color: colors.success, fontSize: 11 }}
+                      style={{ color: colors.textSecondary, fontSize: 11 }}
                     >
                       {t('ui.desk.servingNow', { slot: inChair.timeSlot })}
                     </AppText>
@@ -547,13 +1216,41 @@ export function StaffWorkspacesView() {
                       {inChair.serviceNames.join(' + ')}
                     </AppText>
                   </View>
+                  <View style={styles.grid2}>
+                    <Pressable
+                      onPress={() => openEditBookingSheet(inChair.id)}
+                      style={[
+                        styles.fullActionBtn,
+                        styles.rowGapSm,
+                        {
+                          backgroundColor: colors.surface,
+                          borderColor: colors.border,
+                          borderWidth: 1,
+                        },
+                      ]}
+                    >
+                      <Ionicons
+                        name="create-outline"
+                        size={14}
+                        color={colors.text}
+                      />
+                      <AppText
+                        variant="label"
+                        style={{ color: colors.text, fontSize: 11 }}
+                      >
+                        {t('ui.desk.editServicesBtn')}
+                      </AppText>
+                    </Pressable>
                   <Pressable
                     onPress={() => openCompleteWorkSheet(inChair.id)}
                     style={[
                       styles.fullActionBtn,
-                      { backgroundColor: colors.success },
+                      styles.flex,
+                      styles.rowGapSm,
+                      { backgroundColor: colors.primary },
                     ]}
                   >
+                    <Ionicons name="checkmark-circle-outline" size={15} color={colors.onPrimary} />
                     <AppText
                       variant="label"
                       style={{ color: colors.onPrimary, fontSize: 12 }}
@@ -562,45 +1259,65 @@ export function StaffWorkspacesView() {
                     </AppText>
                   </Pressable>
                 </View>
-              ) : (
-                <View
-                  style={[
-                    styles.openChairBox,
-                    {
-                      backgroundColor: colors.inputBackground,
-                      borderColor: colors.border,
-                    },
-                  ]}
-                >
-                  <AppText variant="caption">{t('ui.desk.chairOpen')}</AppText>
-                  {upcoming[0] ? (
+              </View>
+            ) : isTodaySchedule ? (
+              <View
+                style={[
+                  styles.openChairBox,
+                  {
+                    backgroundColor: colors.inputBackground,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                <View style={styles.rowGapSm}>
+                  <Ionicons name="checkmark-circle-outline" size={17} color={colors.textSecondary} />
+                  <AppText variant="bodyBold" style={{ color: colors.text, fontSize: 12 }}>
+                    {t('ui.desk.chairOpen')}
+                  </AppText>
+                </View>
+                {upcoming[0] ? (
+                  <View style={styles.nextCustomerStack}>
+                    <View style={styles.rowBetween}>
+                      <View>
+                        <AppText variant="caption" style={{ fontSize: 9 }}>{t('ui.desk.nextCustomer')}</AppText>
+                        <AppText variant="bodyBold" style={{ fontSize: 12 }}>{upcoming[0].customerName}</AppText>
+                      </View>
+                      <AppText variant="label" style={{ color: colors.primary }}>{upcoming[0].timeSlot}</AppText>
+                    </View>
                     <Pressable
                       onPress={() => {
                         haptics.medium();
                         const name = seatBooking(upcoming[0]!.id);
-                        showToast({
-                          title: t('ui.toast.startedServiceFor', { name }),
-                          tone: 'success',
-                        });
+                        showToast({ title: t('ui.toast.startedServiceFor', { name }), tone: 'success' });
                       }}
-                      style={[
-                        styles.seatNextBtn,
-                        { backgroundColor: colors.primary },
-                      ]}
+                      style={[styles.seatNextBtn, styles.rowGapSm, { backgroundColor: colors.primary }]}
                     >
-                      <AppText
-                        variant="label"
-                        style={{ color: colors.onPrimary, fontSize: 11 }}
-                      >
-                        {t('ui.desk.seatNext', {
-                          name: upcoming[0].customerName,
-                          slot: upcoming[0].timeSlot,
-                        })}
+                      <Ionicons name="play" size={13} color={colors.onPrimary} />
+                      <AppText variant="label" style={{ color: colors.onPrimary, fontSize: 11 }}>
+                        {t('ui.desk.startNext')}
                       </AppText>
                     </Pressable>
-                  ) : null}
-                </View>
-              )}
+                  </View>
+                ) : null}
+              </View>
+            ) : upcoming.length === 0 ? (
+              <View
+                style={[
+                  styles.openChairBox,
+                  {
+                    backgroundColor: colors.inputBackground,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                <AppText variant="caption">
+                  {t('ui.schedule.noBookingsOnDay', {
+                    day: activeScheduleDayLabel,
+                  })}
+                </AppText>
+              </View>
+            ) : null}
 
               {upcoming.length > 0 ? (
                 <View style={{ gap: 6, paddingTop: 2 }}>
@@ -614,85 +1331,225 @@ export function StaffWorkspacesView() {
                     <View
                       key={u.id}
                       style={[
-                        styles.upcomingRow,
-                        { backgroundColor: colors.inputBackground },
+                        styles.upcomingCardBox,
+                        {
+                          backgroundColor: u.noShowFlagged
+                            ? colors.warningLight
+                            : colors.inputBackground,
+                          borderColor: u.noShowFlagged
+                            ? colors.warningBorder
+                            : colors.border,
+                        },
                       ]}
                     >
-                      <View style={[styles.rowGapSm, styles.flex]}>
-                        <AppText
-                          variant="label"
-                          style={{ color: colors.primary, fontSize: 11 }}
-                        >
-                          {u.timeSlot}
-                        </AppText>
+                      <View style={styles.rowBetween}>
+                        <View style={[styles.rowGapSm, styles.flex]}>
+                          {!isTodaySchedule ? (
+                            <View
+                              style={[
+                                styles.tinyTag,
+                                { backgroundColor: colors.primaryLight },
+                              ]}
+                            >
+                              <AppText
+                                variant="label"
+                                style={{ color: colors.primary, fontSize: 9 }}
+                              >
+                                {formatIsoDateShort(getBookingIsoDate(u))}
+                              </AppText>
+                            </View>
+                          ) : null}
+                          <AppText
+                            variant="label"
+                            style={{ color: colors.primary, fontSize: 11 }}
+                          >
+                            {u.timeSlot}
+                          </AppText>
+                          <AppText
+                            variant="bodyBold"
+                            style={{ fontSize: 12, flex: 1 }}
+                            numberOfLines={1}
+                          >
+                            {u.customerName}
+                          </AppText>
+                          {u.noShowFlagged ? (
+                            <View
+                              style={[
+                                styles.tinyTag,
+                                {
+                                  backgroundColor: colors.warning,
+                                },
+                              ]}
+                            >
+                              <AppText
+                                variant="label"
+                                style={{ color: colors.onPrimary, fontSize: 8 }}
+                              >
+                                {t('ui.noshow.pendingBadge')}
+                              </AppText>
+                            </View>
+                          ) : null}
+                        </View>
                         <AppText
                           variant="bodyBold"
-                          style={{ fontSize: 11, flex: 1 }}
-                          numberOfLines={1}
+                          style={{ color: colors.success, fontSize: 11 }}
                         >
-                          {u.customerName}
+                          {formatCurrency(u.amount)}
                         </AppText>
                       </View>
-                      <View style={styles.rowGapSm}>
-                        {!inChair ? (
-                          <Pressable
-                            onPress={() => {
-                              haptics.medium();
-                              const name = seatBooking(u.id);
-                              showToast({
-                                title: t('ui.toast.startedServiceFor', { name }),
-                                tone: 'success',
-                              });
-                            }}
-                          >
-                            <AppText
-                              variant="label"
-                              style={{ color: colors.primary, fontSize: 11 }}
-                            >
-                              {t('ui.desk.seatBtn')}
-                            </AppText>
-                          </Pressable>
-                        ) : (
-                          <AppText variant="caption" style={{ fontSize: 10 }}>
-                            {formatCurrency(u.amount)}
-                          </AppText>
-                        )}
-                        <Pressable
-                          onPress={() => openEditBookingSheet(u.id)}
-                          style={{ padding: 3 }}
+
+                      <AppText
+                        variant="caption"
+                        style={{ color: colors.textSecondary, fontSize: 10 }}
+                        numberOfLines={2}
+                      >
+                        {`${u.serviceNames.join(' + ')} (${u.duration}m)`}
+                      </AppText>
+
+                      {u.noShowFlagged ? (
+                        <AppText
+                          variant="caption"
+                          style={{
+                            color: colors.warning,
+                            fontSize: 10,
+                            lineHeight: 14,
+                          }}
                         >
-                          <Ionicons
-                            name="create-outline"
-                            size={14}
-                            color={colors.textSecondary}
-                          />
-                        </Pressable>
-                        <Pressable
-                          onPress={() =>
-                            requestDeleteConfirm({
-                              entityTypeLabel: t('ui.delete.typeBooking'),
-                              itemName: u.customerName,
-                              itemDetails: `${u.timeSlot} • ${u.serviceNames.join(' + ')} • ${formatCurrency(u.amount)}`,
-                              warningText: t('ui.delete.warningBooking'),
-                              onConfirm: () => {
-                                removeQueueBooking(u.id);
+                          {t('ui.noshow.pendingHint')}
+                        </AppText>
+                      ) : null}
+
+                      <View style={styles.rowBetween}>
+                        <View style={styles.rowGapSm}>
+                          {isTodaySchedule && !inChair ? (
+                            <Pressable
+                              onPress={() => {
+                                haptics.medium();
+                                const name = seatBooking(u.id);
                                 showToast({
-                                  title: t('ui.toast.removedBooking', {
-                                    name: u.customerName,
+                                  title: t('ui.toast.startedServiceFor', {
+                                    name,
                                   }),
-                                  tone: 'info',
+                                  tone: 'success',
                                 });
+                              }}
+                              style={[
+                                styles.miniTypeBtn,
+                                styles.rowGapSm,
+                                {
+                                  backgroundColor: colors.primary,
+                                  borderColor: colors.primary,
+                                },
+                              ]}
+                            >
+                              <Ionicons name="play" size={11} color={colors.onPrimary} />
+                              <AppText
+                                variant="label"
+                                style={{ color: colors.onPrimary, fontSize: 10 }}
+                              >
+                                {t('ui.desk.startService')}
+                              </AppText>
+                            </Pressable>
+                          ) : null}
+
+                          {isTodaySchedule ? (
+                            <Pressable
+                              onPress={() => {
+                                haptics.selection();
+                                const res = toggleBookingNoShowFlag(u.id);
+                                showToast({
+                                  title: res.flagged
+                                    ? t('ui.noshow.markedToast', {
+                                        name: res.customerName,
+                                      })
+                                    : t('ui.noshow.restoredToast', {
+                                        name: res.customerName,
+                                      }),
+                                  tone: res.flagged ? 'warning' : 'success',
+                                });
+                              }}
+                              style={[
+                                styles.miniTypeBtn,
+                                styles.rowGapSm,
+                                {
+                                  backgroundColor: u.noShowFlagged
+                                    ? colors.surface
+                                    : colors.warningLight,
+                                  borderColor: colors.warningBorder,
+                                },
+                              ]}
+                            >
+                              <Ionicons
+                                name={
+                                  u.noShowFlagged
+                                    ? 'refresh-outline'
+                                    : 'alert-circle-outline'
+                                }
+                                size={12}
+                                color={colors.warning}
+                              />
+                              <AppText
+                                variant="label"
+                                style={{ color: colors.warning, fontSize: 10 }}
+                              >
+                                {u.noShowFlagged
+                                  ? t('ui.noshow.undoBtn')
+                                  : t('ui.noshow.markBtn')}
+                              </AppText>
+                            </Pressable>
+                          ) : null}
+                        </View>
+
+                        <View style={styles.rowGapSm}>
+                          <Pressable
+                            onPress={() => openEditBookingSheet(u.id)}
+                            style={[
+                              styles.iconActionBtn,
+                              {
+                                backgroundColor: colors.primaryLight,
+                                borderColor: colors.primaryBorder,
                               },
-                            })
-                          }
-                          style={{ padding: 3 }}
-                        >
-                          <Ionicons
-                            name="trash-outline"
-                            size={14}
-                            color={colors.danger}
-                          />
-                        </Pressable>
+                            ]}
+                          >
+                            <Ionicons
+                              name="create-outline"
+                              size={14}
+                              color={colors.primary}
+                            />
+                          </Pressable>
+                          <Pressable
+                            onPress={() =>
+                              requestDeleteConfirm({
+                                entityTypeLabel: t('ui.delete.typeBooking'),
+                                itemName: u.customerName,
+                                itemDetails: `${u.timeSlot} • ${u.serviceNames.join(' + ')} • ${formatCurrency(u.amount)}`,
+                                warningText: t('ui.delete.warningBooking'),
+                                onConfirm: () => {
+                                  removeQueueBooking(u.id);
+                                  showToast({
+                                    title: t('ui.toast.removedBooking', {
+                                      name: u.customerName,
+                                    }),
+                                    tone: 'info',
+                                  });
+                                },
+                              })
+                            }
+                            style={[
+                              styles.iconActionBtn,
+                              {
+                                backgroundColor: colors.dangerLight,
+                                borderColor: colors.dangerBorder,
+                              },
+                            ]}
+                          >
+                            <Ionicons
+                              name="trash-outline"
+                              size={14}
+                              color={colors.danger}
+                            />
+                          </Pressable>
+                        </View>
                       </View>
                     </View>
                   ))}
@@ -739,18 +1596,92 @@ export function StaffWorkspacesView() {
     (b) => b.id === loggedBarber.assignedBranchId,
   );
   const barberBookingsToday = bookings.filter(
-    (b) => b.barberId === loggedBarber.id && b.dateKey === 'TODAY',
+    (b) =>
+      b.barberId === loggedBarber.id && getBookingIsoDate(b) === todayIso,
+  );
+  const barberPendingRequests = barberBookingsToday.filter(
+    (b) =>
+      b.requestedTarget === 'BARBER' &&
+      (b.status === 'PENDING' || b.status === 'SUGGESTED'),
   );
   const barberInChair = barberBookingsToday.find(
     (b) => b.status === 'IN_CHAIR',
   );
-  const barberUpcoming = barberBookingsToday.filter(
-    (b) => b.status === 'UPCOMING',
-  );
+  const barberUpcoming = bookings
+    .filter(
+      (b) =>
+        b.barberId === loggedBarber.id &&
+        b.status === 'APPROVED' &&
+        matchesScheduleDayKey(b, scheduleDayKey),
+    )
+    .sort((a, b) => {
+      const da = getBookingIsoDate(a);
+      const db = getBookingIsoDate(b);
+      if (da !== db) return da.localeCompare(db);
+      return parseSlotToMins(a.timeSlot) - parseSlotToMins(b.timeSlot);
+    });
   const barberCompleted = barberBookingsToday.filter(
     (b) => b.status === 'COMPLETED',
   );
   const barberEarnings = barberCompleted.reduce((sum, b) => sum + b.amount, 0);
+
+  // Edit booking live availability & slot conflict evaluation
+  const editingBooking = editingBookingId
+    ? (bookings.find((b) => b.id === editingBookingId) ?? null)
+    : null;
+  const editSelectedServices = masterServices.filter((s) =>
+    editBkServiceIds.includes(s.id),
+  );
+  const editTotalDuration =
+    editSelectedServices.reduce((sum, s) => sum + s.duration, 0) ||
+    (editingBooking?.duration ?? 30);
+  const editTargetIsoDate = editingBooking
+    ? getBookingIsoDate(editingBooking)
+    : '2026-11-23';
+  const editTargetBarber =
+    staff.find((s) => s.id === editBkBarberId) ?? loggedBarber;
+  const currentSlotEval = editingBooking
+    ? evaluateSlotForBarber({
+        slotStr: editBkTimeSlot,
+        neededDuration: editTotalDuration,
+        barberId: editBkBarberId,
+        isoDate: editTargetIsoDate,
+        excludeBookingId: editingBooking.id,
+        bookings,
+      })
+    : null;
+  const candidateSlotStrings = editingBooking
+    ? Array.from(
+        new Set([
+          ...SALON_DAY_SLOTS,
+          editingBooking.timeSlot,
+          ...(editBkTimeSlot.trim() ? [editBkTimeSlot.trim()] : []),
+        ]),
+      ).sort((a, b) => parseSlotToMins(a) - parseSlotToMins(b))
+    : SALON_DAY_SLOTS;
+  const evaluatedDaySlots = editingBooking
+    ? candidateSlotStrings.map((slotStr) => ({
+        slotStr,
+        ...evaluateSlotForBarber({
+          slotStr,
+          neededDuration: editTotalDuration,
+          barberId: editBkBarberId,
+          isoDate: editTargetIsoDate,
+          excludeBookingId: editingBooking.id,
+          bookings,
+        }),
+      }))
+    : [];
+  const origStartMins = editingBooking
+    ? parseSlotToMins(editingBooking.timeSlot)
+    : 540;
+  const nextAvailableSlots = evaluatedDaySlots
+    .filter((s) => s.available && s.startMins >= origStartMins)
+    .slice(0, 6);
+  const fallbackAvailableSlots =
+    nextAvailableSlots.length > 0
+      ? nextAvailableSlots
+      : evaluatedDaySlots.filter((s) => s.available).slice(0, 6);
 
   const deskBranch =
     branches.find((b) => b.id === ownerDeskBranchId) ?? branches[0]!;
@@ -778,7 +1709,10 @@ export function StaffWorkspacesView() {
                 {t('ui.owner.tab.desk')}
               </AppText>
               <AppText variant="caption" style={{ fontSize: 11 }}>
-                {t('ui.desk.recSub')}
+                {t('ui.desk.floorSummary', {
+                  barbers: staff.filter((member) => member.role === 'BARBER' && member.assignedBranchId === deskBranch.id).length,
+                  bookings: bookings.filter((booking) => booking.branchId === deskBranch.id && getBookingIsoDate(booking) === todayIso && booking.status !== 'CANCELLED').length,
+                })}
               </AppText>
             </View>
 
@@ -787,7 +1721,7 @@ export function StaffWorkspacesView() {
               style={[
                 styles.walkInHeaderBtn,
                 {
-                  backgroundColor: colors.success,
+                  backgroundColor: colors.primary,
                   paddingVertical: 9,
                   paddingHorizontal: 14,
                 },
@@ -940,14 +1874,19 @@ export function StaffWorkspacesView() {
           ]}
         >
           <View>
-            <AppText variant="heading2">{t('ui.owner.catalogTitle')}</AppText>
+            <AppText variant="heading2">
+              {ownerCatalogSub === 'TEAM'
+                ? t('ui.owner.teamTitle')
+                : t('ui.owner.servicesTitle')}
+            </AppText>
             <AppText variant="caption" style={{ fontSize: 11 }}>
-              {t('ui.owner.catalogSub')}
+              {ownerCatalogSub === 'TEAM'
+                ? t('ui.owner.teamSub')
+                : t('ui.owner.servicesSub')}
             </AppText>
           </View>
 
-          {/* Pinned Sub-Tab Switcher (Does NOT scroll!) */}
-          <View
+          {false ? <View
             style={[styles.subTabBar, { backgroundColor: colors.surfaceMuted }]}
           >
             {(['CATALOG', 'TEAM'] as const).map((sub) => {
@@ -978,7 +1917,7 @@ export function StaffWorkspacesView() {
                 </Pressable>
               );
             })}
-          </View>
+          </View> : null}
         </View>
       ) : null}
 
@@ -1005,6 +1944,12 @@ export function StaffWorkspacesView() {
               isLoading ? (
                 <DashboardSkeleton />
               ) : (
+                <>
+                  <OwnerDashboardCards
+                    onOpenBranch={setAnalyticsBranchId}
+                    onAssignBarbers={setAssignBarbersBranchId}
+                  />
+                  {false ? (
                 <View style={styles.sectionStack}>
                   {/* Branch & Date Filter Pills (Opens Bottom Form Sheets) */}
                   <View style={styles.grid2}>
@@ -1067,11 +2012,18 @@ export function StaffWorkspacesView() {
                         >
                           {dashDateLabel}
                         </AppText>
+                        <AppText
+                          variant="caption"
+                          style={{ color: colors.primary, fontSize: 9 }}
+                          numberOfLines={1}
+                        >
+                          {dashDateMeta.rangeLabel}
+                        </AppText>
                       </View>
                       <Ionicons
                         name="calendar-outline"
                         size={15}
-                        color={colors.textMuted}
+                        color={colors.primary}
                       />
                     </Pressable>
                   </View>
@@ -1096,14 +2048,18 @@ export function StaffWorkspacesView() {
                       <View
                         style={[
                           styles.pill,
-                          { backgroundColor: colors.inkBorder },
+                          {
+                            backgroundColor: colors.inkBorder,
+                            maxWidth: '68%',
+                          },
                         ]}
                       >
                         <AppText
                           variant="label"
                           style={{ color: colors.inkAccent, fontSize: 10 }}
+                          numberOfLines={1}
                         >
-                          {`${dashBranchLabel} • ${dashDateLabel}`}
+                          {`${dashBranchLabel} • ${dashDateMeta.rangeLabel}`}
                         </AppText>
                       </View>
                     </View>
@@ -1472,7 +2428,9 @@ export function StaffWorkspacesView() {
                       })
                     )}
                   </View>
-                </View>
+                  </View>
+                  ) : null}
+                </>
               )
             ) : null}
 
@@ -1515,35 +2473,22 @@ export function StaffWorkspacesView() {
                         <View style={styles.rowBetween}>
                           <View style={styles.flex}>
                             <View style={styles.rowGapSm}>
-                              <AudienceBadge audience={br.audience} />
-                              <View
-                                style={[
-                                  styles.pill,
-                                  {
-                                    backgroundColor: br.isOpenToday
-                                      ? colors.successLight
-                                      : colors.dangerLight,
-                                    borderColor: br.isOpenToday
-                                      ? colors.successBorder
-                                      : colors.dangerBorder,
-                                    borderWidth: 1,
-                                  },
-                                ]}
-                              >
-                                <AppText
-                                  variant="label"
-                                  style={{
-                                    color: br.isOpenToday
-                                      ? colors.success
-                                      : colors.danger,
-                                    fontSize: 10,
-                                  }}
-                                >
-                                  {br.isOpenToday
+                              <StatusDotLabel
+                                label={
+                                  branchOpenNow(br)
                                     ? t('ui.status.openToday')
-                                    : t('ui.status.closedToday')}
-                                </AppText>
-                              </View>
+                                    : t('ui.status.closedToday')
+                                }
+                                tone={branchOpenNow(br) ? 'success' : 'danger'}
+                                size="xs"
+                              />
+                              <AppText
+                                variant="caption"
+                                style={{ color: colors.textMuted }}
+                              >
+                                •
+                              </AppText>
+                              <AudienceBadge audience={br.audience} />
                             </View>
                             <AppText
                               variant="heading3"
@@ -1662,7 +2607,12 @@ export function StaffWorkspacesView() {
                           <Pressable
                             onPress={() => {
                               haptics.light();
-                              const isOpen = toggleBranchOpenToday(br.id);
+                              const isOpen = !branchOpenNow(br);
+                              const result = setBranchOpenStatus(br.id, isOpen);
+                              if (!result.ok) {
+                                showToast({ title: t('ui.owner.closeBlocked', { count: result.pendingCount }), tone: 'warning' });
+                                return;
+                              }
                               showToast({
                                 title: t('ui.toast.branchOpenStatus', {
                                   name: br.name,
@@ -1674,10 +2624,10 @@ export function StaffWorkspacesView() {
                             style={[
                               styles.miniTypeBtn,
                               {
-                                backgroundColor: br.isOpenToday
+                                backgroundColor: branchOpenNow(br)
                                   ? colors.dangerLight
                                   : colors.successLight,
-                                borderColor: br.isOpenToday
+                                borderColor: branchOpenNow(br)
                                   ? colors.dangerBorder
                                   : colors.successBorder,
                               },
@@ -1686,13 +2636,13 @@ export function StaffWorkspacesView() {
                             <AppText
                               variant="label"
                               style={{
-                                color: br.isOpenToday
+                                color: branchOpenNow(br)
                                   ? colors.danger
                                   : colors.success,
                                 fontSize: 10,
                               }}
                             >
-                              {br.isOpenToday
+                              {branchOpenNow(br)
                                 ? t('ui.status.setClosedToday')
                                 : t('ui.status.setOpenToday')}
                             </AppText>
@@ -1756,61 +2706,32 @@ export function StaffWorkspacesView() {
                 ) : ownerCatalogSub === 'CATALOG' ? (
                   <View style={styles.sectionStack}>
                     {/* Two Action Buttons: + Add Category & + Add Service (Open Form Sheets) */}
-                    <View style={styles.grid2}>
-                      <Pressable
-                        onPress={openAddCategorySheet}
-                        style={[
-                          styles.fullActionBtn,
-                          styles.flex,
-                          styles.rowGapSm,
-                          {
-                            backgroundColor: colors.surface,
-                            borderColor: colors.primaryBorder,
-                            borderWidth: 1.5,
-                            justifyContent: 'center',
-                          },
-                        ]}
+                    {/* Fixed 3-Tier Catalog: Owner adds services into Standard, Special, or Packages (cannot create custom categories) */}
+                    <Pressable
+                      onPress={openAddServiceSheet}
+                      style={[
+                        styles.fullActionBtn,
+                        styles.rowGapSm,
+                        {
+                          backgroundColor: colors.primary,
+                          justifyContent: 'center',
+                        },
+                      ]}
+                    >
+                      <Ionicons
+                        name="add-circle-outline"
+                        size={16}
+                        color={colors.onPrimary}
+                      />
+                      <AppText
+                        variant="label"
+                        style={{ color: colors.onPrimary, fontSize: 12 }}
                       >
-                        <Ionicons
-                          name="pricetags-outline"
-                          size={15}
-                          color={colors.primary}
-                        />
-                        <AppText
-                          variant="label"
-                          style={{ color: colors.primary, fontSize: 12 }}
-                        >
-                          {t('ui.owner.addCategoryBtn')}
-                        </AppText>
-                      </Pressable>
+                        {t('ui.owner.addServiceBtn')}
+                      </AppText>
+                    </Pressable>
 
-                      <Pressable
-                        onPress={openAddServiceSheet}
-                        style={[
-                          styles.fullActionBtn,
-                          styles.flex,
-                          styles.rowGapSm,
-                          {
-                            backgroundColor: colors.primary,
-                            justifyContent: 'center',
-                          },
-                        ]}
-                      >
-                        <Ionicons
-                          name="cut-outline"
-                          size={15}
-                          color={colors.onPrimary}
-                        />
-                        <AppText
-                          variant="label"
-                          style={{ color: colors.onPrimary, fontSize: 12 }}
-                        >
-                          {t('ui.owner.addServiceBtn')}
-                        </AppText>
-                      </Pressable>
-                    </View>
-
-                    {/* Master Services Header + Category Filter Pills Below It (NO separate Service Categories card) */}
+                    {/* Master Services Header + Fixed 3 Catalog Tabs (All / Special / Packages) */}
                     <View style={{ gap: spacing.sm }}>
                       <View style={styles.rowBetween}>
                         <AppText variant="bodyBold" style={{ fontSize: 13 }}>
@@ -1823,63 +2744,41 @@ export function StaffWorkspacesView() {
                                   ).length,
                           })}
                         </AppText>
+                        <StatusDotLabel
+                          label={t('ui.catalog.fixedThreeHint')}
+                          tone="muted"
+                          size="xs"
+                        />
                       </View>
 
-                      {/* Filter Buttons: All + Category Types */}
-                      <ScrollView
-                        horizontal
-                        showsHorizontalScrollIndicator={false}
-                        contentContainerStyle={styles.horizontalPills}
-                      >
-                        <Pressable
-                          onPress={() => {
-                            haptics.selection();
-                            setCatalogFilterCatId('ALL');
-                          }}
-                          style={[
-                            styles.filterPill,
+                      {/* Fixed 3 Tabs: All / Special / Packages */}
+                      <View style={styles.grid2}>
+                        {(
+                          [
                             {
-                              backgroundColor:
-                                catalogFilterCatId === 'ALL'
-                                  ? colors.primary
-                                  : colors.surface,
-                              borderColor:
-                                catalogFilterCatId === 'ALL'
-                                  ? colors.primary
-                                  : colors.border,
+                              id: 'ALL',
+                              label: `${t('ui.catalog.tabAll')} (${masterServices.length})`,
                             },
-                          ]}
-                        >
-                          <AppText
-                            variant="label"
-                            style={{
-                              color:
-                                catalogFilterCatId === 'ALL'
-                                  ? colors.onPrimary
-                                  : colors.textSecondary,
-                              fontSize: 12,
-                            }}
-                          >
-                            {t('ui.owner.catFilterAll', {
-                              count: masterServices.length,
-                            })}
-                          </AppText>
-                        </Pressable>
-
-                        {categories.map((c) => {
-                          const active = catalogFilterCatId === c.id;
-                          const catCount = masterServices.filter(
-                            (s) => s.categoryId === c.id,
-                          ).length;
+                            {
+                              id: 'cat-special',
+                              label: `${t('ui.catalog.tabSpecial')} (${masterServices.filter((s) => s.categoryId === 'cat-special').length})`,
+                            },
+                            {
+                              id: 'cat-package',
+                              label: `${t('ui.catalog.tabPackages')} (${masterServices.filter((s) => s.categoryId === 'cat-package').length})`,
+                            },
+                          ] as const
+                        ).map((tab) => {
+                          const active = catalogFilterCatId === tab.id;
                           return (
                             <Pressable
-                              key={c.id}
+                              key={tab.id}
                               onPress={() => {
                                 haptics.selection();
-                                setCatalogFilterCatId(c.id);
+                                setCatalogFilterCatId(tab.id);
                               }}
                               style={[
-                                styles.filterPill,
+                                styles.choiceChip,
                                 {
                                   backgroundColor: active
                                     ? colors.primary
@@ -1896,117 +2795,15 @@ export function StaffWorkspacesView() {
                                   color: active
                                     ? colors.onPrimary
                                     : colors.textSecondary,
-                                  fontSize: 12,
+                                  fontSize: 11,
                                 }}
                               >
-                                {`${c.name} (${catCount})`}
+                                {tab.label}
                               </AppText>
                             </Pressable>
                           );
                         })}
-                      </ScrollView>
-
-                      {/* Quick Edit & Remove Controls for Selected Category Filter */}
-                      {catalogFilterCatId !== 'ALL' ? (
-                        (() => {
-                          const activeCat = categories.find(
-                            (c) => c.id === catalogFilterCatId,
-                          );
-                          if (!activeCat) return null;
-                          const activeCatSrvCount = masterServices.filter(
-                            (s) => s.categoryId === activeCat.id,
-                          ).length;
-                          return (
-                            <View style={styles.rowGapSm}>
-                              <Pressable
-                                onPress={() =>
-                                  openEditCategorySheet(
-                                    activeCat.id,
-                                    activeCat.name,
-                                  )
-                                }
-                                style={[
-                                  styles.miniTypeBtn,
-                                  styles.rowGapSm,
-                                  {
-                                    backgroundColor: colors.primaryLight,
-                                    borderColor: colors.primaryBorder,
-                                  },
-                                ]}
-                              >
-                                <Ionicons
-                                  name="create-outline"
-                                  size={13}
-                                  color={colors.primary}
-                                />
-                                <AppText
-                                  variant="label"
-                                  style={{ color: colors.primary, fontSize: 11 }}
-                                >
-                                  {t('ui.owner.editCategoryBtn', {
-                                    name: activeCat.name,
-                                  })}
-                                </AppText>
-                              </Pressable>
-
-                              {categories.length > 1 ? (
-                                <Pressable
-                                  onPress={() =>
-                                    requestDeleteConfirm({
-                                      entityTypeLabel: t(
-                                        'ui.delete.typeCategory',
-                                      ),
-                                      itemName: activeCat.name,
-                                      itemDetails: t(
-                                        'ui.owner.masterServicesListTitle',
-                                        { count: activeCatSrvCount },
-                                      ),
-                                      warningText: t(
-                                        'ui.delete.warningCategory',
-                                      ),
-                                      onConfirm: () => {
-                                        removeCategory(activeCat.id);
-                                        setCatalogFilterCatId('ALL');
-                                        showToast({
-                                          title: t('ui.toast.removedCategory', {
-                                            name: activeCat.name,
-                                          }),
-                                          tone: 'info',
-                                        });
-                                      },
-                                    })
-                                  }
-                                  style={[
-                                    styles.miniTypeBtn,
-                                    styles.rowGapSm,
-                                    {
-                                      backgroundColor: colors.dangerLight,
-                                      borderColor: colors.dangerBorder,
-                                    },
-                                  ]}
-                                >
-                                  <Ionicons
-                                    name="trash-outline"
-                                    size={13}
-                                    color={colors.danger}
-                                  />
-                                  <AppText
-                                    variant="label"
-                                    style={{
-                                      color: colors.danger,
-                                      fontSize: 11,
-                                    }}
-                                  >
-                                    {t('ui.owner.removeCategoryBtn', {
-                                      name: activeCat.name,
-                                    })}
-                                  </AppText>
-                                </Pressable>
-                              ) : null}
-                            </View>
-                          );
-                        })()
-                      ) : null}
+                      </View>
                     </View>
 
                     {/* Filtered Master Services List with Edit & Remove on every service */}
@@ -2036,9 +2833,9 @@ export function StaffWorkspacesView() {
                               ]}
                             >
                               <View style={[styles.rowGapSm, styles.flex]}>
-                                <ServiceThumbBox
-                                  tone={s.tone}
-                                  label={s.imgLabel}
+                                <ServiceIconTile
+                                  categoryId={s.categoryId}
+                                  iconName={s.icon}
                                   size={40}
                                 />
                                 <View style={styles.flex}>
@@ -2278,25 +3075,26 @@ export function StaffWorkspacesView() {
                                   st.phone ? ` • ${st.phone}` : ''
                                 }`}
                               </AppText>
+                              {st.role === 'BARBER' ? (
+                                <AppText variant="caption" style={{ color: colors.primary, fontSize: 10 }}>
+                                  {st.commissionType === 'PERCENT'
+                                    ? t('ui.owner.percentageRule', { value: st.commissionValue })
+                                    : t('ui.owner.fixedRule', { value: formatCurrency(st.commissionValue) })}
+                                </AppText>
+                              ) : null}
                             </View>
 
-                            <View
-                              style={[
-                                styles.pill,
-                                {
-                                  backgroundColor: statusColors.bg,
-                                  borderColor: statusColors.border,
-                                  borderWidth: 1,
-                                },
-                              ]}
-                            >
-                              <AppText
-                                variant="label"
-                                style={{ color: statusColors.fg, fontSize: 9 }}
-                              >
-                                {statusColors.label}
-                              </AppText>
-                            </View>
+                            <StatusDotLabel
+                              label={statusColors.label}
+                              tone={
+                                st.inviteStatus === 'PENDING'
+                                  ? 'warning'
+                                  : st.inviteStatus === 'NO_PHONE'
+                                    ? 'muted'
+                                    : 'success'
+                              }
+                              size="xs"
+                            />
                           </View>
 
                           {st.inviteStatus === 'PENDING' ? (
@@ -2518,14 +3316,19 @@ export function StaffWorkspacesView() {
                       variant="heading2"
                       style={{ color: colors.onInk }}
                     >
-                      KJ
+                      {(currentUser.name || t('ui.owner.defaultOwnerName'))
+                        .split(' ')
+                        .map((part) => part.charAt(0))
+                        .join('')
+                        .slice(0, 2)
+                        .toUpperCase()}
                     </AppText>
                   </View>
                   <View style={styles.flex}>
-                    <AppText variant="heading3">Kasun Jayasuriya</AppText>
+                    <AppText variant="heading3">{currentUser.name}</AppText>
                     <AppText variant="caption">
                       {t('ui.owner.ownerRoleSub', {
-                        phone: '+94 77 000 0200',
+                        phone: currentUser.phone,
                       })}
                     </AppText>
                     <View style={styles.rowGapSm}>
@@ -2542,11 +3345,79 @@ export function StaffWorkspacesView() {
                           variant="label"
                           style={{ color: colors.primary, fontSize: 10 }}
                         >
-                          Velvet Blade Group
+                          {currentUser.salonName ?? t('ui.owner.businessFallback')}
                         </AppText>
                       </View>
                     </View>
                   </View>
+                  <Pressable
+                    onPress={() => {
+                      setProfileName(currentUser.name);
+                      setProfilePhone(currentUser.phone);
+                      setProfileBusinessName(currentUser.salonName ?? '');
+                      setEditProfileOpen(true);
+                    }}
+                    style={[
+                      styles.iconActionBtn,
+                      { backgroundColor: colors.primaryLight, borderColor: colors.primaryBorder },
+                    ]}
+                  >
+                    <Ionicons name="create-outline" size={15} color={colors.primary} />
+                  </Pressable>
+                </View>
+
+                <View style={styles.profileManageGrid}>
+                  {[
+                    {
+                      key: 'branches',
+                      icon: 'storefront-outline' as const,
+                      title: t('ui.owner.manageBranches'),
+                      subtitle: t('ui.owner.manageBranchesSub'),
+                      onPress: () => switchOwnerTab('branches'),
+                    },
+                    {
+                      key: 'services',
+                      icon: 'cut-outline' as const,
+                      title: t('ui.owner.manageServices'),
+                      subtitle: t('ui.owner.manageServicesSub'),
+                      onPress: () => {
+                        setOwnerCatalogSub('CATALOG');
+                        switchOwnerTab('catalog');
+                      },
+                    },
+                    {
+                      key: 'profile',
+                      icon: 'person-outline' as const,
+                      title: t('ui.owner.updateProfile'),
+                      subtitle: t('ui.owner.updateProfileSub'),
+                      onPress: () => {
+                        setProfileName(currentUser.name);
+                        setProfilePhone(currentUser.phone);
+                        setProfileBusinessName(currentUser.salonName ?? '');
+                        setEditProfileOpen(true);
+                      },
+                    },
+                  ].map((item) => (
+                    <Pressable
+                      key={item.key}
+                      onPress={item.onPress}
+                      style={[styles.profileManageCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
+                    >
+                      <View style={[styles.qaIconBox, { backgroundColor: colors.primaryLight }]}>
+                        <Ionicons name={item.icon} size={16} color={colors.primary} />
+                      </View>
+                      <View style={styles.flex}>
+                        <AppText variant="bodyBold" style={{ fontSize: 12 }}>{item.title}</AppText>
+                        <AppText variant="caption" style={{ fontSize: 10 }}>{item.subtitle}</AppText>
+                      </View>
+                      <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+                    </Pressable>
+                  ))}
+                  <Pressable onPress={() => setBarberBranchPickerOpen(true)} style={[styles.profileManageCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                    <View style={[styles.qaIconBox, { backgroundColor: colors.primaryLight }]}><Ionicons name="cut-outline" size={16} color={colors.primary} /></View>
+                    <View style={styles.flex}><AppText variant="bodyBold" style={{ fontSize: 12 }}>{t('ui.owner.workAsBarber')}</AppText><AppText variant="caption" style={{ fontSize: 10 }}>{t('ui.owner.workAsBarberSub')}</AppText></View>
+                    <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+                  </Pressable>
                 </View>
 
                 <View
@@ -2790,6 +3661,13 @@ export function StaffWorkspacesView() {
             <ChairDeskSkeleton />
           ) : (
             <View style={styles.sectionStack}>
+              {currentUser.accountRole === 'OWNER' ? (
+                <Pressable onPress={() => switchRole('owner')} style={[styles.profileManageCard, { backgroundColor: colors.surface, borderColor: colors.primaryBorder }]}>
+                  <Ionicons name="arrow-back-circle-outline" size={20} color={colors.primary} />
+                  <AppText variant="bodyBold" style={{ color: colors.primary, flex: 1 }}>{t('ui.owner.backToOwner')}</AppText>
+                  <Ionicons name="chevron-forward" size={16} color={colors.primary} />
+                </Pressable>
+              ) : null}
               {/* Barber Today Summary */}
               <View
                 style={[
@@ -2888,20 +3766,47 @@ export function StaffWorkspacesView() {
                         {barberInChair.serviceNames.join(' + ')}
                       </AppText>
                     </View>
-                    <Pressable
-                      onPress={() => openCompleteWorkSheet(barberInChair.id)}
-                      style={[
-                        styles.fullActionBtn,
-                        { backgroundColor: colors.success },
-                      ]}
-                    >
-                      <AppText
-                        variant="label"
-                        style={{ color: colors.onPrimary, fontSize: 12 }}
+                    <View style={styles.grid2}>
+                      <Pressable
+                        onPress={() => openEditBookingSheet(barberInChair.id)}
+                        style={[
+                          styles.fullActionBtn,
+                          styles.rowGapSm,
+                          {
+                            backgroundColor: colors.surface,
+                            borderColor: colors.successBorder,
+                            borderWidth: 1,
+                          },
+                        ]}
                       >
-                        {t('ui.desk.completeWork')}
-                      </AppText>
-                    </Pressable>
+                        <Ionicons
+                          name="create-outline"
+                          size={14}
+                          color={colors.success}
+                        />
+                        <AppText
+                          variant="label"
+                          style={{ color: colors.success, fontSize: 11 }}
+                        >
+                          {t('ui.desk.editServicesBtn')}
+                        </AppText>
+                      </Pressable>
+                      <Pressable
+                        onPress={() => openCompleteWorkSheet(barberInChair.id)}
+                        style={[
+                          styles.fullActionBtn,
+                          styles.flex,
+                          { backgroundColor: colors.success },
+                        ]}
+                      >
+                        <AppText
+                          variant="label"
+                          style={{ color: colors.onPrimary, fontSize: 12 }}
+                        >
+                          {t('ui.desk.completeWork')}
+                        </AppText>
+                      </Pressable>
+                    </View>
                   </View>
                 ) : (
                   <View
@@ -2923,13 +3828,436 @@ export function StaffWorkspacesView() {
                 )}
               </View>
 
-              {/* My Bookings Today */}
+              {/* My Bookings (Today + Upcoming Days Selector) */}
               <View style={styles.subStack}>
+                <View
+                  style={[
+                    styles.cardBox,
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor: colors.border,
+                      gap: 10,
+                    },
+                  ]}
+                >
+                  <View style={styles.rowBetween}>
+                    <View style={[styles.rowGapSm, styles.flex]}>
+                      <Ionicons
+                        name="calendar-outline"
+                        size={16}
+                        color={colors.primary}
+                      />
+                      <AppText variant="bodyBold" style={{ fontSize: 12 }}>
+                        {t('ui.schedule.dateBarTitle')}
+                      </AppText>
+                    </View>
+                    {!isTodaySchedule ? (
+                      <Pressable
+                        onPress={() => {
+                          haptics.selection();
+                          setScheduleDayKey('2026-11-23');
+                        }}
+                        style={[
+                          styles.tinyTag,
+                          {
+                            backgroundColor: colors.primaryLight,
+                            paddingHorizontal: 8,
+                            paddingVertical: 4,
+                          },
+                        ]}
+                      >
+                        <AppText
+                          variant="label"
+                          style={{ color: colors.primary, fontSize: 10 }}
+                        >
+                          {t('ui.schedule.todayTab')}
+                        </AppText>
+                      </Pressable>
+                    ) : null}
+                  </View>
+
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{ gap: 8, paddingVertical: 2 }}
+                  >
+                    {scheduleDayTabs.map((tab) => {
+                      const active = scheduleDayKey === tab.key;
+                      const tabCount = bookings.filter(
+                        (b) =>
+                          b.barberId === loggedBarber.id &&
+                          b.status === 'APPROVED' &&
+                          matchesScheduleDayKey(b, tab.key),
+                      ).length;
+                      return (
+                        <Pressable
+                          key={tab.key}
+                          onPress={() => {
+                            haptics.selection();
+                            setScheduleDayKey(tab.key);
+                          }}
+                          style={[
+                            styles.filterPill,
+                            {
+                              backgroundColor: active
+                                ? colors.primary
+                                : colors.inputBackground,
+                              borderColor: active
+                                ? colors.primary
+                                : colors.border,
+                            },
+                          ]}
+                        >
+                          <AppText
+                            variant="label"
+                            style={{
+                              color: active
+                                ? colors.onPrimary
+                                : colors.textSecondary,
+                              fontSize: 11,
+                            }}
+                          >
+                            {`${tab.label} (${tabCount})`}
+                          </AppText>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                </View>
+
+                {/* Barber Incoming Booking Requests (Accept / Suggest Time / Reject) */}
+                {barberPendingRequests.length > 0 ? (
+                  <View style={styles.subStack}>
+                    <View style={styles.rowBetween}>
+                      <AppText variant="label" style={{ color: colors.warning }}>
+                        {t('ui.approval.pendingRequestsHeader', {
+                          count: barberPendingRequests.length,
+                        })}
+                      </AppText>
+                      <StatusDotLabel
+                        label={t('ui.approval.approvalRequiredTag')}
+                        tone="warning"
+                        size="xs"
+                      />
+                    </View>
+
+                    {barberPendingRequests.map((req) => {
+                      const impact = evaluateStaffRequestImpact({
+                        request: req,
+                        targetBarberId: loggedBarber.id,
+                        bookings,
+                      });
+                      const isSuggested = req.status === 'SUGGESTED';
+
+                      return (
+                        <View
+                          key={req.id}
+                          style={[
+                            styles.cardBox,
+                            {
+                              backgroundColor: colors.surface,
+                              borderColor: isSuggested
+                                ? colors.infoBorder
+                                : impact.state === 'CONFLICT'
+                                  ? colors.dangerBorder
+                                  : colors.warningBorder,
+                              borderWidth: 1.5,
+                            },
+                          ]}
+                        >
+                          <View style={styles.rowBetween}>
+                            <View style={[styles.rowGapSm, styles.flex]}>
+                              <AppText
+                                variant="label"
+                                style={{ color: colors.primary, fontSize: 12 }}
+                              >
+                                {req.timeSlot}
+                              </AppText>
+                              <AppText
+                                variant="bodyBold"
+                                style={{ fontSize: 13 }}
+                                numberOfLines={1}
+                              >
+                                {req.customerName}
+                              </AppText>
+                            </View>
+                            <StatusDotLabel
+                              label={
+                                isSuggested
+                                  ? t('ui.approval.awaitingCustomerTag')
+                                  : t('ui.approval.statusPending')
+                              }
+                              tone={isSuggested ? 'info' : 'warning'}
+                              size="xs"
+                            />
+                          </View>
+
+                          <AppText variant="caption">
+                            {`${req.serviceNames.join(' + ')} • ${req.duration}m • ${formatCurrency(req.amount)}`}
+                          </AppText>
+
+                          {isSuggested && req.suggestedTimeSlot ? (
+                            <AppText
+                              variant="caption"
+                              style={{ color: colors.info, fontSize: 11 }}
+                            >
+                              {t('ui.approval.suggestedWaitingCustomer', {
+                                slot: req.suggestedTimeSlot,
+                              })}
+                            </AppText>
+                          ) : impact.state === 'FREE' ? (
+                            <StatusDotLabel
+                              label={t('ui.approval.slotFreeReady', {
+                                barber: loggedBarber.name,
+                              })}
+                              tone="success"
+                              size="xs"
+                            />
+                          ) : impact.state === 'TIGHT_GAP' ? (
+                            <View
+                              style={[
+                                styles.infoBanner,
+                                {
+                                  backgroundColor: colors.warningLight,
+                                  borderColor: colors.warningBorder,
+                                },
+                              ]}
+                            >
+                              <Ionicons
+                                name="alert-circle-outline"
+                                size={15}
+                                color={colors.warning}
+                              />
+                              <AppText
+                                variant="caption"
+                                style={{
+                                  color: colors.warning,
+                                  flex: 1,
+                                  fontSize: 11,
+                                }}
+                              >
+                                {t('ui.approval.tightGapStaffWarn', {
+                                  customer: impact.affectedCustomerName ?? '',
+                                  slot: impact.affectedTimeSlot ?? '',
+                                  mins: impact.shiftMinutes ?? 10,
+                                })}
+                              </AppText>
+                            </View>
+                          ) : (
+                            <View
+                              style={[
+                                styles.infoBanner,
+                                {
+                                  backgroundColor: colors.dangerLight,
+                                  borderColor: colors.dangerBorder,
+                                },
+                              ]}
+                            >
+                              <Ionicons
+                                name="warning-outline"
+                                size={15}
+                                color={colors.danger}
+                              />
+                              <AppText
+                                variant="caption"
+                                style={{
+                                  color: colors.danger,
+                                  flex: 1,
+                                  fontSize: 11,
+                                }}
+                              >
+                                {t('ui.approval.conflictStaffWarn', {
+                                  customer: impact.affectedCustomerName ?? '',
+                                  slot: impact.affectedTimeSlot ?? '',
+                                })}
+                              </AppText>
+                            </View>
+                          )}
+
+                          {!isSuggested ? (
+                            <View style={styles.approvalBtnRow}>
+                              <Pressable
+                                onPress={() => {
+                                  haptics.success();
+                                  const res = approveBookingRequest(
+                                    req.id,
+                                    loggedBarber.id,
+                                  );
+                                  showToast({
+                                    title: res.shiftedCustomerName
+                                      ? t('ui.approval.approvedWithShiftToast', {
+                                          customer: res.customerName,
+                                          shifted: res.shiftedCustomerName,
+                                          newSlot: res.shiftedToSlot ?? '',
+                                        })
+                                      : t('ui.approval.approvedToast', {
+                                          customer: res.customerName,
+                                        }),
+                                    tone: 'success',
+                                  });
+                                }}
+                                style={[
+                                  styles.approvalActionBtn,
+                                  { backgroundColor: colors.success },
+                                ]}
+                              >
+                                <Ionicons
+                                  name="checkmark"
+                                  size={14}
+                                  color={colors.onPrimary}
+                                />
+                                <AppText
+                                  variant="label"
+                                  style={{
+                                    color: colors.onPrimary,
+                                    fontSize: 11,
+                                  }}
+                                >
+                                  {t('ui.approval.acceptBtn')}
+                                </AppText>
+                              </Pressable>
+
+                              <Pressable
+                                onPress={() =>
+                                  openSuggestTimeSheet(req, loggedBarber.id)
+                                }
+                                style={[
+                                  styles.approvalActionBtn,
+                                  {
+                                    backgroundColor: colors.primaryLight,
+                                    borderColor: colors.primaryBorder,
+                                    borderWidth: 1,
+                                  },
+                                ]}
+                              >
+                                <Ionicons
+                                  name="time-outline"
+                                  size={14}
+                                  color={colors.primary}
+                                />
+                                <AppText
+                                  variant="label"
+                                  style={{ color: colors.primary, fontSize: 11 }}
+                                >
+                                  {t('ui.approval.suggestBtn')}
+                                </AppText>
+                              </Pressable>
+
+                              <Pressable
+                                onPress={() => {
+                                  haptics.medium();
+                                  rejectBookingRequest(req.id);
+                                  showToast({
+                                    title: t('ui.approval.rejectedToast', {
+                                      customer: req.customerName,
+                                    }),
+                                    tone: 'warning',
+                                  });
+                                }}
+                                style={[
+                                  styles.approvalRejectBtn,
+                                  {
+                                    backgroundColor: colors.surface,
+                                    borderColor: colors.dangerBorder,
+                                    borderWidth: 1,
+                                  },
+                                ]}
+                              >
+                                <Ionicons
+                                  name="close"
+                                  size={14}
+                                  color={colors.danger}
+                                />
+                                <AppText
+                                  variant="label"
+                                  style={{ color: colors.danger, fontSize: 11 }}
+                                >
+                                  {t('ui.approval.rejectBtn')}
+                                </AppText>
+                              </Pressable>
+                            </View>
+                          ) : null}
+                        </View>
+                      );
+                    })}
+                  </View>
+                ) : null}
+
                 <AppText variant="label" style={{ color: colors.textMuted }}>
-                  {t('ui.barber.myBookingsToday', {
-                    count: barberUpcoming.length,
-                  })}
+                  {isTodaySchedule
+                    ? t('ui.barber.myBookingsToday', {
+                        count: barberUpcoming.length,
+                      })
+                    : t('ui.schedule.upcomingDayBannerTitle', {
+                        day: activeScheduleDayLabel,
+                        count: barberUpcoming.length,
+                      })}
                 </AppText>
+
+                {isTodaySchedule &&
+                barberUpcoming.some((b) => Boolean(b.noShowFlagged)) ? (
+                  <View
+                    style={[
+                      styles.cardBox,
+                      {
+                        backgroundColor: colors.warningLight,
+                        borderColor: colors.warningBorder,
+                      },
+                    ]}
+                  >
+                    <View style={styles.rowGapSm}>
+                      <Ionicons
+                        name="time-outline"
+                        size={18}
+                        color={colors.warning}
+                      />
+                      <AppText
+                        variant="bodyBold"
+                        style={{ color: colors.warning, fontSize: 12, flex: 1 }}
+                      >
+                        {t('ui.noshow.eodBannerTitle', {
+                          count: barberUpcoming.filter((b) =>
+                            Boolean(b.noShowFlagged),
+                          ).length,
+                        })}
+                      </AppText>
+                    </View>
+                    <AppText
+                      variant="caption"
+                      style={{
+                        color: colors.warning,
+                        fontSize: 11,
+                        lineHeight: 16,
+                      }}
+                    >
+                      {t('ui.noshow.eodBannerSub')}
+                    </AppText>
+                    <Pressable
+                      onPress={() => {
+                        haptics.medium();
+                        const count = confirmEndOfDayNoShows(
+                          barberBranch?.id ?? 'ALL',
+                        );
+                        showToast({
+                          title: t('ui.noshow.eodConfirmedToast', { count }),
+                          tone: 'warning',
+                        });
+                      }}
+                      style={[
+                        styles.fullActionBtn,
+                        { backgroundColor: colors.warning },
+                      ]}
+                    >
+                      <AppText
+                        variant="label"
+                        style={{ color: colors.onPrimary, fontSize: 11 }}
+                      >
+                        {t('ui.noshow.confirmEodBtn')}
+                      </AppText>
+                    </Pressable>
+                  </View>
+                ) : null}
+
                 {barberUpcoming.length === 0 ? (
                   <View
                     style={[
@@ -2941,7 +4269,11 @@ export function StaffWorkspacesView() {
                     ]}
                   >
                     <AppText variant="caption">
-                      {t('ui.barber.noRemaining')}
+                      {isTodaySchedule
+                        ? t('ui.barber.noRemaining')
+                        : t('ui.schedule.noBookingsOnDay', {
+                            day: activeScheduleDayLabel,
+                          })}
                     </AppText>
                   </View>
                 ) : (
@@ -2949,15 +4281,34 @@ export function StaffWorkspacesView() {
                     <View
                       key={u.id}
                       style={[
-                        styles.cardBoxRow,
+                        styles.cardBox,
                         {
-                          backgroundColor: colors.surface,
-                          borderColor: colors.border,
+                          backgroundColor: u.noShowFlagged
+                            ? colors.warningLight
+                            : colors.surface,
+                          borderColor: u.noShowFlagged
+                            ? colors.warningBorder
+                            : colors.border,
                         },
                       ]}
                     >
-                      <View style={styles.flex}>
-                        <View style={styles.rowGapSm}>
+                      <View style={styles.rowBetween}>
+                        <View style={[styles.rowGapSm, styles.flex]}>
+                          {!isTodaySchedule ? (
+                            <View
+                              style={[
+                                styles.tinyTag,
+                                { backgroundColor: colors.primaryLight },
+                              ]}
+                            >
+                              <AppText
+                                variant="label"
+                                style={{ color: colors.primary, fontSize: 9 }}
+                              >
+                                {formatIsoDateShort(getBookingIsoDate(u))}
+                              </AppText>
+                            </View>
+                          ) : null}
                           <AppText
                             variant="label"
                             style={{ color: colors.primary, fontSize: 12 }}
@@ -2986,90 +4337,187 @@ export function StaffWorkspacesView() {
                               </AppText>
                             </View>
                           ) : null}
+                          {u.noShowFlagged ? (
+                            <View
+                              style={[
+                                styles.tinyTag,
+                                { backgroundColor: colors.warning },
+                              ]}
+                            >
+                              <AppText
+                                variant="label"
+                                style={{ color: colors.onPrimary, fontSize: 8 }}
+                              >
+                                {t('ui.noshow.pendingBadge')}
+                              </AppText>
+                            </View>
+                          ) : null}
                         </View>
-                        <AppText variant="caption" numberOfLines={1}>
-                          {u.serviceNames.join(' + ')}
+                        <AppText
+                          variant="bodyBold"
+                          style={{ color: colors.success, fontSize: 12 }}
+                        >
+                          {formatCurrency(u.amount)}
                         </AppText>
                       </View>
-                      <View style={styles.rowGapSm}>
-                        {!barberInChair ? (
+
+                      <AppText variant="caption" numberOfLines={2}>
+                        {`${u.serviceNames.join(' + ')} (${u.duration}m)`}
+                      </AppText>
+
+                      {u.noShowFlagged ? (
+                        <AppText
+                          variant="caption"
+                          style={{
+                            color: colors.warning,
+                            fontSize: 10,
+                            lineHeight: 14,
+                          }}
+                        >
+                          {t('ui.noshow.pendingHint')}
+                        </AppText>
+                      ) : null}
+
+                      <View style={styles.rowBetween}>
+                        <View style={styles.rowGapSm}>
+                          {isTodaySchedule && !barberInChair ? (
+                            <Pressable
+                              onPress={() => {
+                                haptics.medium();
+                                const name = seatBooking(u.id);
+                                showToast({
+                                  title: t('ui.toast.startedServiceFor', {
+                                    name,
+                                  }),
+                                  tone: 'success',
+                                });
+                              }}
+                              style={[
+                                styles.bookSlotBtn,
+                                { backgroundColor: colors.primary },
+                              ]}
+                            >
+                              <AppText
+                                variant="label"
+                                style={{ color: colors.onPrimary, fontSize: 11 }}
+                              >
+                                {t('ui.barber.start')}
+                              </AppText>
+                            </Pressable>
+                          ) : null}
+
+                          {isTodaySchedule ? (
+                            <Pressable
+                              onPress={() => {
+                                haptics.selection();
+                                const res = toggleBookingNoShowFlag(u.id);
+                                showToast({
+                                  title: res.flagged
+                                    ? t('ui.noshow.markedToast', {
+                                        name: res.customerName,
+                                      })
+                                    : t('ui.noshow.restoredToast', {
+                                        name: res.customerName,
+                                      }),
+                                  tone: res.flagged ? 'warning' : 'success',
+                                });
+                              }}
+                              style={[
+                                styles.miniTypeBtn,
+                                styles.rowGapSm,
+                                {
+                                  backgroundColor: u.noShowFlagged
+                                    ? colors.surface
+                                    : colors.warningLight,
+                                  borderColor: colors.warningBorder,
+                                },
+                              ]}
+                            >
+                              <Ionicons
+                                name={
+                                  u.noShowFlagged
+                                    ? 'refresh-outline'
+                                    : 'alert-circle-outline'
+                                }
+                                size={12}
+                                color={colors.warning}
+                              />
+                              <AppText
+                                variant="label"
+                                style={{ color: colors.warning, fontSize: 10 }}
+                              >
+                                {u.noShowFlagged
+                                  ? t('ui.noshow.undoBtn')
+                                  : t('ui.noshow.markBtn')}
+                              </AppText>
+                            </Pressable>
+                          ) : (
+                            <View style={styles.rowGapSm}>
+                              <Ionicons
+                                name="calendar-outline"
+                                size={13}
+                                color={colors.textMuted}
+                              />
+                              <AppText
+                                variant="caption"
+                                style={{ color: colors.textMuted, fontSize: 10 }}
+                              >
+                                {formatIsoDateShort(getBookingIsoDate(u))}
+                              </AppText>
+                            </View>
+                          )}
+                        </View>
+
+                        <View style={styles.rowGapSm}>
                           <Pressable
-                            onPress={() => {
-                              haptics.medium();
-                              const name = seatBooking(u.id);
-                              showToast({
-                                title: t('ui.toast.startedServiceFor', { name }),
-                                tone: 'success',
-                              });
-                            }}
+                            onPress={() => openEditBookingSheet(u.id)}
                             style={[
-                              styles.bookSlotBtn,
-                              { backgroundColor: colors.primary },
+                              styles.iconActionBtn,
+                              {
+                                backgroundColor: colors.primaryLight,
+                                borderColor: colors.primaryBorder,
+                              },
                             ]}
                           >
-                            <AppText
-                              variant="label"
-                              style={{ color: colors.onPrimary, fontSize: 11 }}
-                            >
-                              {t('ui.barber.start')}
-                            </AppText>
+                            <Ionicons
+                              name="create-outline"
+                              size={14}
+                              color={colors.primary}
+                            />
                           </Pressable>
-                        ) : (
-                          <AppText
-                            variant="bodyBold"
-                            style={{ color: colors.textMuted, fontSize: 12 }}
-                          >
-                            {formatCurrency(u.amount)}
-                          </AppText>
-                        )}
-                        <Pressable
-                          onPress={() => openEditBookingSheet(u.id)}
-                          style={[
-                            styles.iconActionBtn,
-                            {
-                              backgroundColor: colors.primaryLight,
-                              borderColor: colors.primaryBorder,
-                            },
-                          ]}
-                        >
-                          <Ionicons
-                            name="create-outline"
-                            size={14}
-                            color={colors.primary}
-                          />
-                        </Pressable>
-                        <Pressable
-                          onPress={() =>
-                            requestDeleteConfirm({
-                              entityTypeLabel: t('ui.delete.typeBooking'),
-                              itemName: u.customerName,
-                              itemDetails: `${u.timeSlot} • ${u.serviceNames.join(' + ')} • ${formatCurrency(u.amount)}`,
-                              warningText: t('ui.delete.warningBooking'),
-                              onConfirm: () => {
-                                removeQueueBooking(u.id);
-                                showToast({
-                                  title: t('ui.toast.removedBooking', {
-                                    name: u.customerName,
-                                  }),
-                                  tone: 'info',
-                                });
+                          <Pressable
+                            onPress={() =>
+                              requestDeleteConfirm({
+                                entityTypeLabel: t('ui.delete.typeBooking'),
+                                itemName: u.customerName,
+                                itemDetails: `${u.timeSlot} • ${u.serviceNames.join(' + ')} • ${formatCurrency(u.amount)}`,
+                                warningText: t('ui.delete.warningBooking'),
+                                onConfirm: () => {
+                                  removeQueueBooking(u.id);
+                                  showToast({
+                                    title: t('ui.toast.removedBooking', {
+                                      name: u.customerName,
+                                    }),
+                                    tone: 'info',
+                                  });
+                                },
+                              })
+                            }
+                            style={[
+                              styles.iconActionBtn,
+                              {
+                                backgroundColor: colors.dangerLight,
+                                borderColor: colors.dangerBorder,
                               },
-                            })
-                          }
-                          style={[
-                            styles.iconActionBtn,
-                            {
-                              backgroundColor: colors.dangerLight,
-                              borderColor: colors.dangerBorder,
-                            },
-                          ]}
-                        >
-                          <Ionicons
-                            name="trash-outline"
-                            size={14}
-                            color={colors.danger}
-                          />
-                        </Pressable>
+                            ]}
+                          >
+                            <Ionicons
+                              name="trash-outline"
+                              size={14}
+                              color={colors.danger}
+                            />
+                          </Pressable>
+                        </View>
                       </View>
                     </View>
                   ))
@@ -3105,16 +4553,10 @@ export function StaffWorkspacesView() {
                 activeIcon: 'clipboard',
               },
               {
-                key: 'branches',
-                label: t('ui.owner.tab.branches'),
-                icon: 'storefront-outline',
-                activeIcon: 'storefront',
-              },
-              {
                 key: 'catalog',
-                label: t('ui.owner.tab.catalog'),
-                icon: 'layers-outline',
-                activeIcon: 'layers',
+                label: t('ui.owner.tab.team'),
+                icon: 'people-outline',
+                activeIcon: 'people',
               },
               {
                 key: 'profile',
@@ -3130,6 +4572,7 @@ export function StaffWorkspacesView() {
                 key={tab.key}
                 onPress={() => {
                   haptics.selection();
+                  if (tab.key === 'catalog') setOwnerCatalogSub('TEAM');
                   switchOwnerTab(tab.key);
                 }}
                 style={styles.navTabBtn}
@@ -3238,6 +4681,30 @@ export function StaffWorkspacesView() {
         onOpenAssignBarbers={(id) => setAssignBarbersBranchId(id)}
       />
 
+      <OwnerBranchAnalyticsModal
+        branchId={analyticsBranchId}
+        onClose={() => setAnalyticsBranchId(null)}
+        onAssignBarbers={(id) => {
+          setAnalyticsBranchId(null);
+          setAssignBarbersBranchId(id);
+        }}
+        onOpenExpenses={(id) => {
+          setAnalyticsBranchId(null);
+          setExpensesBranchId(id);
+        }}
+      />
+      <OwnerExpensesModal visible={Boolean(expensesBranchId)} initialBranchId={expensesBranchId} onClose={() => {
+        setAnalyticsBranchId(expensesBranchId);
+        setExpensesBranchId(null);
+      }} />
+      <BottomSheet visible={barberBranchPickerOpen} onClose={() => setBarberBranchPickerOpen(false)} title={t('ui.owner.selectBarberBranch')}>
+        {branches.map((branch) => <Pressable key={branch.id} onPress={() => { setBarberBranchPickerOpen(false); enableOwnerBarber(branch.id); }} style={[styles.profileManageCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          <View style={[styles.qaIconBox, { backgroundColor: colors.primaryLight }]}><Ionicons name="storefront-outline" size={16} color={colors.primary} /></View>
+          <View style={styles.flex}><AppText variant="bodyBold">{branch.name}</AppText><AppText variant="caption">{branch.area}</AppText></View>
+          <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+        </Pressable>)}
+      </BottomSheet>
+
       {/* =================================================================== */}
       {/* FULL-SCREEN OVERLAY 4: DEDICATED COMPLETED BOOKINGS SCREEN          */}
       {/* =================================================================== */}
@@ -3251,6 +4718,60 @@ export function StaffWorkspacesView() {
         onChangeBarber={setCbBarberId}
         onChangeDate={setCbDateKey}
       />
+
+      <BottomSheet
+        visible={editProfileOpen}
+        onClose={() => setEditProfileOpen(false)}
+        title={t('ui.owner.updateProfile')}
+        subtitle={t('ui.owner.updateProfileSub')}
+        footer={
+          <Pressable
+            onPress={() => {
+              updateCurrentUser({
+                name: profileName,
+                phone: profilePhone,
+                salonName: profileBusinessName,
+              });
+              haptics.success();
+              setEditProfileOpen(false);
+              showToast({ title: t('ui.owner.profileUpdated'), tone: 'success' });
+            }}
+            style={[styles.fullActionBtn, { backgroundColor: colors.primary }]}
+          >
+            <AppText variant="label" style={{ color: colors.onPrimary }}>
+              {t('common.save')}
+            </AppText>
+          </Pressable>
+        }
+      >
+        <View style={styles.profileFormStack}>
+          <AppText variant="label">{t('ui.owner.profileName')}</AppText>
+          <TextInput
+            value={profileName}
+            onChangeText={setProfileName}
+            placeholder={t('ui.owner.profileName')}
+            placeholderTextColor={colors.placeholder}
+            style={[styles.formInput, { color: colors.text, backgroundColor: colors.inputBackground, borderColor: colors.border }]}
+          />
+          <AppText variant="label">{t('ui.owner.profilePhone')}</AppText>
+          <TextInput
+            value={profilePhone}
+            onChangeText={setProfilePhone}
+            keyboardType="phone-pad"
+            placeholder={t('ui.owner.profilePhone')}
+            placeholderTextColor={colors.placeholder}
+            style={[styles.formInput, { color: colors.text, backgroundColor: colors.inputBackground, borderColor: colors.border }]}
+          />
+          <AppText variant="label">{t('ui.owner.businessName')}</AppText>
+          <TextInput
+            value={profileBusinessName}
+            onChangeText={setProfileBusinessName}
+            placeholder={t('ui.owner.businessName')}
+            placeholderTextColor={colors.placeholder}
+            style={[styles.formInput, { color: colors.text, backgroundColor: colors.inputBackground, borderColor: colors.border }]}
+          />
+        </View>
+      </BottomSheet>
 
       {/* =================================================================== */}
       {/* BOTTOM SHEET 1: GENERIC BRANCH SELECTOR                             */}
@@ -3359,71 +4880,18 @@ export function StaffWorkspacesView() {
       </BottomSheet>
 
       {/* =================================================================== */}
-      {/* BOTTOM SHEET 2: OWNER DASHBOARD DATE RANGE PICKER                   */}
+      {/* BOTTOM SHEET 2: OWNER DASHBOARD DATE RANGE & CALENDAR PICKER        */}
       {/* =================================================================== */}
-      <BottomSheet
+      <OwnerDateFilterSheet
         visible={dateSheetOpen}
         onClose={() => setDateSheetOpen(false)}
-        title={t('ui.sheet.filterByDate')}
-      >
-        {(
-          [
-            {
-              key: 'TODAY',
-              label: t('ui.owner.date.todayFull'),
-              isDefault: true,
-            },
-            {
-              key: 'YESTERDAY',
-              label: t('ui.owner.date.yesterdayFull'),
-              isDefault: false,
-            },
-            {
-              key: 'WEEK',
-              label: t('ui.owner.date.weekFull'),
-              isDefault: false,
-            },
-            {
-              key: 'MONTH',
-              label: t('ui.owner.date.monthFull'),
-              isDefault: false,
-            },
-          ] as { key: DateFilterKey; label: string; isDefault: boolean }[]
-        ).map((d) => {
-          const active = ownerDashDateKey === d.key;
-          return (
-            <Pressable
-              key={d.key}
-              onPress={() => {
-                haptics.selection();
-                setOwnerDashDate(d.key);
-                setDateSheetOpen(false);
-              }}
-              style={[
-                styles.sheetOptionCard,
-                {
-                  backgroundColor: active
-                    ? colors.primaryLight
-                    : colors.surface,
-                  borderColor: active ? colors.primary : colors.border,
-                },
-              ]}
-            >
-              <AppText variant="bodyBold" style={{ fontSize: 13 }}>
-                {d.label}
-              </AppText>
-              {d.isDefault ? (
-                <AppText
-                  variant="label"
-                  style={{ color: colors.primary, fontSize: 10 }}
-                >
-                  {t('ui.owner.defaultTag')}
-                </AppText>
-              ) : null}
-            </Pressable>
-          );
-        })}
-      </BottomSheet>
+        selectedDateKey={ownerDashDateKey}
+        onSelectDateKey={(key) => {
+          setOwnerDashDate(key);
+          setDateSheetOpen(false);
+        }}
+        bookings={bookings}
+      />
 
       {/* =================================================================== */}
       {/* BOTTOM SHEET 3: ASSIGN SERVICES TO BRANCH                           */}
@@ -3660,6 +5128,8 @@ export function StaffWorkspacesView() {
                 role: stRole,
                 specialty: stSpecialty.trim(),
                 hasSmartphone: stHasPhone,
+                commissionType: stCommissionType,
+                commissionValue: Number(stCommissionValue) || 0,
               });
               if (!res.ok) {
                 if (res.errorKey) {
@@ -3674,6 +5144,8 @@ export function StaffWorkspacesView() {
               setStIdentifier('');
               setStName('');
               setStSpecialty('');
+              setStCommissionType('PERCENT');
+              setStCommissionValue('40');
               setAddStaffOpen(false);
               showToast({
                 title: stHasPhone
@@ -3874,6 +5346,39 @@ export function StaffWorkspacesView() {
           </View>
         </View>
 
+        {stRole === 'BARBER' ? (
+          <View style={[styles.compensationBox, { backgroundColor: colors.inputBackground, borderColor: colors.border }]}>
+            <View>
+              <AppText variant="bodyBold" style={{ fontSize: 12 }}>{t('ui.owner.paymentSetup')}</AppText>
+              <AppText variant="caption" style={{ fontSize: 10 }}>{t('ui.owner.paymentSetupSub')}</AppText>
+            </View>
+            <View style={styles.grid2}>
+              {(['PERCENT', 'FIXED'] as CommissionType[]).map((type) => {
+                const active = stCommissionType === type;
+                return (
+                  <Pressable
+                    key={type}
+                    onPress={() => setStCommissionType(type)}
+                    style={[styles.choiceChip, { backgroundColor: active ? colors.primaryLight : colors.surface, borderColor: active ? colors.primary : colors.border }]}
+                  >
+                    <AppText variant="label" style={{ color: active ? colors.primary : colors.textSecondary, fontSize: 11 }}>
+                      {type === 'PERCENT' ? t('ui.owner.percentage') : t('ui.owner.fixedAmount')}
+                    </AppText>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <TextInput
+              value={stCommissionValue}
+              onChangeText={setStCommissionValue}
+              keyboardType="numeric"
+              placeholder={stCommissionType === 'PERCENT' ? t('ui.owner.percentagePlaceholder') : t('ui.owner.fixedPlaceholder')}
+              placeholderTextColor={colors.placeholder}
+              style={[styles.formInput, { backgroundColor: colors.surface, borderColor: colors.border, color: colors.text }]}
+            />
+          </View>
+        ) : null}
+
         <TextInput
           value={stSpecialty}
           onChangeText={setStSpecialty}
@@ -3923,49 +5428,31 @@ export function StaffWorkspacesView() {
       </BottomSheet>
 
       {/* =================================================================== */}
-      {/* BOTTOM SHEET 5B: ADD / EDIT SERVICE CATEGORY                        */}
+      {/* BOTTOM SHEET 5B: SUGGEST ANOTHER TIME FOR BOOKING REQUEST           */}
       {/* =================================================================== */}
       <BottomSheet
-        visible={addCategorySheetOpen}
-        onClose={() => {
-          setAddCategorySheetOpen(false);
-          setEditingCatId(null);
-          setNewCatName('');
-        }}
-        title={
-          editingCatId
-            ? t('ui.sheet.editCategoryTitle')
-            : t('ui.sheet.addCategoryTitle')
-        }
-        subtitle={t('ui.sheet.addCategorySub')}
+        visible={Boolean(suggestSheetBookingId)}
+        onClose={() => setSuggestSheetBookingId(null)}
+        title={t('ui.approval.suggestSheetTitle')}
+        subtitle={t('ui.approval.suggestSheetSub')}
         footer={
           <Pressable
             onPress={() => {
-              const val = newCatName.trim();
-              if (!val) {
-                showToast({
-                  title: t('ui.toast.enterCategoryName'),
-                  tone: 'warning',
-                });
-                return;
-              }
-              haptics.medium();
-              if (editingCatId) {
-                updateCategory(editingCatId, val);
-                showToast({
-                  title: t('ui.toast.updatedCategory', { name: val }),
-                  tone: 'success',
-                });
-              } else {
-                addCategory(val);
-                showToast({
-                  title: t('ui.toast.addedCategory', { name: val }),
-                  tone: 'success',
-                });
-              }
-              setNewCatName('');
-              setEditingCatId(null);
-              setAddCategorySheetOpen(false);
+              if (!suggestSheetBookingId || !suggestSlot) return;
+              haptics.success();
+              suggestBookingTime(
+                suggestSheetBookingId,
+                suggestSlot,
+                suggestBarberId || undefined,
+                suggestNote,
+              );
+              setSuggestSheetBookingId(null);
+              showToast({
+                title: t('ui.approval.suggestedSentToast', {
+                  slot: suggestSlot,
+                }),
+                tone: 'success',
+              });
             }}
             style={[styles.fullActionBtn, { backgroundColor: colors.primary }]}
           >
@@ -3973,141 +5460,118 @@ export function StaffWorkspacesView() {
               variant="label"
               style={{ color: colors.onPrimary, fontSize: 12 }}
             >
-              {editingCatId
-                ? t('ui.sheet.updateCategoryBtn')
-                : t('ui.sheet.saveCategoryBtn')}
+              {t('ui.approval.sendSuggestionBtn')}
             </AppText>
           </Pressable>
         }
       >
-        <View style={{ gap: 6 }}>
-          <AppText variant="label" style={{ color: colors.textSecondary }}>
-            {t('ui.sheet.categoryNameLabel')}
-          </AppText>
-          <TextInput
-            value={newCatName}
-            onChangeText={setNewCatName}
-            placeholder={t('ui.owner.catPlaceholder')}
-            placeholderTextColor={colors.placeholder}
-            style={[
-              styles.formInput,
-              {
-                backgroundColor: colors.inputBackground,
-                borderColor: colors.border,
-                color: colors.text,
-              },
-            ]}
-          />
-        </View>
+        {(() => {
+          const req = suggestSheetBookingId
+            ? bookings.find((b) => b.id === suggestSheetBookingId)
+            : null;
+          if (!req) return null;
+          const slotCandidates = generateDaySlotMinutes(9 * 60, 21 * 60, 30);
+          return (
+            <View style={{ gap: spacing.md }}>
+              <View
+                style={[
+                  styles.cardBox,
+                  {
+                    backgroundColor: colors.inputBackground,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                <AppText variant="bodyBold" style={{ fontSize: 13 }}>
+                  {req.customerName}
+                </AppText>
+                <AppText variant="caption">
+                  {`${req.serviceNames.join(' + ')} (${req.duration}m) • ${t('ui.approval.requestedAt', { slot: req.timeSlot })}`}
+                </AppText>
+              </View>
 
-        <View style={{ gap: 8 }}>
-          <AppText variant="label" style={{ color: colors.textSecondary }}>
-            {t('ui.sheet.existingCategoriesLabel')}
-          </AppText>
-          <View style={styles.subStack}>
-            {categories.map((c) => {
-              const isEditingThis = editingCatId === c.id;
-              return (
-                <View
-                  key={c.id}
-                  style={[
-                    styles.upcomingRow,
-                    {
-                      backgroundColor: isEditingThis
-                        ? colors.primaryLight
-                        : colors.inputBackground,
-                      borderColor: isEditingThis
-                        ? colors.primary
-                        : colors.border,
-                      borderWidth: 1,
-                    },
-                  ]}
-                >
-                  <AppText
-                    variant="bodyBold"
-                    style={{
-                      color: isEditingThis ? colors.primary : colors.text,
-                      fontSize: 12,
-                      flex: 1,
-                    }}
-                  >
-                    {c.name}
-                  </AppText>
-                  <View style={styles.rowGapSm}>
-                    <Pressable
-                      onPress={() => {
-                        haptics.selection();
-                        setEditingCatId(c.id);
-                        setNewCatName(c.name);
-                      }}
-                      style={[
-                        styles.iconActionBtn,
-                        {
-                          backgroundColor: colors.primaryLight,
-                          borderColor: colors.primaryBorder,
-                        },
-                      ]}
-                    >
-                      <Ionicons
-                        name="create-outline"
-                        size={14}
-                        color={colors.primary}
-                      />
-                    </Pressable>
-                    {categories.length > 1 ? (
+              <View style={{ gap: 6 }}>
+                <AppText variant="label" style={{ color: colors.textSecondary }}>
+                  {t('ui.approval.pickSuggestedSlotLabel')}
+                </AppText>
+                <View style={styles.wrapRow}>
+                  {slotCandidates.map((m) => {
+                    const slotLabel = formatMinutesToTimeSlot(m);
+                    const fit = checkBarberIntervalFit({
+                      startMinutes: m,
+                      durationMinutes: req.duration,
+                      barberId: suggestBarberId || req.barberId,
+                      branchId: req.branchId,
+                      bookings,
+                      ignoreBookingId: req.id,
+                    });
+                    const active = suggestSlot === slotLabel;
+                    return (
                       <Pressable
+                        key={slotLabel}
                         onPress={() => {
-                          const catSrvCount = masterServices.filter(
-                            (s) => s.categoryId === c.id,
-                          ).length;
-                          setAddCategorySheetOpen(false);
-                          requestDeleteConfirm({
-                            entityTypeLabel: t('ui.delete.typeCategory'),
-                            itemName: c.name,
-                            itemDetails: t(
-                              'ui.owner.masterServicesListTitle',
-                              { count: catSrvCount },
-                            ),
-                            warningText: t('ui.delete.warningCategory'),
-                            onConfirm: () => {
-                              removeCategory(c.id);
-                              if (catalogFilterCatId === c.id) {
-                                setCatalogFilterCatId('ALL');
-                              }
-                              if (editingCatId === c.id) {
-                                setEditingCatId(null);
-                                setNewCatName('');
-                              }
-                              showToast({
-                                title: t('ui.toast.removedCategory', {
-                                  name: c.name,
-                                }),
-                                tone: 'info',
-                              });
-                            },
-                          });
+                          haptics.selection();
+                          setSuggestSlot(slotLabel);
                         }}
                         style={[
-                          styles.iconActionBtn,
+                          styles.filterPill,
                           {
-                            backgroundColor: colors.dangerLight,
-                            borderColor: colors.dangerBorder,
+                            backgroundColor: active
+                              ? colors.primary
+                              : fit.state === 'FREE'
+                                ? colors.surface
+                                : fit.state === 'TIGHT_GAP'
+                                  ? colors.warningLight
+                                  : colors.surfaceMuted,
+                            borderColor: active
+                              ? colors.primary
+                              : fit.state === 'CONFLICT'
+                                ? colors.dangerBorder
+                                : colors.border,
                           },
                         ]}
                       >
-                        <Ionicons
-                          name="trash-outline"
-                          size={14}
-                          color={colors.danger}
-                        />
+                        <AppText
+                          variant="label"
+                          style={{
+                            color: active
+                              ? colors.onPrimary
+                              : fit.state === 'CONFLICT'
+                                ? colors.danger
+                                : colors.text,
+                            fontSize: 11,
+                          }}
+                        >
+                          {slotLabel}
+                        </AppText>
                       </Pressable>
-                    ) : null}
-                  </View>
+                    );
+                  })}
                 </View>
-              );
-            })}
-          </View>
-        </View>
+              </View>
+
+              <View style={{ gap: 6 }}>
+                <AppText variant="label" style={{ color: colors.textSecondary }}>
+                  {t('ui.approval.optionalNoteLabel')}
+                </AppText>
+                <TextInput
+                  value={suggestNote}
+                  onChangeText={setSuggestNote}
+                  placeholder={t('ui.approval.optionalNotePlaceholder')}
+                  placeholderTextColor={colors.placeholder}
+                  style={[
+                    styles.formInput,
+                    {
+                      backgroundColor: colors.inputBackground,
+                      borderColor: colors.border,
+                      color: colors.text,
+                    },
+                  ]}
+                />
+              </View>
+            </View>
+          );
+        })()}
       </BottomSheet>
 
       {/* =================================================================== */}
@@ -4303,6 +5767,13 @@ export function StaffWorkspacesView() {
                 phone: editStPhone,
                 hasSmartphone: editStHasPhone,
               });
+              if (editStRole === 'BARBER') {
+                updateStaffCommission(
+                  editingStaffId,
+                  editStCommissionType,
+                  Number(editStCommissionValue) || 0,
+                );
+              }
               setEditingStaffId(null);
               showToast({
                 title: t('ui.toast.updatedStaff', { name }),
@@ -4381,6 +5852,39 @@ export function StaffWorkspacesView() {
           </View>
         </View>
 
+        {editStRole === 'BARBER' ? (
+          <View style={[styles.compensationBox, { backgroundColor: colors.inputBackground, borderColor: colors.border }]}>
+            <View>
+              <AppText variant="bodyBold" style={{ fontSize: 12 }}>{t('ui.owner.paymentSetup')}</AppText>
+              <AppText variant="caption" style={{ fontSize: 10 }}>{t('ui.owner.paymentSetupSub')}</AppText>
+            </View>
+            <View style={styles.grid2}>
+              {(['PERCENT', 'FIXED'] as CommissionType[]).map((type) => {
+                const active = editStCommissionType === type;
+                return (
+                  <Pressable
+                    key={type}
+                    onPress={() => setEditStCommissionType(type)}
+                    style={[styles.choiceChip, { backgroundColor: active ? colors.primaryLight : colors.surface, borderColor: active ? colors.primary : colors.border }]}
+                  >
+                    <AppText variant="label" style={{ color: active ? colors.primary : colors.textSecondary, fontSize: 11 }}>
+                      {type === 'PERCENT' ? t('ui.owner.percentage') : t('ui.owner.fixedAmount')}
+                    </AppText>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <TextInput
+              value={editStCommissionValue}
+              onChangeText={setEditStCommissionValue}
+              keyboardType="numeric"
+              placeholder={editStCommissionType === 'PERCENT' ? t('ui.owner.percentagePlaceholder') : t('ui.owner.fixedPlaceholder')}
+              placeholderTextColor={colors.placeholder}
+              style={[styles.formInput, { backgroundColor: colors.surface, borderColor: colors.border, color: colors.text }]}
+            />
+          </View>
+        ) : null}
+
         <View style={{ gap: 6 }}>
           <AppText variant="label" style={{ color: colors.textSecondary }}>
             {t('ui.staff.identifierLabel')}
@@ -4450,7 +5954,7 @@ export function StaffWorkspacesView() {
       </BottomSheet>
 
       {/* =================================================================== */}
-      {/* BOTTOM SHEET 5E: EDIT QUEUE / WALK-IN BOOKING                       */}
+      {/* BOTTOM SHEET 5E: EDIT QUEUE / WALK-IN BOOKING (MULTI-SERVICE)       */}
       {/* =================================================================== */}
       <BottomSheet
         visible={Boolean(editingBookingId)}
@@ -4460,13 +5964,32 @@ export function StaffWorkspacesView() {
         footer={
           <Pressable
             onPress={() => {
-              if (!editingBookingId) return;
-              const name = editBkName.trim() || 'Guest';
+              if (!editingBookingId || !editingBooking) return;
+              if (editBkServiceIds.length === 0) {
+                showToast({
+                  title: t('ui.multiSrv.minOneWarning'),
+                  tone: 'warning',
+                });
+                return;
+              }
+              if (currentSlotEval && !currentSlotEval.available) {
+                haptics.medium();
+                showToast({
+                  title: t('ui.editBk.errResolveConflict'),
+                  tone: 'warning',
+                });
+                return;
+              }
+              const name = editingBooking.isWalkIn
+                ? editBkName.trim() || 'Guest'
+                : editingBooking.customerName;
+              const targetBarberId =
+                role === 'barber' ? editingBooking.barberId : editBkBarberId;
               haptics.medium();
               updateQueueBooking(editingBookingId, {
                 customerName: name,
-                barberId: editBkBarberId,
-                serviceId: editBkServiceId,
+                barberId: targetBarberId,
+                serviceIds: editBkServiceIds,
                 timeSlot: editBkTimeSlot,
               });
               setEditingBookingId(null);
@@ -4475,137 +5998,450 @@ export function StaffWorkspacesView() {
                 tone: 'success',
               });
             }}
-            style={[styles.fullActionBtn, { backgroundColor: colors.primary }]}
+            style={[
+              styles.fullActionBtn,
+              {
+                backgroundColor:
+                  currentSlotEval && !currentSlotEval.available
+                    ? colors.warning
+                    : colors.primary,
+              },
+            ]}
           >
             <AppText
               variant="label"
               style={{ color: colors.onPrimary, fontSize: 12 }}
             >
-              {t('ui.sheet.updateBookingBtn')}
+              {t('ui.editBk.confirmSlotAndSaveBtn', {
+                slot: editBkTimeSlot || editingBooking?.timeSlot || '',
+              })}
             </AppText>
           </Pressable>
         }
       >
+        {/* 1. Customer Name: Locked for customer-placed bookings, Editable only for Walk-In bookings */}
         <View style={{ gap: 6 }}>
-          <AppText variant="label" style={{ color: colors.textSecondary }}>
-            {t('ui.auth.fullNameLabel')}
-          </AppText>
-          <TextInput
-            value={editBkName}
-            onChangeText={setEditBkName}
-            placeholder={t('ui.sheet.custNamePlaceholder')}
-            placeholderTextColor={colors.placeholder}
-            style={[
-              styles.formInput,
-              {
-                backgroundColor: colors.inputBackground,
-                borderColor: colors.border,
-                color: colors.text,
-              },
-            ]}
-          />
-        </View>
-
-        <View style={{ gap: 6 }}>
-          <AppText variant="label" style={{ color: colors.textSecondary }}>
-            {t('ui.sheet.timeSlotLabel')}
-          </AppText>
-          <TextInput
-            value={editBkTimeSlot}
-            onChangeText={setEditBkTimeSlot}
-            placeholder={t('ui.sheet.timeSlotLabel')}
-            placeholderTextColor={colors.placeholder}
-            style={[
-              styles.formInput,
-              {
-                backgroundColor: colors.inputBackground,
-                borderColor: colors.border,
-                color: colors.text,
-              },
-            ]}
-          />
-        </View>
-
-        <View style={{ gap: 6 }}>
-          <AppText variant="label" style={{ color: colors.textSecondary }}>
-            {t('ui.sheet.assignBarberLabel')}
-          </AppText>
-          <View style={styles.wrapRow}>
-            {staff
-              .filter((s) => s.role === 'BARBER')
-              .map((bar) => {
-                const active = editBkBarberId === bar.id;
-                return (
-                  <Pressable
-                    key={bar.id}
-                    onPress={() => setEditBkBarberId(bar.id)}
-                    style={[
-                      styles.filterPill,
-                      {
-                        backgroundColor: active
-                          ? colors.primaryLight
-                          : colors.inputBackground,
-                        borderColor: active ? colors.primary : colors.border,
-                      },
-                    ]}
-                  >
-                    <AppText
-                      variant="label"
-                      style={{
-                        color: active ? colors.primary : colors.textSecondary,
-                        fontSize: 11,
-                      }}
-                    >
-                      {bar.name}
-                    </AppText>
-                  </Pressable>
-                );
-              })}
-          </View>
-        </View>
-
-        <View style={{ gap: 6 }}>
-          <AppText variant="label" style={{ color: colors.textSecondary }}>
-            {t('ui.sheet.selectServiceLabel')}
-          </AppText>
-          <View style={styles.wrapRow}>
-            {masterServices.map((srv) => {
-              const active = editBkServiceId === srv.id;
-              return (
-                <Pressable
-                  key={srv.id}
-                  onPress={() => setEditBkServiceId(srv.id)}
-                  style={[
-                    styles.filterPill,
-                    {
-                      backgroundColor: active
-                        ? colors.primaryLight
-                        : colors.inputBackground,
-                      borderColor: active ? colors.primary : colors.border,
-                    },
-                  ]}
+          <View style={styles.rowBetween}>
+            <AppText variant="label" style={{ color: colors.textSecondary }}>
+              {t('ui.auth.fullNameLabel')}
+            </AppText>
+            {editingBooking ? (
+              <View
+                style={[
+                  styles.tinyTag,
+                  styles.rowGapSm,
+                  {
+                    backgroundColor: editingBooking.isWalkIn
+                      ? colors.warningLight
+                      : colors.primaryLight,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name={
+                    editingBooking.isWalkIn
+                      ? 'create-outline'
+                      : 'lock-closed-outline'
+                  }
+                  size={11}
+                  color={
+                    editingBooking.isWalkIn ? colors.warning : colors.primary
+                  }
+                />
+                <AppText
+                  variant="label"
+                  style={{
+                    color: editingBooking.isWalkIn
+                      ? colors.warning
+                      : colors.primary,
+                    fontSize: 9,
+                  }}
                 >
-                  <AppText
-                    variant="label"
-                    style={{
-                      color: active ? colors.primary : colors.textSecondary,
-                      fontSize: 11,
-                    }}
-                  >
-                    {`${srv.name} (${formatCurrency(srv.price)})`}
-                  </AppText>
-                </Pressable>
-              );
-            })}
+                  {editingBooking.isWalkIn
+                    ? t('ui.desk.walkInTag')
+                    : t('ui.editBk.customerLockedBadge')}
+                </AppText>
+              </View>
+            ) : null}
           </View>
+
+          {editingBooking && !editingBooking.isWalkIn ? (
+            <View
+              style={[
+                styles.cardBox,
+                {
+                  backgroundColor: colors.inputBackground,
+                  borderColor: colors.border,
+                  gap: 4,
+                  paddingVertical: 10,
+                },
+              ]}
+            >
+              <View style={styles.rowBetween}>
+                <View style={styles.rowGapSm}>
+                  <Ionicons
+                    name="person-circle-outline"
+                    size={18}
+                    color={colors.primary}
+                  />
+                  <AppText variant="bodyBold" style={{ fontSize: 13 }}>
+                    {editingBooking.customerName}
+                  </AppText>
+                </View>
+                <Ionicons
+                  name="lock-closed"
+                  size={14}
+                  color={colors.textMuted}
+                />
+              </View>
+              <AppText
+                variant="caption"
+                style={{ color: colors.textMuted, fontSize: 11 }}
+              >
+                {t('ui.editBk.customerLockedHint')}
+              </AppText>
+            </View>
+          ) : (
+            <TextInput
+              value={editBkName}
+              onChangeText={setEditBkName}
+              placeholder={t('ui.sheet.custNamePlaceholder')}
+              placeholderTextColor={colors.placeholder}
+              style={[
+                styles.formInput,
+                {
+                  backgroundColor: colors.inputBackground,
+                  borderColor: colors.border,
+                  color: colors.text,
+                },
+              ]}
+            />
+          )}
         </View>
+
+        {/* 2. Barber Assignment: Hidden for Barber Role (Barber can only edit their own bookings) */}
+        {role !== 'barber' ? (
+          <View style={{ gap: 6 }}>
+            <AppText variant="label" style={{ color: colors.textSecondary }}>
+              {t('ui.sheet.assignBarberLabel')}
+            </AppText>
+            <View style={styles.wrapRow}>
+              {staff
+                .filter(
+                  (s) =>
+                    s.role === 'BARBER' &&
+                    (!editingBooking ||
+                      s.assignedBranchId === editingBooking.branchId),
+                )
+                .map((bar) => {
+                  const active = editBkBarberId === bar.id;
+                  return (
+                    <Pressable
+                      key={bar.id}
+                      onPress={() => {
+                        haptics.selection();
+                        setEditBkBarberId(bar.id);
+                      }}
+                      style={[
+                        styles.filterPill,
+                        {
+                          backgroundColor: active
+                            ? colors.primaryLight
+                            : colors.inputBackground,
+                          borderColor: active ? colors.primary : colors.border,
+                        },
+                      ]}
+                    >
+                      <AppText
+                        variant="label"
+                        style={{
+                          color: active ? colors.primary : colors.textSecondary,
+                          fontSize: 11,
+                        }}
+                      >
+                        {bar.name}
+                      </AppText>
+                    </Pressable>
+                  );
+                })}
+            </View>
+          </View>
+        ) : null}
+
+        {/* 3. Rich Multi-Service Picker with Search, Category Filter & Selected Chips */}
+        <MultiServiceSelector
+          services={masterServices}
+          categories={categories}
+          selectedServiceIds={editBkServiceIds}
+          onToggleService={toggleEditBookingService}
+        />
+
+        {/* 4. Live Time-Slot Availability Check & Next Available Slots Suggestion */}
+        {editingBooking && currentSlotEval ? (
+          <View
+            style={[
+              styles.cardBox,
+              {
+                backgroundColor: colors.surface,
+                borderColor: currentSlotEval.available
+                  ? colors.successBorder
+                  : colors.dangerBorder,
+                borderWidth: 1.5,
+                gap: 10,
+              },
+            ]}
+          >
+            {/* Availability Status Banner */}
+            <View
+              style={[
+                styles.cardBox,
+                {
+                  backgroundColor: currentSlotEval.available
+                    ? colors.successLight
+                    : colors.dangerLight,
+                  borderColor: currentSlotEval.available
+                    ? colors.successBorder
+                    : colors.dangerBorder,
+                  gap: 4,
+                  paddingVertical: 10,
+                },
+              ]}
+            >
+              <View style={styles.rowGapSm}>
+                <Ionicons
+                  name={
+                    currentSlotEval.available
+                      ? 'checkmark-circle'
+                      : 'warning'
+                  }
+                  size={18}
+                  color={
+                    currentSlotEval.available ? colors.success : colors.danger
+                  }
+                />
+                <AppText
+                  variant="bodyBold"
+                  style={{
+                    color: currentSlotEval.available
+                      ? colors.success
+                      : colors.danger,
+                    fontSize: 12,
+                    flex: 1,
+                  }}
+                >
+                  {currentSlotEval.available
+                    ? t('ui.editBk.slotAvailableTitle', {
+                        slot: editBkTimeSlot,
+                        endTime: currentSlotEval.endTimeStr,
+                        mins: editTotalDuration,
+                      })
+                    : t('ui.editBk.slotConflictTitle', {
+                        slot: editBkTimeSlot,
+                        mins: editTotalDuration,
+                      })}
+                </AppText>
+              </View>
+              <AppText
+                variant="caption"
+                style={{
+                  color: currentSlotEval.available
+                    ? colors.success
+                    : colors.danger,
+                  fontSize: 11,
+                  lineHeight: 16,
+                }}
+              >
+                {currentSlotEval.available
+                  ? t('ui.editBk.slotAvailableSub', {
+                      barber: editTargetBarber.name,
+                      mins: editTotalDuration,
+                    })
+                  : t('ui.editBk.slotConflictSub', {
+                      slot: editBkTimeSlot,
+                      endTime: currentSlotEval.endTimeStr,
+                      customer:
+                        currentSlotEval.conflictBooking?.customerName ?? '',
+                      conflictSlot: currentSlotEval.conflictBooking
+                        ? `${currentSlotEval.conflictBooking.timeSlot} – ${minsToSlotStr(
+                            parseSlotToMins(
+                              currentSlotEval.conflictBooking.timeSlot,
+                            ) +
+                              Math.max(
+                                currentSlotEval.conflictBooking.duration || 30,
+                                15,
+                              ),
+                          )}`
+                        : '',
+                    })}
+              </AppText>
+            </View>
+
+            {/* Next Available Slots for Selected Services (Highlighted when conflict or rescheduling) */}
+            <View style={{ gap: 6 }}>
+              <AppText
+                variant="label"
+                style={{
+                  color: currentSlotEval.available
+                    ? colors.textSecondary
+                    : colors.primary,
+                  fontSize: 10,
+                }}
+              >
+                {t('ui.editBk.nextAvailableSlotsLabel', {
+                  mins: editTotalDuration,
+                })}
+              </AppText>
+              {fallbackAvailableSlots.length === 0 ? (
+                <AppText
+                  variant="caption"
+                  style={{ color: colors.danger, fontSize: 11 }}
+                >
+                  {t('ui.editBk.errResolveConflict')}
+                </AppText>
+              ) : (
+                <View style={styles.wrapRow}>
+                  {fallbackAvailableSlots.map((slotItem) => {
+                    const isSelected = editBkTimeSlot === slotItem.slotStr;
+                    return (
+                      <Pressable
+                        key={`next-${slotItem.slotStr}`}
+                        onPress={() => {
+                          haptics.selection();
+                          setEditBkTimeSlot(slotItem.slotStr);
+                        }}
+                        style={[
+                          styles.filterPill,
+                          styles.rowGapSm,
+                          {
+                            backgroundColor: isSelected
+                              ? colors.success
+                              : colors.successLight,
+                            borderColor: isSelected
+                              ? colors.success
+                              : colors.successBorder,
+                            paddingVertical: 7,
+                            paddingHorizontal: 11,
+                          },
+                        ]}
+                      >
+                        <Ionicons
+                          name={
+                            isSelected
+                              ? 'checkmark-circle'
+                              : 'time-outline'
+                          }
+                          size={13}
+                          color={
+                            isSelected ? colors.onPrimary : colors.success
+                          }
+                        />
+                        <AppText
+                          variant="label"
+                          style={{
+                            color: isSelected
+                              ? colors.onPrimary
+                              : colors.success,
+                            fontSize: 11,
+                          }}
+                        >
+                          {`${slotItem.slotStr} – ${slotItem.endTimeStr}`}
+                        </AppText>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              )}
+            </View>
+
+            {/* Full Day Schedule Slots (Shows both Free and Occupied slots for transparency) */}
+            <View style={{ gap: 6 }}>
+              <AppText
+                variant="label"
+                style={{ color: colors.textMuted, fontSize: 10 }}
+              >
+                {`${t('ui.editBk.allDaySlotsLabel')} (${formatIsoDateShort(editTargetIsoDate)} • ${editTotalDuration}m)`}
+              </AppText>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: 6, paddingVertical: 2 }}
+              >
+                {evaluatedDaySlots.map((slotItem) => {
+                  const isSelected = editBkTimeSlot === slotItem.slotStr;
+                  const isAvailable = slotItem.available;
+                  return (
+                    <Pressable
+                      key={`all-${slotItem.slotStr}`}
+                      onPress={() => {
+                        haptics.selection();
+                        setEditBkTimeSlot(slotItem.slotStr);
+                      }}
+                      style={[
+                        styles.filterPill,
+                        styles.rowGapSm,
+                        {
+                          backgroundColor: isSelected
+                            ? isAvailable
+                              ? colors.primary
+                              : colors.danger
+                            : isAvailable
+                              ? colors.inputBackground
+                              : colors.dangerLight,
+                          borderColor: isSelected
+                            ? isAvailable
+                              ? colors.primary
+                              : colors.danger
+                            : isAvailable
+                              ? colors.border
+                              : colors.dangerBorder,
+                          opacity: isAvailable || isSelected ? 1 : 0.78,
+                        },
+                      ]}
+                    >
+                      <Ionicons
+                        name={
+                          isAvailable
+                            ? isSelected
+                              ? 'checkmark-circle'
+                              : 'ellipse-outline'
+                            : 'close-circle-outline'
+                        }
+                        size={12}
+                        color={
+                          isSelected
+                            ? colors.onPrimary
+                            : isAvailable
+                              ? colors.primary
+                              : colors.danger
+                        }
+                      />
+                      <AppText
+                        variant="label"
+                        style={{
+                          color: isSelected
+                            ? colors.onPrimary
+                            : isAvailable
+                              ? colors.text
+                              : colors.danger,
+                          fontSize: 11,
+                        }}
+                      >
+                        {slotItem.slotStr}
+                      </AppText>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            </View>
+          </View>
+        ) : null}
       </BottomSheet>
 
       {/* =================================================================== */}
-      {/* BOTTOM SHEET 6: CREATE NEW BRANCH                                   */}
+      {/* BOTTOM SHEET 6: CREATE NEW BRANCH (with Exact Map Location Picker)  */}
       {/* =================================================================== */}
       <BottomSheet
-        visible={newBranchOpen}
+        visible={newBranchOpen && !nbMapPickerOpen}
         onClose={() => setNewBranchOpen(false)}
         title={t('ui.sheet.createNewBranch')}
         footer={
@@ -4622,12 +6458,15 @@ export function StaffWorkspacesView() {
               haptics.medium();
               createBranch({
                 name,
-                area: nbArea.trim(),
+                area: nbArea.trim() || nbLocation?.label || 'Colombo',
+                lat: nbLocation?.lat,
+                lng: nbLocation?.lng,
                 description: nbDesc.trim(),
                 audience: nbAud,
               });
               setNbName('');
               setNbArea('');
+              setNbLocation(null);
               setNbDesc('');
               setNewBranchOpen(false);
               showToast({
@@ -4674,6 +6513,38 @@ export function StaffWorkspacesView() {
             },
           ]}
         />
+        <Pressable
+          onPress={() => {
+            haptics.light();
+            setNbMapPickerOpen(true);
+          }}
+          style={[
+            styles.locationPickBtn,
+            {
+              backgroundColor: colors.primaryLight,
+              borderColor: colors.primaryBorder,
+            },
+          ]}
+        >
+          <Ionicons name="map-outline" size={16} color={colors.primary} />
+          <View style={styles.flex}>
+            <AppText
+              variant="bodyBold"
+              style={{ color: colors.primary, fontSize: 12 }}
+              numberOfLines={1}
+            >
+              {nbLocation
+                ? nbLocation.label
+                : t('ui.location.pinBranchExactBtn')}
+            </AppText>
+            {nbLocation ? (
+              <AppText variant="caption" style={{ fontSize: 10 }}>
+                {`${nbLocation.lat.toFixed(5)}, ${nbLocation.lng.toFixed(5)}`}
+              </AppText>
+            ) : null}
+          </View>
+          <Ionicons name="chevron-forward" size={16} color={colors.primary} />
+        </Pressable>
         <TextInput
           value={nbDesc}
           onChangeText={setNbDesc}
@@ -4735,8 +6606,24 @@ export function StaffWorkspacesView() {
         </View>
       </BottomSheet>
 
+      {/* CREATE NEW BRANCH EXACT MAP LOCATION PICKER */}
+      <LocationMapPicker
+        visible={nbMapPickerOpen}
+        initialLocation={nbLocation}
+        title={t('ui.location.salonExactLocationLabel')}
+        subtitle={t('ui.location.salonExactHint')}
+        onClose={() => setNbMapPickerOpen(false)}
+        onConfirm={(loc) => {
+          setNbLocation(loc);
+          if (!nbArea.trim()) {
+            setNbArea(loc.label);
+          }
+          setNbMapPickerOpen(false);
+        }}
+      />
+
       {/* =================================================================== */}
-      {/* BOTTOM SHEET 7: ADD WALK-IN CUSTOMER (OWNER / REC / BARBER)         */}
+      {/* BOTTOM SHEET 7: ADD WALK-IN CUSTOMER (MULTI-SERVICE)                */}
       {/* =================================================================== */}
       <BottomSheet
         visible={walkInOpen}
@@ -4746,11 +6633,18 @@ export function StaffWorkspacesView() {
         footer={
           <Pressable
             onPress={() => {
+              if (wiServiceIds.length === 0) {
+                showToast({
+                  title: t('ui.multiSrv.minOneWarning'),
+                  tone: 'warning',
+                });
+                return;
+              }
               haptics.medium();
               const addedName = addWalkInBooking({
                 branchId: wiBranchId,
                 barberId: wiBarberId,
-                serviceId: wiServiceId,
+                serviceIds: wiServiceIds,
                 customerName: wiCustName,
               });
               setWalkInOpen(false);
@@ -4824,43 +6718,12 @@ export function StaffWorkspacesView() {
           </View>
         ) : null}
 
-        <View style={{ gap: 6 }}>
-          <AppText variant="label" style={{ color: colors.textSecondary }}>
-            {t('ui.sheet.selectServiceLabel')}
-          </AppText>
-          {wiServices.map((s) => {
-            const active = wiServiceId === s.id;
-            return (
-              <Pressable
-                key={s.id}
-                onPress={() => setWiServiceId(s.id)}
-                style={[
-                  styles.sheetOptionCard,
-                  {
-                    backgroundColor: active
-                      ? colors.successLight
-                      : colors.inputBackground,
-                    borderColor: active ? colors.success : colors.border,
-                  },
-                ]}
-              >
-                <AppText
-                  variant="bodyBold"
-                  style={{ fontSize: 12, flex: 1 }}
-                  numberOfLines={1}
-                >
-                  {s.name}
-                </AppText>
-                <AppText
-                  variant="bodyBold"
-                  style={{ color: colors.success, fontSize: 12 }}
-                >
-                  {formatCurrency(s.price)}
-                </AppText>
-              </Pressable>
-            );
-          })}
-        </View>
+        <MultiServiceSelector
+          services={wiServices.length > 0 ? wiServices : masterServices}
+          categories={categories}
+          selectedServiceIds={wiServiceIds}
+          onToggleService={toggleWalkInService}
+        />
       </BottomSheet>
 
       {/* =================================================================== */}
@@ -5193,29 +7056,14 @@ function FullScreenOwnerCompletedBookingsModal({
   const barberLabel = selectedBarberObj
     ? selectedBarberObj.name
     : t('ui.owner.allBarbers');
-  const dateLabel =
-    dateKey === 'TODAY'
-      ? t('ui.owner.date.today')
-      : dateKey === 'YESTERDAY'
-        ? t('ui.owner.date.yesterday')
-        : dateKey === 'WEEK'
-          ? t('ui.owner.date.week')
-          : t('ui.owner.date.month');
+  const dateMeta = getDateFilterMeta(dateKey, t);
+  const dateLabel = dateMeta.titleLabel;
 
   const filteredCompleted = bookings.filter((b) => {
     if (b.status !== 'COMPLETED') return false;
     const matchBranch = branchId === 'ALL' || b.branchId === branchId;
     const matchBarber = barberId === 'ALL' || b.barberId === barberId;
-    const matchDate =
-      dateKey === 'MONTH'
-        ? true
-        : dateKey === 'WEEK'
-          ? b.dateKey === 'TODAY' ||
-            b.dateKey === 'YESTERDAY' ||
-            b.dateKey === 'WEEK'
-          : dateKey === 'YESTERDAY'
-            ? b.dateKey === 'YESTERDAY'
-            : b.dateKey === 'TODAY';
+    const matchDate = bookingMatchesDateFilter(b, dateKey, t);
     return matchBranch && matchBarber && matchDate;
   });
 
@@ -5358,7 +7206,7 @@ function FullScreenOwnerCompletedBookingsModal({
                 styles.filterTriggerCard,
                 {
                   backgroundColor: colors.inputBackground,
-                  borderColor: colors.border,
+                  borderColor: colors.primaryBorder,
                 },
               ]}
             >
@@ -5373,40 +7221,101 @@ function FullScreenOwnerCompletedBookingsModal({
                 >
                   {dateLabel}
                 </AppText>
+                <AppText
+                  variant="caption"
+                  style={{ color: colors.primary, fontSize: 9 }}
+                  numberOfLines={1}
+                >
+                  {dateMeta.rangeLabel}
+                </AppText>
               </View>
               <Ionicons
                 name="calendar-outline"
-                size={13}
-                color={colors.textMuted}
+                size={14}
+                color={colors.primary}
               />
             </Pressable>
           </View>
 
+          {/* Well-Spaced Filtered Revenue Card with Explicit Date / From-To Range */}
           <View
             style={[
-              styles.rowBetween,
+              styles.filteredRevenueCard,
               {
                 backgroundColor: colors.primaryLight,
                 borderColor: colors.primaryBorder,
-                borderWidth: 1,
-                borderRadius: radius.md,
-                paddingHorizontal: spacing.md,
-                paddingVertical: spacing.sm,
               },
             ]}
           >
-            <AppText
-              variant="label"
-              style={{ color: colors.primary, fontSize: 11 }}
-            >
-              {`${t('ui.owner.filteredRevenueLabel')} (${branchLabel} • ${barberLabel} • ${dateLabel})`}
-            </AppText>
-            <AppText
-              variant="heading3"
-              style={{ color: colors.primary, fontSize: 14 }}
-            >
-              {formatCurrency(filteredRevenue)}
-            </AppText>
+            <View style={[styles.flex, { gap: 4 }]}>
+              <AppText
+                variant="label"
+                style={{ color: colors.primary, fontSize: 11 }}
+              >
+                {t('ui.owner.filteredRevenueLabel')}
+              </AppText>
+              <AppText
+                variant="caption"
+                style={{ color: colors.textSecondary, fontSize: 11 }}
+                numberOfLines={1}
+              >
+                {`${branchLabel} • ${barberLabel}`}
+              </AppText>
+              <View style={styles.rowGapSm}>
+                <View
+                  style={[
+                    styles.dateRangeBadgePill,
+                    {
+                      backgroundColor: colors.surface,
+                      borderColor: colors.primaryBorder,
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name="calendar-outline"
+                    size={11}
+                    color={colors.primary}
+                  />
+                  <AppText
+                    variant="label"
+                    style={{ color: colors.primary, fontSize: 10 }}
+                    numberOfLines={1}
+                  >
+                    {dateMeta.isRange
+                      ? `${dateLabel}: ${dateMeta.rangeLabel}`
+                      : dateMeta.combinedLabel}
+                  </AppText>
+                </View>
+              </View>
+            </View>
+
+            <View style={styles.filteredRevenueRight}>
+              <AppText
+                variant="heading2"
+                style={{ color: colors.primary, fontSize: 18 }}
+              >
+                {formatCurrency(filteredRevenue)}
+              </AppText>
+              <View
+                style={[
+                  styles.tinyTag,
+                  {
+                    backgroundColor: colors.surface,
+                    borderColor: colors.primaryBorder,
+                    borderWidth: 1,
+                  },
+                ]}
+              >
+                <AppText
+                  variant="label"
+                  style={{ color: colors.primary, fontSize: 9 }}
+                >
+                  {t('ui.owner.completedBadge', {
+                    count: filteredCompleted.length,
+                  })}
+                </AppText>
+              </View>
+            </View>
           </View>
         </View>
 
@@ -5631,51 +7540,467 @@ function FullScreenOwnerCompletedBookingsModal({
           })}
         </BottomSheet>
 
-        {/* Filter Sheet 3: Date Range */}
-        <BottomSheet
+        {/* Filter Sheet 3: Date Range & Interactive Calendar Picker */}
+        <OwnerDateFilterSheet
           visible={dateSheetOpen}
           onClose={() => setDateSheetOpen(false)}
-          title={t('ui.sheet.filterByDate')}
+          selectedDateKey={dateKey}
+          onSelectDateKey={(key) => {
+            onChangeDate(key);
+            setDateSheetOpen(false);
+          }}
+          bookings={bookings}
+        />
+      </View>
+    </Modal>
+  );
+}
+
+function OwnerDateFilterSheet({
+  visible,
+  onClose,
+  selectedDateKey,
+  onSelectDateKey,
+  bookings,
+}: {
+  visible: boolean;
+  onClose: () => void;
+  selectedDateKey: DateFilterKey;
+  onSelectDateKey: (key: DateFilterKey) => void;
+  bookings: SalonBooking[];
+}) {
+  const t = useT();
+  const { colors } = useTheme();
+
+  // Calendar month state (default Nov 2026: year 2026, month 10 in 0-indexed)
+  const [calYear, setCalYear] = useState(2026);
+  const [calMonth, setCalMonth] = useState(10); // 10 = November, 9 = October
+  const [calMode, setCalMode] = useState<'SINGLE' | 'RANGE'>('SINGLE');
+  const [pendingKey, setPendingKey] = useState<DateFilterKey>(selectedDateKey);
+  const [rangeStartIso, setRangeStartIso] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (visible) {
+      setPendingKey(selectedDateKey);
+      setRangeStartIso(null);
+    }
+  }, [visible, selectedDateKey]);
+
+  const activeKey = visible ? pendingKey : selectedDateKey;
+  const activeMeta = getDateFilterMeta(activeKey, t);
+
+  const completedIsoSet = new Set(
+    bookings
+      .filter((b) => b.status === 'COMPLETED')
+      .map((b) => getBookingIsoDate(b)),
+  );
+
+  // Compute calendar grid for calYear / calMonth
+  const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
+  // Monday-first offset (0 = Mon ... 6 = Sun)
+  const firstDayDow = (new Date(calYear, calMonth, 1).getDay() + 6) % 7;
+
+  const calendarCells: (string | null)[] = [];
+  for (let i = 0; i < firstDayDow; i += 1) {
+    calendarCells.push(null);
+  }
+  for (let day = 1; day <= daysInMonth; day += 1) {
+    const mm = String(calMonth + 1).padStart(2, '0');
+    const dd = String(day).padStart(2, '0');
+    calendarCells.push(`${calYear}-${mm}-${dd}`);
+  }
+
+  const goPrevMonth = () => {
+    haptics.selection();
+    if (calMonth === 0) {
+      setCalYear((y) => y - 1);
+      setCalMonth(11);
+    } else {
+      setCalMonth((m) => m - 1);
+    }
+  };
+
+  const goNextMonth = () => {
+    haptics.selection();
+    if (calMonth === 11) {
+      setCalYear((y) => y + 1);
+      setCalMonth(0);
+    } else {
+      setCalMonth((m) => m + 1);
+    }
+  };
+
+  const handleDayPress = (iso: string) => {
+    haptics.selection();
+    if (calMode === 'SINGLE') {
+      setRangeStartIso(null);
+      setPendingKey(iso);
+      return;
+    }
+    // Custom Range mode (From -> To)
+    if (!rangeStartIso) {
+      setRangeStartIso(iso);
+      setPendingKey(`RANGE:${iso}:${iso}`);
+    } else {
+      const s = rangeStartIso <= iso ? rangeStartIso : iso;
+      const e = rangeStartIso <= iso ? iso : rangeStartIso;
+      setRangeStartIso(null);
+      setPendingKey(`RANGE:${s}:${e}`);
+    }
+  };
+
+  const presets: {
+    key: DateFilterKey;
+    title: string;
+    rangeSub: string;
+  }[] = [
+    {
+      key: 'TODAY',
+      title: t('ui.owner.date.today'),
+      rangeSub: 'Nov 23, 2026',
+    },
+    {
+      key: 'YESTERDAY',
+      title: t('ui.owner.date.yesterday'),
+      rangeSub: 'Nov 22, 2026',
+    },
+    {
+      key: 'WEEK',
+      title: t('ui.owner.date.week'),
+      rangeSub: 'Nov 17 – Nov 23, 2026',
+    },
+    {
+      key: 'MONTH',
+      title: t('ui.owner.date.month'),
+      rangeSub: 'Oct 25 – Nov 23, 2026',
+    },
+  ];
+
+  const weekDays = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
+
+  return (
+    <BottomSheet
+      visible={visible}
+      onClose={onClose}
+      title={t('ui.sheet.filterByDate')}
+      footer={
+        <Pressable
+          onPress={() => {
+            haptics.medium();
+            onSelectDateKey(activeKey);
+          }}
+          style={[styles.fullActionBtn, { backgroundColor: colors.primary }]}
         >
-          {(
-            [
-              { key: 'TODAY', label: t('ui.owner.date.todayFull') },
-              { key: 'YESTERDAY', label: t('ui.owner.date.yesterdayFull') },
-              { key: 'WEEK', label: t('ui.owner.date.weekFull') },
-              { key: 'MONTH', label: t('ui.owner.date.monthFull') },
-            ] as { key: DateFilterKey; label: string }[]
-          ).map((d) => {
-            const active = dateKey === d.key;
+          <AppText
+            variant="label"
+            style={{ color: colors.onPrimary, fontSize: 12 }}
+          >
+            {`${t('ui.date.applyCustomDateBtn')} (${activeMeta.rangeLabel})`}
+          </AppText>
+        </Pressable>
+      }
+    >
+      {/* Active Selected Period Summary Banner */}
+      <View
+        style={[
+          styles.selectedPeriodBanner,
+          {
+            backgroundColor: colors.primaryLight,
+            borderColor: colors.primaryBorder,
+          },
+        ]}
+      >
+        <View style={[styles.rowGapSm, styles.flex]}>
+          <View
+            style={[
+              styles.qaIconBox,
+              { backgroundColor: colors.primary, width: 32, height: 32 },
+            ]}
+          >
+            <Ionicons
+              name="calendar-outline"
+              size={16}
+              color={colors.onPrimary}
+            />
+          </View>
+          <View style={styles.flex}>
+            <AppText
+              variant="label"
+              style={{ color: colors.primary, fontSize: 9 }}
+            >
+              {t('ui.date.selectedPeriodLabel')}
+            </AppText>
+            <AppText
+              variant="bodyBold"
+              style={{ color: colors.text, fontSize: 13 }}
+            >
+              {activeMeta.isRange
+                ? `${activeMeta.titleLabel} • ${activeMeta.rangeLabel}`
+                : activeMeta.combinedLabel}
+            </AppText>
+          </View>
+        </View>
+      </View>
+
+      {/* Quick Presets with Explicit Date / From-To Subtitles */}
+      <View style={{ gap: 6 }}>
+        <AppText variant="label" style={{ color: colors.textSecondary }}>
+          {t('ui.date.quickPresetsLabel')}
+        </AppText>
+        <View style={styles.presetGrid2}>
+          {presets.map((p) => {
+            const active = activeKey === p.key;
             return (
               <Pressable
-                key={d.key}
+                key={p.key}
                 onPress={() => {
                   haptics.selection();
-                  onChangeDate(d.key);
-                  setDateSheetOpen(false);
+                  setRangeStartIso(null);
+                  setPendingKey(p.key);
+                  onSelectDateKey(p.key);
                 }}
                 style={[
-                  styles.sheetOptionCard,
+                  styles.presetDateCard,
                   {
                     backgroundColor: active
                       ? colors.primaryLight
-                      : colors.surface,
+                      : colors.inputBackground,
                     borderColor: active ? colors.primary : colors.border,
                   },
                 ]}
               >
-                <AppText variant="bodyBold" style={{ fontSize: 13 }}>
-                  {d.label}
+                <View style={styles.rowBetween}>
+                  <AppText
+                    variant="bodyBold"
+                    style={{
+                      color: active ? colors.primary : colors.text,
+                      fontSize: 12,
+                    }}
+                  >
+                    {p.title}
+                  </AppText>
+                  {active ? (
+                    <Ionicons
+                      name="checkmark-circle"
+                      size={15}
+                      color={colors.primary}
+                    />
+                  ) : null}
+                </View>
+                <AppText
+                  variant="caption"
+                  style={{
+                    color: active ? colors.primary : colors.textSecondary,
+                    fontSize: 10,
+                  }}
+                >
+                  {p.rangeSub}
                 </AppText>
-                {active ? (
-                  <Ionicons name="checkmark" size={18} color={colors.primary} />
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+
+      {/* Interactive Calendar Section */}
+      <View
+        style={[
+          styles.calendarCardBox,
+          {
+            backgroundColor: colors.inputBackground,
+            borderColor: colors.border,
+          },
+        ]}
+      >
+        <View style={styles.rowBetween}>
+          <AppText variant="bodyBold" style={{ fontSize: 12 }}>
+            {t('ui.date.calendarPickLabel')}
+          </AppText>
+        </View>
+
+        {/* Calendar Selection Mode Toggle: Single Date vs Custom Range (From - To) */}
+        <View
+          style={[
+            styles.subTabBar,
+            { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1 },
+          ]}
+        >
+          {(
+            [
+              { key: 'SINGLE', label: t('ui.date.calendarModeSingle') },
+              { key: 'RANGE', label: t('ui.date.calendarModeRange') },
+            ] as const
+          ).map((m) => {
+            const active = calMode === m.key;
+            return (
+              <Pressable
+                key={m.key}
+                onPress={() => {
+                  haptics.selection();
+                  setCalMode(m.key);
+                  setRangeStartIso(null);
+                }}
+                style={[
+                  styles.subTabBtn,
+                  active && { backgroundColor: colors.primaryLight },
+                ]}
+              >
+                <AppText
+                  variant="label"
+                  style={{
+                    color: active ? colors.primary : colors.textSecondary,
+                    fontSize: 10,
+                  }}
+                >
+                  {m.label}
+                </AppText>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {calMode === 'RANGE' && rangeStartIso ? (
+          <View
+            style={[
+              styles.infoBanner,
+              {
+                backgroundColor: colors.primaryLight,
+                borderColor: colors.primaryBorder,
+                paddingVertical: 6,
+              },
+            ]}
+          >
+            <Ionicons
+              name="information-circle-outline"
+              size={14}
+              color={colors.primary}
+            />
+            <AppText
+              variant="caption"
+              style={{ color: colors.primary, fontSize: 10, flex: 1 }}
+            >
+              {`${formatIsoDateReadable(rangeStartIso)} → ${t('ui.date.tapEndDayHint')}`}
+            </AppText>
+          </View>
+        ) : null}
+
+        {/* Month Navigation Header */}
+        <View style={styles.rowBetween}>
+          <Pressable
+            onPress={goPrevMonth}
+            style={[
+              styles.iconActionBtn,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}
+          >
+            <Ionicons name="chevron-back" size={15} color={colors.text} />
+          </Pressable>
+          <AppText variant="bodyBold" style={{ fontSize: 13 }}>
+            {`${MONTH_FULL_NAMES[calMonth] ?? 'November'} ${calYear}`}
+          </AppText>
+          <Pressable
+            onPress={goNextMonth}
+            style={[
+              styles.iconActionBtn,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}
+          >
+            <Ionicons name="chevron-forward" size={15} color={colors.text} />
+          </Pressable>
+        </View>
+
+        {/* Weekday Headers */}
+        <View style={styles.calendarWeekHeader}>
+          {weekDays.map((wd) => (
+            <View key={wd} style={styles.calendarDayCell}>
+              <AppText
+                variant="label"
+                style={{ color: colors.textMuted, fontSize: 10 }}
+              >
+                {wd}
+              </AppText>
+            </View>
+          ))}
+        </View>
+
+        {/* Calendar Days Grid */}
+        <View style={styles.calendarGrid}>
+          {calendarCells.map((iso, idx) => {
+            if (!iso) {
+              return <View key={`empty-${idx}`} style={styles.calendarDayCell} />;
+            }
+            const dayNum = parseInt(iso.split('-')[2] ?? '1', 10);
+            const isStartOrEnd =
+              iso === activeMeta.startIso || iso === activeMeta.endIso;
+            const isInRange =
+              iso >= activeMeta.startIso && iso <= activeMeta.endIso;
+            const hasBookings = completedIsoSet.has(iso);
+
+            return (
+              <Pressable
+                key={iso}
+                onPress={() => handleDayPress(iso)}
+                style={[
+                  styles.calendarDayCell,
+                  styles.calendarDayBtn,
+                  {
+                    backgroundColor: isStartOrEnd
+                      ? colors.primary
+                      : isInRange
+                        ? colors.primaryLight
+                        : colors.surface,
+                    borderColor: isStartOrEnd
+                      ? colors.primary
+                      : isInRange
+                        ? colors.primaryBorder
+                        : colors.border,
+                  },
+                ]}
+              >
+                <AppText
+                  variant="bodyBold"
+                  style={{
+                    color: isStartOrEnd
+                      ? colors.onPrimary
+                      : isInRange
+                        ? colors.primary
+                        : colors.text,
+                    fontSize: 11,
+                  }}
+                >
+                  {String(dayNum)}
+                </AppText>
+                {hasBookings ? (
+                  <View
+                    style={[
+                      styles.calendarBookingDot,
+                      {
+                        backgroundColor: isStartOrEnd
+                          ? colors.onPrimary
+                          : colors.success,
+                      },
+                    ]}
+                  />
                 ) : null}
               </Pressable>
             );
           })}
-        </BottomSheet>
+        </View>
+
+        {/* Legend for booking dots */}
+        <View style={styles.rowGapSm}>
+          <View
+            style={[
+              styles.calendarBookingDot,
+              { backgroundColor: colors.success },
+            ]}
+          />
+          <AppText variant="caption" style={{ fontSize: 10 }}>
+            {t('ui.date.hasBookingsDotLegend')}
+          </AppText>
+        </View>
       </View>
-    </Modal>
+    </BottomSheet>
   );
 }
 
@@ -5699,14 +8024,17 @@ function FullScreenOwnerBranchDetailModal({
     (s) => s.closeOwnerBranchDetail,
   );
   const setBranchAudience = useMockAppStore((s) => s.setBranchAudience);
-  const toggleBranchOpenToday = useMockAppStore((s) => s.toggleBranchOpenToday);
+  const setBranchOpenStatus = useMockAppStore((s) => s.setBranchOpenStatus);
   const toggleBranchService = useMockAppStore((s) => s.toggleBranchService);
   const updateBranchDetails = useMockAppStore((s) => s.updateBranchDetails);
   const removeBranch = useMockAppStore((s) => s.removeBranch);
 
   const [editSheetOpen, setEditSheetOpen] = useState(false);
+  const [editMapOpen, setEditMapOpen] = useState(false);
   const [editName, setEditName] = useState('');
   const [editArea, setEditArea] = useState('');
+  const [editLat, setEditLat] = useState(DEFAULT_SRI_LANKA_LOCATION.lat);
+  const [editLng, setEditLng] = useState(DEFAULT_SRI_LANKA_LOCATION.lng);
   const [editDesc, setEditDesc] = useState('');
   const [editHours, setEditHours] = useState('');
   const [editIsOpen, setEditIsOpen] = useState(true);
@@ -5737,9 +8065,11 @@ function FullScreenOwnerBranchDetailModal({
             : 4;
     setEditName(branch.name);
     setEditArea(branch.area);
+    setEditLat(branch.lat);
+    setEditLng(branch.lng);
     setEditDesc(branch.description);
     setEditHours(branch.openHours);
-    setEditIsOpen(branch.isOpenToday);
+    setEditIsOpen(branchOpenNow(branch));
     setEditCoverIdx(defaultCover);
     setEditGallery(
       branch.gallery.map((g, idx) => ({
@@ -5873,26 +8203,23 @@ function FullScreenOwnerBranchDetailModal({
             >
               <View style={styles.rowBetween}>
                 <View style={styles.rowGapSm}>
-                  <AudienceBadge audience={branch.audience} />
-                  <View
-                    style={[
-                      styles.pill,
-                      {
-                        backgroundColor: branch.isOpenToday
-                          ? colors.success
-                          : colors.danger,
-                      },
-                    ]}
-                  >
-                    <AppText
-                      variant="label"
-                      style={{ color: colors.onPrimary, fontSize: 10 }}
-                    >
-                      {branch.isOpenToday
+                  <StatusDotLabel
+                    label={
+                      branchOpenNow(branch)
                         ? t('ui.status.openToday')
-                        : t('ui.status.closedToday')}
-                    </AppText>
-                  </View>
+                        : t('ui.status.closedToday')
+                    }
+                    tone={branchOpenNow(branch) ? 'success' : 'danger'}
+                    onDark
+                    size="xs"
+                  />
+                  <AppText
+                    variant="caption"
+                    style={{ color: colors.onGlassMuted }}
+                  >
+                    •
+                  </AppText>
+                  <AudienceBadge audience={branch.audience} inverse />
                 </View>
                 <Pressable
                   onPress={openEditBranchSheet}
@@ -6012,7 +8339,12 @@ function FullScreenOwnerBranchDetailModal({
 
               <Pressable
                 onPress={() => {
-                  const isOpen = toggleBranchOpenToday(branch.id);
+                  const isOpen = !branchOpenNow(branch);
+                  const result = setBranchOpenStatus(branch.id, isOpen);
+                  if (!result.ok) {
+                    showToast({ title: t('ui.owner.closeBlocked', { count: result.pendingCount }), tone: 'warning' });
+                    return;
+                  }
                   showToast({
                     title: t('ui.toast.branchOpenStatus', {
                       name: branch.name,
@@ -6024,10 +8356,10 @@ function FullScreenOwnerBranchDetailModal({
                 style={[
                   styles.miniTypeBtn,
                   {
-                    backgroundColor: branch.isOpenToday
+                    backgroundColor: branchOpenNow(branch)
                       ? colors.dangerLight
                       : colors.successLight,
-                    borderColor: branch.isOpenToday
+                    borderColor: branchOpenNow(branch)
                       ? colors.dangerBorder
                       : colors.successBorder,
                   },
@@ -6036,11 +8368,11 @@ function FullScreenOwnerBranchDetailModal({
                 <AppText
                   variant="label"
                   style={{
-                    color: branch.isOpenToday ? colors.danger : colors.success,
+                    color: branchOpenNow(branch) ? colors.danger : colors.success,
                     fontSize: 10,
                   }}
                 >
-                  {branch.isOpenToday
+                  {branchOpenNow(branch)
                     ? t('ui.status.setClosedToday')
                     : t('ui.status.setOpenToday')}
                 </AppText>
@@ -6219,20 +8551,28 @@ function FullScreenOwnerBranchDetailModal({
 
         {/* EDIT BRANCH DETAILS & PHOTOS BOTTOM SHEET */}
         <BottomSheet
-          visible={editSheetOpen}
+          visible={editSheetOpen && !editMapOpen}
           onClose={() => setEditSheetOpen(false)}
           title={t('ui.branchEdit.sheetTitle')}
           subtitle={t('ui.branchEdit.sheetSub')}
           footer={
             <Pressable
               onPress={() => {
+                if (editIsOpen !== branchOpenNow(branch)) {
+                  const result = setBranchOpenStatus(branch.id, editIsOpen);
+                  if (!result.ok) {
+                    showToast({ title: t('ui.owner.closeBlocked', { count: result.pendingCount }), tone: 'warning' });
+                    return;
+                  }
+                }
                 haptics.success();
                 updateBranchDetails(branch.id, {
                   name: editName.trim() || branch.name,
                   area: editArea.trim() || branch.area,
+                  lat: editLat,
+                  lng: editLng,
                   description: editDesc.trim() || branch.description,
                   openHours: editHours.trim() || branch.openHours,
-                  isOpenToday: editIsOpen,
                   coverIndex: editCoverIdx,
                   gallery: editGallery.filter((g) => g.title.trim().length > 0),
                 });
@@ -6321,7 +8661,7 @@ function FullScreenOwnerBranchDetailModal({
             />
           </View>
 
-          {/* 3. Location / Address */}
+          {/* 3. Location / Address + Exact Map Pin */}
           <View style={{ gap: 6 }}>
             <AppText variant="label" style={{ color: colors.textSecondary }}>
               {t('ui.branchEdit.locationLabel')}
@@ -6338,6 +8678,37 @@ function FullScreenOwnerBranchDetailModal({
                 },
               ]}
             />
+            <Pressable
+              onPress={() => {
+                haptics.light();
+                setEditMapOpen(true);
+              }}
+              style={[
+                styles.locationPickBtn,
+                {
+                  backgroundColor: colors.primaryLight,
+                  borderColor: colors.primaryBorder,
+                },
+              ]}
+            >
+              <Ionicons name="map-outline" size={16} color={colors.primary} />
+              <View style={styles.flex}>
+                <AppText
+                  variant="bodyBold"
+                  style={{ color: colors.primary, fontSize: 12 }}
+                >
+                  {t('ui.location.pinBranchExactBtn')}
+                </AppText>
+                <AppText variant="caption" style={{ fontSize: 10 }}>
+                  {`${editLat.toFixed(5)}, ${editLng.toFixed(5)}`}
+                </AppText>
+              </View>
+              <Ionicons
+                name="chevron-forward"
+                size={16}
+                color={colors.primary}
+              />
+            </Pressable>
           </View>
 
           {/* 4. Branch Description */}
@@ -6554,6 +8925,26 @@ function FullScreenOwnerBranchDetailModal({
           </View>
         </BottomSheet>
 
+        {/* INLINE MAP PICKER INSIDE BRANCH DETAIL MODAL (avoids sibling <Modal> conflict) */}
+        <LocationMapPicker
+          visible={editMapOpen}
+          inModal
+          initialLocation={{
+            lat: editLat,
+            lng: editLng,
+            label: editArea || branch.area,
+          }}
+          title={t('ui.location.salonExactLocationLabel')}
+          subtitle={t('ui.location.salonExactHint')}
+          onClose={() => setEditMapOpen(false)}
+          onConfirm={(loc) => {
+            setEditLat(loc.lat);
+            setEditLng(loc.lng);
+            setEditArea(loc.label);
+            setEditMapOpen(false);
+          }}
+        />
+
         {/* DELETE CONFIRMATION SHEET INSIDE BRANCH DETAIL MODAL */}
         <BottomSheet
           visible={branchDeleteConfirm.visible}
@@ -6705,6 +9096,339 @@ function FullScreenOwnerBranchDetailModal({
   );
 }
 
+function MultiServiceSelector({
+  services,
+  categories,
+  selectedServiceIds,
+  onToggleService,
+}: {
+  services: MasterService[];
+  categories: ServiceCategory[];
+  selectedServiceIds: string[];
+  onToggleService: (serviceId: string) => void;
+}) {
+  const t = useT();
+  const { colors } = useTheme();
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filterCatId, setFilterCatId] = useState<string>('ALL');
+
+  const selectedServices = services.filter((s) =>
+    selectedServiceIds.includes(s.id),
+  );
+  const totalAmount = selectedServices.reduce((sum, s) => sum + s.price, 0);
+  const totalDuration = selectedServices.reduce(
+    (sum, s) => sum + s.duration,
+    0,
+  );
+
+  const q = searchQuery.trim().toLowerCase();
+  const filteredServices = services.filter((s) => {
+    const matchCat = filterCatId === 'ALL' || s.categoryId === filterCatId;
+    const matchSearch = !q || s.name.toLowerCase().includes(q);
+    return matchCat && matchSearch;
+  });
+
+  return (
+    <View style={{ gap: spacing.sm + 2 }}>
+      {/* 1. Selected Services Summary & Live Total Box */}
+      <View
+        style={[
+          styles.multiSrvSummaryCard,
+          {
+            backgroundColor: colors.primaryLight,
+            borderColor: colors.primaryBorder,
+          },
+        ]}
+      >
+        <View style={styles.rowBetween}>
+          <View style={styles.rowGapSm}>
+            <Ionicons
+              name="checkmark-done-circle"
+              size={16}
+              color={colors.primary}
+            />
+            <AppText
+              variant="bodyBold"
+              style={{ color: colors.primary, fontSize: 12 }}
+            >
+              {t('ui.multiSrv.selectedHeader', {
+                count: selectedServices.length,
+              })}
+            </AppText>
+          </View>
+          <View
+            style={[
+              styles.pill,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.primaryBorder,
+                borderWidth: 1,
+              },
+            ]}
+          >
+            <AppText
+              variant="label"
+              style={{ color: colors.primary, fontSize: 11 }}
+            >
+              {`${totalDuration}m • ${formatCurrency(totalAmount)}`}
+            </AppText>
+          </View>
+        </View>
+
+        {selectedServices.length > 0 ? (
+          <View style={styles.wrapRow}>
+            {selectedServices.map((srv) => (
+              <Pressable
+                key={srv.id}
+                onPress={() => onToggleService(srv.id)}
+                style={[
+                  styles.selectedSrvChip,
+                  {
+                    backgroundColor: colors.surface,
+                    borderColor: colors.primaryBorder,
+                  },
+                ]}
+              >
+                <AppText
+                  variant="label"
+                  style={{ color: colors.text, fontSize: 11 }}
+                  numberOfLines={1}
+                >
+                  {srv.name}
+                </AppText>
+                <Ionicons
+                  name="close-circle"
+                  size={14}
+                  color={colors.primary}
+                />
+              </Pressable>
+            ))}
+          </View>
+        ) : (
+          <AppText
+            variant="caption"
+            style={{ color: colors.warning, fontSize: 11 }}
+          >
+            {t('ui.multiSrv.minOneWarning')}
+          </AppText>
+        )}
+      </View>
+
+      {/* 2. Search Input & Category Filter Tabs for Fast Selection */}
+      <View style={{ gap: 8 }}>
+        <View style={styles.rowBetween}>
+          <AppText variant="label" style={{ color: colors.textSecondary }}>
+            {t('ui.sheet.selectServiceLabel')}
+          </AppText>
+          <AppText variant="caption" style={{ fontSize: 10 }}>
+            {t('ui.multiSrv.tapToToggleHint')}
+          </AppText>
+        </View>
+
+        <View
+          style={[
+            styles.multiSrvSearchBox,
+            {
+              backgroundColor: colors.inputBackground,
+              borderColor: colors.border,
+            },
+          ]}
+        >
+          <Ionicons
+            name="search-outline"
+            size={15}
+            color={colors.textMuted}
+          />
+          <TextInput
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            placeholder={t('ui.multiSrv.searchPlaceholder')}
+            placeholderTextColor={colors.placeholder}
+            style={[
+              styles.flex,
+              { color: colors.text, fontSize: 12, paddingVertical: 4 },
+            ]}
+          />
+          {searchQuery.length > 0 ? (
+            <Pressable
+              onPress={() => setSearchQuery('')}
+              style={{ padding: 2 }}
+            >
+              <Ionicons
+                name="close-circle"
+                size={16}
+                color={colors.textMuted}
+              />
+            </Pressable>
+          ) : null}
+        </View>
+
+        {/* Category Filter Tabs */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.horizontalPills}
+        >
+          <Pressable
+            onPress={() => {
+              haptics.selection();
+              setFilterCatId('ALL');
+            }}
+            style={[
+              styles.filterPill,
+              {
+                backgroundColor:
+                  filterCatId === 'ALL' ? colors.primary : colors.surface,
+                borderColor:
+                  filterCatId === 'ALL' ? colors.primary : colors.border,
+              },
+            ]}
+          >
+            <AppText
+              variant="label"
+              style={{
+                color:
+                  filterCatId === 'ALL'
+                    ? colors.onPrimary
+                    : colors.textSecondary,
+                fontSize: 11,
+              }}
+            >
+              {t('ui.owner.catFilterAll', { count: services.length })}
+            </AppText>
+          </Pressable>
+
+          {categories.map((cat) => {
+            const active = filterCatId === cat.id;
+            const catCount = services.filter(
+              (s) => s.categoryId === cat.id,
+            ).length;
+            if (catCount === 0) return null;
+            return (
+              <Pressable
+                key={cat.id}
+                onPress={() => {
+                  haptics.selection();
+                  setFilterCatId(cat.id);
+                }}
+                style={[
+                  styles.filterPill,
+                  {
+                    backgroundColor: active ? colors.primary : colors.surface,
+                    borderColor: active ? colors.primary : colors.border,
+                  },
+                ]}
+              >
+                <AppText
+                  variant="label"
+                  style={{
+                    color: active ? colors.onPrimary : colors.textSecondary,
+                    fontSize: 11,
+                  }}
+                >
+                  {`${cat.name} (${catCount})`}
+                </AppText>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+      </View>
+
+      {/* 3. Multi-Select Service Cards List */}
+      <View style={styles.subStack}>
+        {filteredServices.length === 0 ? (
+          <View
+            style={[
+              styles.emptyBox,
+              {
+                backgroundColor: colors.inputBackground,
+                borderColor: colors.border,
+                padding: spacing.md,
+              },
+            ]}
+          >
+            <AppText variant="caption">{t('ui.multiSrv.noMatch')}</AppText>
+          </View>
+        ) : (
+          filteredServices.map((srv) => {
+            const active = selectedServiceIds.includes(srv.id);
+            const cat = categories.find((c) => c.id === srv.categoryId);
+            return (
+              <Pressable
+                key={srv.id}
+                onPress={() => onToggleService(srv.id)}
+                style={[
+                  styles.sheetOptionCard,
+                  {
+                    backgroundColor: active
+                      ? colors.primaryLight
+                      : colors.inputBackground,
+                    borderColor: active ? colors.primary : colors.border,
+                    paddingVertical: spacing.sm + 2,
+                  },
+                ]}
+              >
+                <View style={[styles.rowGapSm, styles.flex]}>
+                  <View
+                    style={[
+                      styles.checkboxSquare,
+                      {
+                        backgroundColor: active
+                          ? colors.primary
+                          : colors.surface,
+                        borderColor: active ? colors.primary : colors.border,
+                      },
+                    ]}
+                  >
+                    {active ? (
+                      <Ionicons
+                        name="checkmark"
+                        size={13}
+                        color={colors.onPrimary}
+                      />
+                    ) : null}
+                  </View>
+                  <ServiceThumbBox
+                    tone={srv.tone}
+                    label={srv.imgLabel}
+                    size={36}
+                  />
+                  <View style={styles.flex}>
+                    <AppText
+                      variant="bodyBold"
+                      style={{
+                        fontSize: 12,
+                        color: active ? colors.primary : colors.text,
+                      }}
+                      numberOfLines={1}
+                    >
+                      {srv.name}
+                    </AppText>
+                    <AppText variant="caption" style={{ fontSize: 10 }}>
+                      {`${cat ? `${cat.name} • ` : ''}${srv.duration}m`}
+                    </AppText>
+                  </View>
+                </View>
+
+                <AppText
+                  variant="bodyBold"
+                  style={{
+                    color: active ? colors.primary : colors.success,
+                    fontSize: 12,
+                  }}
+                >
+                  {formatCurrency(srv.price)}
+                </AppText>
+              </Pressable>
+            );
+          })
+        )}
+      </View>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   iconActionBtn: {
@@ -6810,6 +9534,17 @@ const styles = StyleSheet.create({
     padding: spacing.md + 2,
     gap: spacing.sm + 2,
   },
+  floorStatusCard: {
+    borderRadius: radius.xl,
+    padding: spacing.lg,
+    gap: spacing.md,
+  },
+  floorStatusMetric: {
+    flex: 1,
+    borderRadius: radius.md,
+    padding: spacing.md,
+    gap: 3,
+  },
   cardBoxRow: {
     borderRadius: radius.lg,
     borderWidth: 1,
@@ -6874,6 +9609,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  nextCustomerStack: {
+    width: '100%',
+    gap: spacing.sm,
   },
   fullActionBtn: {
     paddingVertical: 10,
@@ -7002,6 +9743,21 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     overflow: 'hidden',
   },
+  profileManageGrid: {
+    gap: spacing.sm,
+  },
+  profileManageCard: {
+    minHeight: 68,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    padding: spacing.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  profileFormStack: {
+    gap: spacing.sm,
+  },
   prefRow: {
     padding: spacing.md + 2,
     borderBottomWidth: 1,
@@ -7102,6 +9858,12 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: spacing.sm,
   },
+  compensationBox: {
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    padding: spacing.md,
+    gap: spacing.sm,
+  },
   modalTopBar: {
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
@@ -7181,5 +9943,146 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.sm,
+  },
+  filteredRevenueCard: {
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm + 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.md,
+  },
+  filteredRevenueRight: {
+    alignItems: 'flex-end',
+    justifyContent: 'center',
+    gap: 4,
+    flexShrink: 0,
+  },
+  dateRangeBadgePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: radius.full,
+    borderWidth: 1,
+  },
+  selectedPeriodBanner: {
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    padding: spacing.sm + 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  presetGrid2: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
+  },
+  presetDateCard: {
+    width: '48%',
+    flexGrow: 1,
+    borderRadius: radius.md,
+    borderWidth: 1.5,
+    padding: spacing.sm + 2,
+    gap: 2,
+  },
+  calendarCardBox: {
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    padding: spacing.md,
+    gap: spacing.sm + 2,
+  },
+  calendarWeekHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  calendarGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    rowGap: 6,
+  },
+  calendarDayCell: {
+    width: '14.28%',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  calendarDayBtn: {
+    height: 36,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    gap: 2,
+  },
+  calendarBookingDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+  },
+  upcomingCardBox: {
+    borderRadius: radius.md,
+    borderWidth: 1,
+    padding: spacing.sm + 4,
+    gap: 6,
+  },
+  multiSrvSummaryCard: {
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    padding: spacing.md,
+    gap: spacing.sm,
+  },
+  selectedSrvChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: radius.full,
+    borderWidth: 1,
+    maxWidth: '100%',
+  },
+  multiSrvSearchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 6,
+  },
+  approvalBtnRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginTop: 4,
+  },
+  approvalActionBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 9,
+    borderRadius: radius.md,
+  },
+  approvalRejectBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: radius.md,
+  },
+  locationPickBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm + 2,
+    borderRadius: radius.md,
+    borderWidth: 1,
   },
 });

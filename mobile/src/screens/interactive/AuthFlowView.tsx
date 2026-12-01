@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import {
+  ActivityIndicator,
   Animated,
   Pressable,
   ScrollView,
@@ -25,12 +26,17 @@ import {
   AppImage,
   AUTH_HERO_IMAGE,
   BottomSheet,
+  LocationMapPicker,
   Skeleton,
   haptics,
   radius,
   spacing,
   useToast,
 } from '../../ui';
+import {
+  fetchCurrentGpsLocation,
+  type GeoLocation,
+} from '../../utils/location';
 
 export function BrandedSplashScreen() {
   const t = useT();
@@ -163,9 +169,17 @@ export function AuthFlowView() {
   // Sign Up inputs
   const [signupRole, setSignupRole] = useState<SignupAccountRole>('CUSTOMER');
   const [signupName, setSignupName] = useState('');
-  const [signupUsername, setSignupUsername] = useState('');
-  const [signupContact, setSignupContact] = useState('');
+  const [signupPhone, setSignupPhone] = useState('');
+  const [signupLocation, setSignupLocation] = useState<GeoLocation | null>(null);
   const [signupSalonName, setSignupSalonName] = useState('');
+  const [signupSalonLocation, setSignupSalonLocation] =
+    useState<GeoLocation | null>(null);
+  const [mapPickerTarget, setMapPickerTarget] = useState<
+    'USER' | 'SALON' | null
+  >(null);
+  const [locatingTarget, setLocatingTarget] = useState<'USER' | 'SALON' | null>(
+    null,
+  );
 
   // OTP input
   const [otpCode, setOtpCode] = useState('123456');
@@ -174,6 +188,31 @@ export function AuthFlowView() {
   const [googleSheetOpen, setGoogleSheetOpen] = useState(false);
   const [customGmail, setCustomGmail] = useState('');
   const [customGmailName, setCustomGmailName] = useState('');
+
+  const handleFetchGpsForSignup = async (target: 'USER' | 'SALON') => {
+    haptics.light();
+    setLocatingTarget(target);
+    const res = await fetchCurrentGpsLocation();
+    setLocatingTarget(null);
+    if (res.ok && res.location) {
+      if (target === 'USER') {
+        setSignupLocation(res.location);
+      } else {
+        setSignupSalonLocation(res.location);
+      }
+      showToast({
+        title: t('ui.location.gpsUpdatedToast', { area: res.location.label }),
+        tone: 'success',
+      });
+    } else {
+      showToast({
+        title: res.permissionDenied
+          ? t('ui.location.permissionDenied')
+          : t('ui.location.gpsUnavailable'),
+        tone: 'warning',
+      });
+    }
+  };
 
   if (authStage === 'splash') {
     return <BrandedSplashScreen />;
@@ -1241,7 +1280,7 @@ export function AuthFlowView() {
                   variant="label"
                   style={{ color: colors.textSecondary, fontSize: 11 }}
                 >
-                  {t('ui.auth.usernameLabel')}
+                  {t('ui.auth.phoneLabel')}
                 </AppText>
                 <View
                   style={[
@@ -1249,10 +1288,10 @@ export function AuthFlowView() {
                     {
                       backgroundColor: colors.inputBackground,
                       borderColor:
-                        focusedField === 'su_user'
+                        focusedField === 'su_phone'
                           ? colors.primary
                           : colors.border,
-                      borderWidth: focusedField === 'su_user' ? 1.5 : 1,
+                      borderWidth: focusedField === 'su_phone' ? 1.5 : 1,
                     },
                   ]}
                 >
@@ -1261,146 +1300,336 @@ export function AuthFlowView() {
                       styles.inputLeadingIconBox,
                       {
                         backgroundColor:
-                          focusedField === 'su_user'
+                          focusedField === 'su_phone'
                             ? colors.primaryLight
                             : colors.surface,
                       },
                     ]}
                   >
                     <Ionicons
-                      name="at-outline"
+                      name="call-outline"
                       size={16}
                       color={
-                        focusedField === 'su_user'
+                        focusedField === 'su_phone'
                           ? colors.primary
                           : colors.textSecondary
                       }
                     />
                   </View>
                   <TextInput
-                    value={signupUsername}
-                    onChangeText={setSignupUsername}
-                    onFocus={() => setFocusedField('su_user')}
+                    value={signupPhone}
+                    onChangeText={setSignupPhone}
+                    onFocus={() => setFocusedField('su_phone')}
                     onBlur={() => setFocusedField(null)}
-                    autoCapitalize="none"
-                    placeholder={t('ui.auth.usernamePlaceholder')}
+                    keyboardType="phone-pad"
+                    placeholder={t('ui.auth.phonePlaceholder')}
                     placeholderTextColor={colors.placeholder}
                     style={[styles.modernTextInput, { color: colors.text }]}
                   />
                 </View>
               </View>
 
-              <View style={{ gap: 6 }}>
-                <AppText
-                  variant="label"
-                  style={{ color: colors.textSecondary, fontSize: 11 }}
-                >
-                  {t('ui.auth.contactLabel')}
-                </AppText>
-                <View
-                  style={[
-                    styles.modernInputRow,
-                    {
-                      backgroundColor: colors.inputBackground,
-                      borderColor:
-                        focusedField === 'su_contact'
-                          ? colors.primary
-                          : colors.border,
-                      borderWidth: focusedField === 'su_contact' ? 1.5 : 1,
-                    },
-                  ]}
-                >
-                  <View
-                    style={[
-                      styles.inputLeadingIconBox,
-                      {
-                        backgroundColor:
-                          focusedField === 'su_contact'
-                            ? colors.primaryLight
-                            : colors.surface,
-                      },
-                    ]}
-                  >
-                    <Ionicons
-                      name={
-                        signupContact.includes('@')
-                          ? 'mail-outline'
-                          : 'call-outline'
-                      }
-                      size={16}
-                      color={
-                        focusedField === 'su_contact'
-                          ? colors.primary
-                          : colors.textSecondary
-                      }
-                    />
-                  </View>
-                  <TextInput
-                    value={signupContact}
-                    onChangeText={setSignupContact}
-                    onFocus={() => setFocusedField('su_contact')}
-                    onBlur={() => setFocusedField(null)}
-                    autoCapitalize="none"
-                    placeholder={t('ui.auth.contactPlaceholder')}
-                    placeholderTextColor={colors.placeholder}
-                    style={[styles.modernTextInput, { color: colors.text }]}
-                  />
-                </View>
-              </View>
-
-              {signupRole === 'OWNER' ? (
+              {/* Customer Location Picker (Map + Live GPS) */}
+              {signupRole === 'CUSTOMER' ? (
                 <View style={{ gap: 6 }}>
                   <AppText
                     variant="label"
                     style={{ color: colors.textSecondary, fontSize: 11 }}
                   >
-                    {t('ui.auth.salonNameLabel')}
+                    {t('ui.location.yourLocationLabel')}
                   </AppText>
                   <View
                     style={[
-                      styles.modernInputRow,
+                      styles.locationBox,
                       {
                         backgroundColor: colors.inputBackground,
-                        borderColor:
-                          focusedField === 'su_salon'
-                            ? colors.primary
-                            : colors.border,
-                        borderWidth: focusedField === 'su_salon' ? 1.5 : 1,
+                        borderColor: signupLocation
+                          ? colors.primaryBorder
+                          : colors.border,
                       },
                     ]}
                   >
-                    <View
-                      style={[
-                        styles.inputLeadingIconBox,
-                        {
-                          backgroundColor:
-                            focusedField === 'su_salon'
+                    <View style={styles.locationTopRow}>
+                      <View
+                        style={[
+                          styles.inputLeadingIconBox,
+                          {
+                            backgroundColor: signupLocation
                               ? colors.primaryLight
                               : colors.surface,
+                          },
+                        ]}
+                      >
+                        <Ionicons
+                          name="location-outline"
+                          size={16}
+                          color={
+                            signupLocation
+                              ? colors.primary
+                              : colors.textSecondary
+                          }
+                        />
+                      </View>
+                      <View style={styles.flex}>
+                        <AppText
+                          variant="bodyBold"
+                          style={{
+                            fontSize: 12,
+                            color: signupLocation
+                              ? colors.text
+                              : colors.placeholder,
+                          }}
+                          numberOfLines={1}
+                        >
+                          {signupLocation
+                            ? signupLocation.label
+                            : t('ui.location.notSelectedYet')}
+                        </AppText>
+                        <AppText variant="caption" style={{ fontSize: 10 }}>
+                          {signupLocation
+                            ? `${signupLocation.lat.toFixed(4)}, ${signupLocation.lng.toFixed(4)}`
+                            : t('ui.location.nearbySalonsHint')}
+                        </AppText>
+                      </View>
+                    </View>
+                    <View style={styles.locationBtnRow}>
+                      <Pressable
+                        onPress={() => handleFetchGpsForSignup('USER')}
+                        disabled={locatingTarget === 'USER'}
+                        style={[
+                          styles.locationActionBtn,
+                          {
+                            backgroundColor: colors.primaryLight,
+                            borderColor: colors.primaryBorder,
+                          },
+                        ]}
+                      >
+                        {locatingTarget === 'USER' ? (
+                          <ActivityIndicator
+                            size="small"
+                            color={colors.primary}
+                          />
+                        ) : (
+                          <Ionicons
+                            name="locate"
+                            size={14}
+                            color={colors.primary}
+                          />
+                        )}
+                        <AppText
+                          variant="label"
+                          style={{ color: colors.primary, fontSize: 11 }}
+                        >
+                          {t('ui.location.useCurrentGps')}
+                        </AppText>
+                      </Pressable>
+                      <Pressable
+                        onPress={() => {
+                          haptics.light();
+                          setMapPickerTarget('USER');
+                        }}
+                        style={[
+                          styles.locationActionBtn,
+                          {
+                            backgroundColor: colors.surface,
+                            borderColor: colors.border,
+                          },
+                        ]}
+                      >
+                        <Ionicons
+                          name="map-outline"
+                          size={14}
+                          color={colors.text}
+                        />
+                        <AppText
+                          variant="label"
+                          style={{ color: colors.text, fontSize: 11 }}
+                        >
+                          {t('ui.location.pickOnMapBtn')}
+                        </AppText>
+                      </Pressable>
+                    </View>
+                  </View>
+                </View>
+              ) : null}
+
+              {signupRole === 'OWNER' ? (
+                <>
+                  <View style={{ gap: 6 }}>
+                    <AppText
+                      variant="label"
+                      style={{ color: colors.textSecondary, fontSize: 11 }}
+                    >
+                      {t('ui.auth.salonNameLabel')}
+                    </AppText>
+                    <View
+                      style={[
+                        styles.modernInputRow,
+                        {
+                          backgroundColor: colors.inputBackground,
+                          borderColor:
+                            focusedField === 'su_salon'
+                              ? colors.primary
+                              : colors.border,
+                          borderWidth: focusedField === 'su_salon' ? 1.5 : 1,
                         },
                       ]}
                     >
-                      <Ionicons
-                        name="storefront-outline"
-                        size={16}
-                        color={
-                          focusedField === 'su_salon'
-                            ? colors.primary
-                            : colors.textSecondary
-                        }
+                      <View
+                        style={[
+                          styles.inputLeadingIconBox,
+                          {
+                            backgroundColor:
+                              focusedField === 'su_salon'
+                                ? colors.primaryLight
+                                : colors.surface,
+                          },
+                        ]}
+                      >
+                        <Ionicons
+                          name="storefront-outline"
+                          size={16}
+                          color={
+                            focusedField === 'su_salon'
+                              ? colors.primary
+                              : colors.textSecondary
+                          }
+                        />
+                      </View>
+                      <TextInput
+                        value={signupSalonName}
+                        onChangeText={setSignupSalonName}
+                        onFocus={() => setFocusedField('su_salon')}
+                        onBlur={() => setFocusedField(null)}
+                        placeholder={t('ui.auth.salonNamePlaceholder')}
+                        placeholderTextColor={colors.placeholder}
+                        style={[styles.modernTextInput, { color: colors.text }]}
                       />
                     </View>
-                    <TextInput
-                      value={signupSalonName}
-                      onChangeText={setSignupSalonName}
-                      onFocus={() => setFocusedField('su_salon')}
-                      onBlur={() => setFocusedField(null)}
-                      placeholder={t('ui.auth.salonNamePlaceholder')}
-                      placeholderTextColor={colors.placeholder}
-                      style={[styles.modernTextInput, { color: colors.text }]}
-                    />
                   </View>
-                </View>
+
+                  {/* Exact Salon Location Picker (Required for Salon Owner Registration) */}
+                  <View style={{ gap: 6 }}>
+                    <AppText
+                      variant="label"
+                      style={{ color: colors.textSecondary, fontSize: 11 }}
+                    >
+                      {t('ui.location.salonExactLocationLabel')}
+                    </AppText>
+                    <View
+                      style={[
+                        styles.locationBox,
+                        {
+                          backgroundColor: colors.inputBackground,
+                          borderColor: signupSalonLocation
+                            ? colors.primaryBorder
+                            : colors.border,
+                        },
+                      ]}
+                    >
+                      <View style={styles.locationTopRow}>
+                        <View
+                          style={[
+                            styles.inputLeadingIconBox,
+                            {
+                              backgroundColor: signupSalonLocation
+                                ? colors.primaryLight
+                                : colors.surface,
+                            },
+                          ]}
+                        >
+                          <Ionicons
+                            name="pin-outline"
+                            size={16}
+                            color={
+                              signupSalonLocation
+                                ? colors.primary
+                                : colors.textSecondary
+                            }
+                          />
+                        </View>
+                        <View style={styles.flex}>
+                          <AppText
+                            variant="bodyBold"
+                            style={{
+                              fontSize: 12,
+                              color: signupSalonLocation
+                                ? colors.text
+                                : colors.placeholder,
+                            }}
+                            numberOfLines={1}
+                          >
+                            {signupSalonLocation
+                              ? signupSalonLocation.label
+                              : t('ui.location.tapToPinSalon')}
+                          </AppText>
+                          <AppText variant="caption" style={{ fontSize: 10 }}>
+                            {signupSalonLocation
+                              ? `${signupSalonLocation.lat.toFixed(5)}, ${signupSalonLocation.lng.toFixed(5)}`
+                              : t('ui.location.salonExactHint')}
+                          </AppText>
+                        </View>
+                      </View>
+                      <View style={styles.locationBtnRow}>
+                        <Pressable
+                          onPress={() => handleFetchGpsForSignup('SALON')}
+                          disabled={locatingTarget === 'SALON'}
+                          style={[
+                            styles.locationActionBtn,
+                            {
+                              backgroundColor: colors.primaryLight,
+                              borderColor: colors.primaryBorder,
+                            },
+                          ]}
+                        >
+                          {locatingTarget === 'SALON' ? (
+                            <ActivityIndicator
+                              size="small"
+                              color={colors.primary}
+                            />
+                          ) : (
+                            <Ionicons
+                              name="locate"
+                              size={14}
+                              color={colors.primary}
+                            />
+                          )}
+                          <AppText
+                            variant="label"
+                            style={{ color: colors.primary, fontSize: 11 }}
+                          >
+                            {t('ui.location.useCurrentGps')}
+                          </AppText>
+                        </Pressable>
+                        <Pressable
+                          onPress={() => {
+                            haptics.light();
+                            setMapPickerTarget('SALON');
+                          }}
+                          style={[
+                            styles.locationActionBtn,
+                            {
+                              backgroundColor: colors.surface,
+                              borderColor: colors.border,
+                            },
+                          ]}
+                        >
+                          <Ionicons
+                            name="map-outline"
+                            size={14}
+                            color={colors.text}
+                          />
+                          <AppText
+                            variant="label"
+                            style={{ color: colors.text, fontSize: 11 }}
+                          >
+                            {t('ui.location.pickOnMapBtn')}
+                          </AppText>
+                        </Pressable>
+                      </View>
+                    </View>
+                  </View>
+                </>
               ) : null}
 
               <Pressable
@@ -1408,10 +1637,11 @@ export function AuthFlowView() {
                   haptics.medium();
                   const res = startSignUp({
                     name: signupName,
-                    username: signupUsername,
-                    contact: signupContact,
+                    phone: signupPhone,
                     accountRole: signupRole,
+                    location: signupLocation ?? undefined,
                     salonName: signupSalonName,
+                    salonLocation: signupSalonLocation ?? undefined,
                   });
                   if (!res.ok && res.errorKey) {
                     showToast({
@@ -1513,6 +1743,35 @@ export function AuthFlowView() {
           </View>
         </ScrollView>
       )}
+
+      {/* =================================================================== */}
+      {/* INTERACTIVE OPENSTREETMAP LOCATION PICKER MODAL                     */}
+      {/* =================================================================== */}
+      <LocationMapPicker
+        visible={mapPickerTarget !== null}
+        initialLocation={
+          mapPickerTarget === 'SALON' ? signupSalonLocation : signupLocation
+        }
+        title={
+          mapPickerTarget === 'SALON'
+            ? t('ui.location.salonExactLocationLabel')
+            : t('ui.location.yourLocationLabel')
+        }
+        subtitle={
+          mapPickerTarget === 'SALON'
+            ? t('ui.location.salonExactHint')
+            : t('ui.location.nearbySalonsHint')
+        }
+        onClose={() => setMapPickerTarget(null)}
+        onConfirm={(loc) => {
+          if (mapPickerTarget === 'SALON') {
+            setSignupSalonLocation(loc);
+          } else {
+            setSignupLocation(loc);
+          }
+          setMapPickerTarget(null);
+        }}
+      />
 
       {/* =================================================================== */}
       {/* GOOGLE ACCOUNT PICKER BOTTOM SHEET                                  */}
@@ -2045,5 +2304,31 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm + 2,
+  },
+  locationBox: {
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    padding: spacing.md,
+    gap: spacing.sm + 2,
+  },
+  locationTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm + 2,
+  },
+  locationBtnRow: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+  },
+  locationActionBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 9,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radius.md,
+    borderWidth: 1,
   },
 });

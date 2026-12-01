@@ -63,6 +63,12 @@ export type { InputProps, SearchInputProps } from './Input';
 export { ListItem } from './ListItem';
 export type { ListItemProps } from './ListItem';
 
+export { LocationMapPicker } from './LocationMapPicker';
+export type { LocationMapPickerProps } from './LocationMapPicker';
+
+export { MetaTag, ServiceIconTile, StatusDotLabel } from './StatusLabel';
+export type { StatusTone } from './StatusLabel';
+
 export { OptionCard } from './OptionCard';
 export type { OptionCardProps } from './OptionCard';
 
