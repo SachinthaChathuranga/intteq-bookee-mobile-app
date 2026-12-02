@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'rea
 import { AppText } from '../components/AppText';
 import { useTheme } from '../theme/ThemeProvider';
 import { selectionFeedback } from './haptics';
-import { radius, spacing } from './tokens';
+import { getTintedShadow, radius, spacing } from './tokens';
 
 export interface ChipProps {
   label: string;
@@ -15,7 +15,7 @@ export interface ChipProps {
 }
 
 export function Chip({ label, selected = false, onPress, leftIcon, style }: ChipProps) {
-  const { colors } = useTheme();
+  const { colors, gradients } = useTheme();
   const fg = selected ? colors.onPrimary : colors.textSecondary;
 
   return (
@@ -32,8 +32,13 @@ export function Chip({ label, selected = false, onPress, leftIcon, style }: Chip
         {
           backgroundColor: selected ? colors.primary : colors.surface,
           borderColor: selected ? colors.primary : colors.border,
-          opacity: pressed ? 0.85 : 1,
+          opacity: pressed ? 0.9 : 1,
+          transform: [{ scale: pressed ? 0.96 : 1 }],
         },
+        selected && [
+          { experimental_backgroundImage: gradients.brand },
+          getTintedShadow(colors.primary, 'sm'),
+        ],
         style,
       ]}
     >
@@ -66,6 +71,7 @@ const styles = StyleSheet.create({
   chip: {
     flexDirection: 'row',
     alignItems: 'center',
+    minHeight: 36,
     paddingHorizontal: spacing.md + 2,
     paddingVertical: spacing.sm,
     borderRadius: radius.full,

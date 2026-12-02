@@ -39,7 +39,11 @@ export function EmptyState({
         style={[
           styles.iconCircle,
           compact && styles.compactIconCircle,
-          { backgroundColor: colors.primaryLight },
+          {
+            backgroundColor: colors.primaryLight,
+            borderColor: colors.primaryBorder,
+            boxShadow: `0px 0px 0px ${compact ? 5 : 8}px ${colors.primaryLight}`,
+          },
         ]}
       >
         {typeof icon === 'string' ? (
@@ -101,7 +105,16 @@ export function ErrorState({
         style,
       ]}
     >
-      <View style={[styles.iconCircle, { backgroundColor: colors.dangerLight }]}>
+      <View
+        style={[
+          styles.iconCircle,
+          {
+            backgroundColor: colors.dangerLight,
+            borderColor: colors.dangerBorder,
+            boxShadow: `0px 0px 0px 8px ${colors.dangerLight}`,
+          },
+        ]}
+      >
         <Ionicons name="alert-circle-outline" size={28} color={colors.danger} />
       </View>
       <View style={styles.textGroup}>
@@ -155,8 +168,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingVertical: spacing.xxl,
     paddingHorizontal: spacing.xl,
-    borderRadius: radius.lg,
+    borderRadius: radius.xl,
     borderWidth: 1,
+    borderStyle: 'dashed',
     gap: spacing.md,
   },
   compactContainer: {
@@ -168,6 +182,8 @@ const styles = StyleSheet.create({
     width: 60,
     height: 60,
     borderRadius: 30,
+    borderWidth: 1,
+    marginBottom: spacing.xs,
     alignItems: 'center',
     justifyContent: 'center',
   },

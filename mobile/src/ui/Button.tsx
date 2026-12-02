@@ -13,7 +13,7 @@ import { AppText } from '../components/AppText';
 import { useTheme } from '../theme/ThemeProvider';
 import { lightImpact } from './haptics';
 import { PressableScale } from './motion';
-import { getShadow, radius, spacing } from './tokens';
+import { getShadow, getTintedShadow, radius, spacing } from './tokens';
 
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'subtle';
 export type ButtonSize = 'sm' | 'md' | 'lg';
@@ -55,7 +55,7 @@ export function Button({
   const bgMap: Record<ButtonVariant, string> = {
     primary: colors.primary,
     secondary: colors.surface,
-    ghost: 'transparent',
+    ghost: colors.transparent,
     danger: colors.danger,
     subtle: colors.primaryLight,
   };
@@ -71,15 +71,15 @@ export function Button({
   const borderMap: Record<ButtonVariant, string> = {
     primary: colors.primary,
     secondary: colors.border,
-    ghost: 'transparent',
+    ghost: colors.transparent,
     danger: colors.danger,
     subtle: colors.primaryBorder,
   };
 
   const sizeStyles: Record<ButtonSize, ViewStyle> = {
-    sm: { minHeight: 38, paddingVertical: spacing.xs + 2, paddingHorizontal: spacing.md, borderRadius: radius.sm },
-    md: { minHeight: 48, paddingVertical: spacing.md, paddingHorizontal: spacing.lg, borderRadius: radius.md },
-    lg: { minHeight: 54, paddingVertical: spacing.md + 2, paddingHorizontal: spacing.xl, borderRadius: radius.lg },
+    sm: { minHeight: 38, paddingVertical: spacing.xs + 2, paddingHorizontal: spacing.md + 2, borderRadius: radius.md },
+    md: { minHeight: 50, paddingVertical: spacing.md, paddingHorizontal: spacing.lg + 2, borderRadius: radius.lg - 2 },
+    lg: { minHeight: 56, paddingVertical: spacing.md + 2, paddingHorizontal: spacing.xl, borderRadius: radius.lg },
   };
 
   const iconSize = size === 'sm' ? 16 : size === 'lg' ? 20 : 18;
@@ -109,12 +109,17 @@ export function Button({
         {
           backgroundColor: bgMap[variant],
           borderColor: borderMap[variant],
-          borderWidth: variant === 'secondary' || variant === 'subtle' ? 1 : 0,
-          opacity: isDisabled ? 0.5 : 1,
+          borderWidth: variant === 'ghost' ? 0 : 1,
+          opacity: isDisabled ? 0.45 : 1,
         },
         variant === 'primary' && !isDisabled
-          ? [{ experimental_backgroundImage: gradients.brand }, getShadow(colors, 'md')]
+          ? [
+              { experimental_backgroundImage: gradients.brand, borderTopColor: colors.highlightBorder },
+              getTintedShadow(colors.primary, 'sm'),
+            ]
           : undefined,
+        variant === 'danger' && !isDisabled ? getTintedShadow(colors.danger, 'sm') : undefined,
+        variant === 'secondary' && !isDisabled ? getShadow(colors, 'sm') : undefined,
       ]}
     >
       {loading ? (
@@ -188,7 +193,7 @@ export function IconButton({
     surface: colors.surface,
     subtle: colors.inputBackground,
     primary: colors.primary,
-    ghost: 'transparent',
+    ghost: colors.transparent,
     danger: colors.dangerLight,
   };
 
@@ -219,10 +224,12 @@ export function IconButton({
           height: dim,
           borderRadius: dim / 2,
           backgroundColor: bgMap[variant],
-          borderColor: variant === 'surface' ? colors.border : 'transparent',
+          borderColor: colors.border,
           borderWidth: variant === 'surface' ? 1 : 0,
           opacity: disabled ? 0.45 : 1,
         },
+        variant === 'surface' && !disabled ? getShadow(colors, 'sm') : undefined,
+        variant === 'primary' && !disabled ? getTintedShadow(colors.primary, 'sm') : undefined,
       ]}
     >
       <Ionicons name={icon} size={iconSize} color={iconColorMap[variant]} />
@@ -253,7 +260,7 @@ export function FloatingActionButton({
   onPress,
   style,
 }: FloatingActionButtonProps) {
-  const { colors } = useTheme();
+  const { colors, gradients } = useTheme();
   return (
     <Pressable
       accessibilityRole="button"
@@ -264,9 +271,10 @@ export function FloatingActionButton({
       }}
       style={({ pressed }) => [
         styles.fab,
-        getShadow(colors, 'lg'),
+        getTintedShadow(colors.primary, 'md'),
         {
           backgroundColor: colors.primary,
+          experimental_backgroundImage: gradients.brand,
           paddingHorizontal: label ? spacing.lg : 0,
           width: label ? undefined : 56,
           transform: [{ scale: pressed ? 0.96 : 1 }],
@@ -314,7 +322,7 @@ const styles = StyleSheet.create({
     minWidth: 18,
     height: 18,
     borderRadius: 9,
-    borderWidth: 1.5,
+    borderWidth: 2,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 3,

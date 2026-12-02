@@ -109,6 +109,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     info: colors.primaryLight,
   };
 
+  const borderMap: Record<ToastTone, string> = {
+    success: colors.successBorder,
+    error: colors.dangerBorder,
+    warning: colors.warningBorder,
+    info: colors.primaryBorder,
+  };
+
   return (
     <ToastContext.Provider value={{ showToast }}>
       {children}
@@ -131,10 +138,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               getShadow(colors, 'lg'),
               {
                 backgroundColor: colors.elevatedSurface,
-                borderColor: colorMap[tone],
+                borderColor: borderMap[tone],
               },
             ]}
           >
+            <View style={[styles.accentBar, { backgroundColor: colorMap[tone] }]} />
             <View style={[styles.iconBadge, { backgroundColor: bgMap[tone] }]}>
               <Ionicons name={iconMap[tone]} size={20} color={colorMap[tone]} />
             </View>
@@ -172,15 +180,24 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.md,
     paddingVertical: spacing.md,
-    paddingHorizontal: spacing.md,
-    borderRadius: radius.lg,
+    paddingLeft: spacing.md + 4,
+    paddingRight: spacing.md,
+    borderRadius: radius.xl,
     borderWidth: 1,
-    borderLeftWidth: 4,
+  },
+  accentBar: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+    width: 4,
+    borderTopLeftRadius: radius.xl - 1,
+    borderBottomLeftRadius: radius.xl - 1,
   },
   iconBadge: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 38,
+    height: 38,
+    borderRadius: radius.md,
     alignItems: 'center',
     justifyContent: 'center',
   },

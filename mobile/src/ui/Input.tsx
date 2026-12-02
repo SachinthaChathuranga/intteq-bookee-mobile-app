@@ -38,6 +38,9 @@ export const Input = forwardRef<TextInput, InputProps>(function Input(
 
   const backgroundColor = focused ? colors.surface : colors.inputBackground;
 
+  // Soft focus/error halo around the field (purely visual).
+  const haloColor = error ? colors.dangerLight : focused ? colors.primaryLight : null;
+
   const renderIcon = (icon: ReactNode | keyof typeof Ionicons.glyphMap | undefined) => {
     if (!icon) return null;
     if (typeof icon === 'string') {
@@ -67,6 +70,7 @@ export const Input = forwardRef<TextInput, InputProps>(function Input(
             borderColor,
             borderWidth: focused || error ? 1.5 : 1,
           },
+          haloColor ? { boxShadow: `0px 0px 0px 4px ${haloColor}` } : null,
         ]}
       >
         {leftIcon ? <View style={styles.iconLeft}>{renderIcon(leftIcon)}</View> : null}
@@ -148,13 +152,14 @@ const styles = StyleSheet.create({
   },
   label: {
     marginLeft: 2,
+    fontSize: 13,
   },
   inputWrapper: {
     flexDirection: 'row',
     alignItems: 'center',
-    minHeight: 50,
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.md,
+    minHeight: 52,
+    borderRadius: radius.lg - 2,
+    paddingHorizontal: spacing.md + 2,
   },
   iconLeft: {
     marginRight: spacing.sm,

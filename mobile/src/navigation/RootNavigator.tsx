@@ -1,9 +1,11 @@
 import { useEffect } from 'react';
-import { InteractiveAppShell } from '../screens/interactive/InteractiveAppShell';
+import { useBonusSettingsStore } from '../features/salon/bonusSettingsStore';
+import { InteractiveNavigator } from './InteractiveNavigator';
 import { SplashScreen } from '../screens/SplashScreen';
 import { useSettingsStore } from '../store/settingsStore';
 
 export function RootNavigator() {
+  const bonusSettingsHydrated = useBonusSettingsStore((s) => s.hydrated);
   const hydrated = useSettingsStore((s) => s.hydrated);
   const language = useSettingsStore((s) => s.language);
   const setLanguage = useSettingsStore((s) => s.setLanguage);
@@ -14,7 +16,7 @@ export function RootNavigator() {
     }
   }, [hydrated, language, setLanguage]);
 
-  if (!hydrated) return <SplashScreen />;
+  if (!hydrated || !bonusSettingsHydrated) return <SplashScreen />;
 
-  return <InteractiveAppShell />;
+  return <InteractiveNavigator />;
 }

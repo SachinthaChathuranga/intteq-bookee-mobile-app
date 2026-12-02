@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, View } from 'react-native';
 import { AppText } from '../components/AppText';
 import { useTheme } from '../theme/ThemeProvider';
-import { radius } from './tokens';
+import { radius, withAlpha } from './tokens';
 
 export type StatusTone =
   | 'success'
@@ -57,6 +57,7 @@ export function StatusDotLabel({
             backgroundColor: dotColor,
             width: size === 'xs' ? 6 : 7,
             height: size === 'xs' ? 6 : 7,
+            boxShadow: `0px 0px 0px 2.5px ${withAlpha(dotColor, onDark ? 0.35 : 0.2)}`,
           },
         ]}
       />
@@ -192,7 +193,7 @@ const styles = StyleSheet.create({
   dotRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 7,
   },
   dot: {
     borderRadius: 99,
@@ -203,7 +204,7 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   iconTile: {
-    borderRadius: radius.md,
+    borderRadius: radius.md + 2,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',

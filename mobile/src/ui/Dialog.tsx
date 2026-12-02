@@ -70,7 +70,7 @@ export function ConfirmationDialog({
             { backgroundColor: colors.surface, borderColor: colors.border },
           ]}
         >
-          <View style={[styles.iconCircle, { backgroundColor: iconBg }]}>
+          <View style={[styles.iconCircle, { backgroundColor: iconBg, boxShadow: `0px 0px 0px 6px ${iconBg}` }]}>
             <Ionicons name={resolvedIcon} size={28} color={iconFg} />
           </View>
           <View style={styles.textBlock}>
@@ -113,7 +113,7 @@ const styles = StyleSheet.create({
   dialog: {
     width: '100%',
     maxWidth: 380,
-    borderRadius: radius.xl,
+    borderRadius: radius.xxl + 4,
     borderWidth: 1,
     padding: spacing.xl,
     alignItems: 'center',
@@ -123,6 +123,8 @@ const styles = StyleSheet.create({
     width: 56,
     height: 56,
     borderRadius: 28,
+    marginTop: spacing.xs,
+    marginBottom: spacing.xs,
     alignItems: 'center',
     justifyContent: 'center',
   },

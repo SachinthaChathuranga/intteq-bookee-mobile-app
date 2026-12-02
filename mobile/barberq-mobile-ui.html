@@ -1,0 +1,991 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BarberQ — Mobile UI Prototype (Demo Data)</title>
+<style>
+:root{--font:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans Sinhala","Noto Sans Tamil",Helvetica,Arial,sans-serif}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{font-family:var(--font);color:#0F172A;background:#E2E8F0;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+input,select,textarea{font:inherit;color:inherit}
+
+/* ---------- workbench ---------- */
+.app{display:grid;grid-template-columns:260px 1fr 300px;height:100vh}
+.side{background:#fff;border-right:1px solid #E2E8F0;overflow:auto;padding:20px 16px}
+.brandrow{display:flex;align-items:center;gap:10px;margin-bottom:6px}
+.brandrow h1{font-size:20px;font-weight:700}
+.sidesub{font-size:12px;color:#64748B;margin-bottom:16px;line-height:1.5}
+.demo{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.4px;color:#B45309;background:#FFFBEB;border:1px dashed #FCD34D;border-radius:20px;padding:2px 7px}
+.ctl{background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;padding:10px;margin-bottom:14px}
+.ctl label{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.6px;color:#64748B;display:block;margin-bottom:7px}
+.seg2{display:flex;background:#fff;border:1px solid #E2E8F0;border-radius:9px;padding:3px}
+.seg2 button{flex:1;padding:6px;border-radius:7px;font-size:12.5px;font-weight:600;color:#64748B}
+.seg2 button.on{background:#2563EB;color:#fff}
+.navg{margin-bottom:12px}
+.navg h4{font-size:11px;text-transform:uppercase;letter-spacing:.7px;color:#64748B;font-weight:600;margin:6px 6px}
+.navg button{display:flex;width:100%;text-align:left;padding:6px 10px;border-radius:8px;font-size:13.5px;gap:8px;align-items:center}
+.navg button:hover{background:#EFF6FF}
+.navg button.on{background:#2563EB;color:#fff}
+.navg .n{font-size:11px;color:#94A3B8;width:18px}
+.navg button.on .n{color:#BFDBFE}
+.stage{display:flex;align-items:center;justify-content:center;overflow:auto;padding:28px;background:radial-gradient(circle at 30% 20%,#F1F5F9,#E2E8F0 70%)}
+.notes{background:#fff;border-left:1px solid #E2E8F0;overflow:auto;padding:20px}
+.notes h3{font-size:18px;margin-bottom:4px}
+.notes h5{font-size:11px;text-transform:uppercase;letter-spacing:.7px;color:#64748B;margin:16px 0 8px}
+.notes li{font-size:12.8px;line-height:1.55;color:#334155;margin:0 0 6px 16px}
+.notes code{display:block;font-family:ui-monospace,Menlo,monospace;font-size:11.5px;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:7px;padding:6px 8px;margin-bottom:6px;color:#1D4ED8}
+.phone{width:390px;height:844px;border-radius:54px;background:#0B1220;padding:11px;box-shadow:0 30px 80px rgba(15,23,42,.3);position:relative;flex-shrink:0}
+.notch{position:absolute;top:22px;left:50%;transform:translateX(-50%);width:120px;height:33px;background:#000;border-radius:20px;z-index:50}
+
+/* ---------- theme tokens (semantic) ---------- */
+#screen{width:100%;height:100%;border-radius:44px;overflow:hidden;position:relative;
+ --bg:#F8FAFC;--surface:#FFFFFF;--card:#FFFFFF;--muted:#F1F5F9;--input:#FFFFFF;
+ --text:#0F172A;--text2:#475569;--text3:#94A3B8;--border:#E2E8F0;--divider:#F1F5F9;
+ --primary:#2563EB;--onPrimary:#FFFFFF;--primaryPressed:#1D4ED8;--primaryLight:#EFF6FF;--primaryBorder:#BFDBFE;
+ --ink:#0F172A;--inkRaised:#1E293B;--onInk:#F8FAFC;--onInkMuted:#94A3B8;
+ --success:#059669;--successLight:#ECFDF5;--warning:#D97706;--warningLight:#FFFBEB;--danger:#E11D48;--dangerLight:#FFF1F2;
+ --info:#0284C7;--infoLight:#F0F9FF;--purple:#7C3AED;--purpleLight:#F5F3FF;--star:#B7791F;--fav:#E11D48;
+ --shadow:0 1px 2px rgba(15,23,42,.05),0 4px 14px rgba(15,23,42,.06);
+ background:var(--bg);color:var(--text)}
+#screen.dark{--bg:#020617;--surface:#0F172A;--card:#162033;--muted:#1E293B;--input:#162033;
+ --text:#F1F5F9;--text2:#CBD5E1;--text3:#64748B;--border:#1E293B;--divider:#162033;
+ --primary:#60A5FA;--onPrimary:#0B1220;--primaryPressed:#3B82F6;--primaryLight:rgba(96,165,250,.14);--primaryBorder:rgba(96,165,250,.35);
+ --ink:#0F172A;--inkRaised:#162033;
+ --success:#34D399;--successLight:rgba(52,211,153,.12);--warning:#FBBF24;--warningLight:rgba(251,191,36,.12);--danger:#FB7185;--dangerLight:rgba(251,113,133,.12);
+ --info:#38BDF8;--infoLight:rgba(56,189,248,.12);--purple:#A78BFA;--purpleLight:rgba(167,139,250,.14);--star:#FBBF24;--fav:#FB7185;
+ --shadow:0 1px 2px rgba(0,0,0,.4)}
+.scr{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--bg)}
+.sbar{height:50px;flex-shrink:0;display:flex;align-items:flex-end;justify-content:space-between;padding:0 30px 8px 34px;font-size:15px;font-weight:600;z-index:5;color:var(--text)}
+.sbar.light{color:#fff}
+.content{flex:1;overflow-y:auto;overflow-x:hidden;position:relative;scrollbar-width:none}
+.content::-webkit-scrollbar{display:none}
+.pad{padding:0 16px}
+
+/* header */
+.idh{display:flex;align-items:center;gap:10px;padding:6px 16px 12px;background:var(--surface);border-bottom:1px solid var(--border)}
+.mark{width:38px;height:38px;border-radius:11px;background:linear-gradient(135deg,#2563EB,#1D4ED8);color:#fff;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.idh .t{font-size:16px;font-weight:700;display:flex;gap:6px;align-items:center}
+.idh .s{font-size:12px;color:var(--text2)}
+.pill{height:32px;padding:0 12px;border-radius:16px;border:1px solid var(--primaryBorder);background:var(--primaryLight);color:var(--primary);font-size:12.5px;font-weight:600;display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.topbar{display:flex;align-items:center;gap:10px;padding:6px 16px 12px}
+.topbar .ttl{font-size:24px;font-weight:700;flex:1}
+.iconbtn{width:40px;height:40px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--surface);border:1px solid var(--border);flex-shrink:0;position:relative;color:var(--text)}
+.iconbtn.flat{border:0;background:transparent}
+.iconbtn.glass{background:rgba(255,255,255,.9);border:0;color:#0F172A}
+
+/* nav */
+.bnav{flex-shrink:0;height:82px;background:var(--surface);border-top:1px solid var(--border);display:flex;justify-content:space-around;padding:8px 6px 26px}
+.bnav button{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:10.5px;font-weight:500;color:var(--text3);flex:1;position:relative}
+.bnav button.on{color:var(--primary);font-weight:600}
+.bnav .ip{width:52px;height:28px;border-radius:14px;display:flex;align-items:center;justify-content:center}
+.bnav button.on .ip{background:var(--primaryLight)}
+.dotb{position:absolute;top:-3px;right:calc(50% - 22px);min-width:17px;height:17px;border-radius:9px;background:var(--danger);color:#fff;font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center;padding:0 4px;border:2px solid var(--surface)}
+
+/* type */
+.h1{font-size:28px;font-weight:700;line-height:1.25}
+.h2{font-size:20px;font-weight:700;line-height:1.4}
+.h3{font-size:17px;font-weight:600}
+.t2{color:var(--text2)}.t3{color:var(--text3)}
+.sm{font-size:13px}.xs{font-size:12px}
+.num{font-variant-numeric:tabular-nums}
+.sec{display:flex;justify-content:space-between;align-items:baseline;margin:22px 16px 10px}
+.sec h3{font-size:17px;font-weight:700}
+.link{color:var(--primary);font-weight:600;font-size:13.5px}
+
+/* buttons */
+.btn{height:50px;border-radius:12px;padding:0 18px;display:inline-flex;align-items:center;justify-content:center;gap:8px;font-weight:600;font-size:15px;white-space:nowrap;transition:transform .1s}
+.btn:active{transform:scale(.98)}
+.btn.block{width:100%}
+.btn.primary{background:var(--primary);color:var(--onPrimary)}
+.btn.grad{background:linear-gradient(135deg,#2563EB,#1D4ED8);color:#fff;box-shadow:0 6px 16px rgba(37,99,235,.28)}
+.btn.secondary{background:var(--surface);color:var(--primary);border:1.5px solid var(--primaryBorder)}
+.btn.ghost{background:var(--surface);color:var(--text);border:1px solid var(--border)}
+.btn.soft{background:var(--primaryLight);color:var(--primary)}
+.btn.success{background:#059669;color:#fff}
+.btn.danger{background:var(--dangerLight);color:var(--danger)}
+.btn.sm{height:36px;font-size:13px;border-radius:10px;padding:0 12px}
+.btn.xs{height:30px;font-size:12px;border-radius:8px;padding:0 10px}
+.btn.dis,.btn[disabled]{opacity:.45;pointer-events:none}
+.fab{position:absolute;right:16px;bottom:96px;width:56px;height:56px;border-radius:18px;background:var(--primary);color:var(--onPrimary);display:flex;align-items:center;justify-content:center;box-shadow:0 8px 20px rgba(37,99,235,.35);z-index:4}
+
+/* fields */
+.field{margin-bottom:14px}
+.field label{display:block;font-size:13px;font-weight:600;margin-bottom:6px;color:var(--text2)}
+.inp{display:flex;align-items:center;gap:10px;height:50px;border:1.5px solid var(--border);background:var(--input);border-radius:12px;padding:0 14px}
+.inp:focus-within{border-color:var(--primary)}
+.inp.ok{border-color:var(--success)}
+.inp input,.inp select{flex:1;border:0;outline:0;background:transparent;font-size:15px;min-width:0;width:100%}
+.inp select{appearance:none;-webkit-appearance:none}
+.inp svg{color:var(--text3);flex-shrink:0}
+textarea.ta{width:100%;border:1.5px solid var(--border);border-radius:12px;padding:12px 14px;min-height:80px;font-size:14.5px;outline:0;resize:none;background:var(--input)}
+.fhelp{color:var(--text3);font-size:12px;margin-top:5px}
+
+/* chips & seg */
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{height:34px;padding:0 13px;border-radius:17px;border:1px solid var(--border);background:var(--surface);font-size:13px;font-weight:500;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;color:var(--text)}
+.chip.on{background:var(--primary);border-color:var(--primary);color:var(--onPrimary)}
+.hs{display:flex;gap:8px;overflow-x:auto;padding:0 16px;scrollbar-width:none}
+.hs::-webkit-scrollbar{display:none}
+.seg{display:flex;background:var(--muted);border-radius:12px;padding:4px}
+.seg button{flex:1;height:36px;border-radius:9px;font-size:13.5px;font-weight:600;color:var(--text2);display:flex;align-items:center;justify-content:center;gap:6px}
+.seg button.on{background:var(--surface);color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.1)}
+.cnt{font-size:11px;background:var(--primaryLight);color:var(--primary);border-radius:10px;padding:1px 7px}
+
+/* read-only indicators */
+.sdl{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:500;color:var(--text2);white-space:nowrap}
+.sdl i{width:8px;height:8px;border-radius:50%;display:inline-block}
+.meta{display:inline-flex;align-items:center;gap:4px;font-size:12.5px;color:var(--text3);white-space:nowrap}
+.tile{width:42px;height:42px;border-radius:12px;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.tile.STD{background:var(--infoLight);color:var(--info)}
+.tile.SPC{background:var(--purpleLight);color:var(--purple)}
+.tile.PKG{background:var(--warningLight);color:var(--warning)}
+.badge{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:700;padding:3px 8px;border-radius:20px;white-space:nowrap}
+.badge.blue{background:var(--primaryLight);color:var(--primary)}
+.badge.green{background:var(--successLight);color:var(--success)}
+.badge.amber{background:var(--warningLight);color:var(--warning)}
+.badge.red{background:var(--dangerLight);color:var(--danger)}
+.badge.purple{background:var(--purpleLight);color:var(--purple)}
+.badge.grey{background:var(--muted);color:var(--text2)}
+
+/* cards */
+.card{background:var(--card);border:1px solid var(--border);border-radius:16px;box-shadow:var(--shadow)}
+.row{display:flex;align-items:center;gap:12px;padding:12px 14px}
+.row+.row{border-top:1px solid var(--divider)}
+.grow{flex:1;min-width:0}
+.ell{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.av{width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:15px;flex-shrink:0;color:#fff}
+.av.lg{width:80px;height:80px;font-size:26px}
+.av.sm{width:34px;height:34px;font-size:12px}
+.mi{width:36px;height:36px;border-radius:10px;background:var(--primaryLight);color:var(--primary);display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.cover{position:relative;overflow:hidden;border-radius:16px 16px 0 0}
+.cover .scrim{position:absolute;inset:0;background:linear-gradient(180deg,rgba(2,6,23,0) 40%,rgba(2,6,23,.7))}
+.photo{width:100%;height:100%;display:block}
+.fav{position:absolute;top:10px;right:10px;width:36px;height:36px;border-radius:50%;background:rgba(255,255,255,.92);display:flex;align-items:center;justify-content:center;color:#E11D48;z-index:2}
+.stat{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:12px}
+.stat span{display:block;font-size:12px;color:var(--text2);margin-bottom:4px}
+.stat b{font-size:20px;font-variant-numeric:tabular-nums}
+.g2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.inkhero{background:linear-gradient(135deg,#0F172A,#172554);color:#F8FAFC;border-radius:18px;padding:18px}
+.inkhero .m{color:#94A3B8}
+.alert{display:flex;gap:10px;padding:11px 13px;border-radius:12px;font-size:13px;line-height:1.45}
+.alert.amber{background:var(--warningLight);color:var(--warning)}
+.alert.blue{background:var(--primaryLight);color:var(--primary)}
+.alert.green{background:var(--successLight);color:var(--success)}
+.alert.red{background:var(--dangerLight);color:var(--danger)}
+.alert svg{flex-shrink:0;margin-top:1px}
+.slot{height:44px;border-radius:11px;border:1.5px solid var(--border);background:var(--surface);font-size:13.5px;font-weight:600;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.15}
+.slot small{font-size:10px;font-weight:600}
+.slot.on{border-color:var(--primary);background:var(--primaryLight);color:var(--primary)}
+.slot.tight small{color:var(--warning)}
+.slot.conf{opacity:.4;pointer-events:none;text-decoration:line-through}
+.stepper{display:flex;align-items:center;gap:6px;padding:0 16px 12px}
+.stepper .st{flex:1;display:flex;flex-direction:column;gap:6px}
+.stepper .st i{height:4px;border-radius:2px;background:var(--border)}
+.stepper .st.on i{background:var(--primary)}
+.stepper .st span{font-size:11.5px;color:var(--text3);font-weight:600}
+.stepper .st.on span{color:var(--primary)}
+.check{width:22px;height:22px;border-radius:7px;border:1.5px solid var(--border);display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.check.on{background:var(--primary);border-color:var(--primary);color:var(--onPrimary)}
+.opt{display:flex;align-items:center;gap:12px;padding:13px 14px;border:1.5px solid var(--border);border-radius:14px;background:var(--card);margin-bottom:10px;cursor:pointer}
+.opt.on{border-color:var(--primary);background:var(--primaryLight)}
+.radio{width:20px;height:20px;border-radius:50%;border:2px solid var(--border);flex-shrink:0;position:relative}
+.opt.on .radio{border-color:var(--primary)}
+.opt.on .radio::after{content:'';position:absolute;inset:3px;border-radius:50%;background:var(--primary)}
+.toggle{width:46px;height:28px;border-radius:14px;background:var(--border);position:relative;flex-shrink:0;cursor:pointer}
+.toggle::after{content:'';position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.2);transition:left .2s}
+.toggle.on{background:var(--success)}
+.toggle.on::after{left:21px}
+.actbar{flex-shrink:0;background:var(--surface);border-top:1px solid var(--border);padding:12px 16px 28px;display:flex;gap:10px;align-items:center}
+.otp{display:flex;gap:8px;justify-content:space-between}
+.otp div{width:46px;height:56px;border-radius:12px;border:1.5px solid var(--border);background:var(--input);display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:700}
+.otp div.on{border-color:var(--primary)}
+.sk{background:linear-gradient(90deg,var(--muted) 25%,var(--border) 50%,var(--muted) 75%);background-size:200% 100%;animation:sh 1.3s infinite;border-radius:8px}
+@keyframes sh{0%{background-position:200% 0}100%{background-position:-200% 0}}
+.empty{display:flex;flex-direction:column;align-items:center;text-align:center;padding:36px 28px}
+.empty .ill{width:84px;height:84px;border-radius:50%;background:var(--primaryLight);color:var(--primary);display:flex;align-items:center;justify-content:center;margin-bottom:16px}
+.empty h2{font-size:19px;font-weight:700;margin-bottom:6px}
+.empty p{color:var(--text2);font-size:14px;line-height:1.5;margin-bottom:18px}
+
+/* sheet / toast */
+.scrim2{position:absolute;inset:0;background:rgba(2,6,23,.5);z-index:40;animation:fade .2s}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:var(--surface);border-radius:24px 24px 0 0;z-index:41;max-height:90%;display:flex;flex-direction:column;animation:up .26s cubic-bezier(.2,.8,.2,1)}
+.sheet .grab{width:40px;height:5px;border-radius:3px;background:var(--border);margin:10px auto 2px;flex-shrink:0}
+.sheet .sh-h{display:flex;align-items:center;justify-content:space-between;padding:8px 16px 12px;border-bottom:1px solid var(--border);flex-shrink:0}
+.sheet .sh-b{overflow:auto;padding:14px 16px;flex:1;min-height:0}
+.sheet .sh-f{padding:12px 16px 28px;border-top:1px solid var(--border);display:flex;gap:10px;flex-shrink:0}
+@keyframes up{from{transform:translateY(100%)}to{transform:none}}
+@keyframes fade{from{opacity:0}}
+.toast{position:absolute;left:16px;right:16px;bottom:100px;border-radius:12px;padding:12px 14px;font-size:14px;display:flex;gap:10px;align-items:center;z-index:60;color:#fff;box-shadow:0 8px 30px rgba(0,0,0,.25);animation:tin .25s}
+.toast.success{background:#047857}.toast.warning{background:#B45309}.toast.info{background:#1D4ED8}.toast.danger{background:#BE123C}
+@keyframes tin{from{opacity:0;transform:translateY(10px)}}
+.modal{position:absolute;inset:0;z-index:30;background:var(--bg);display:flex;flex-direction:column;animation:up .28s cubic-bezier(.2,.8,.2,1)}
+.fadeup{animation:fu .3s ease both}
+@keyframes fu{from{opacity:0;transform:translateY(6px)}}
+.spin{width:16px;height:16px;border-radius:50%;border:2px solid rgba(255,255,255,.4);border-top-color:#fff;animation:spin .8s linear infinite;display:inline-block}
+@keyframes spin{to{transform:rotate(360deg)}}
+.map{position:relative;height:330px;background:#E8EEF5;overflow:hidden}
+.dark .map{background:#111C2E}
+.footbar{flex-shrink:0;display:flex;align-items:center;gap:12px;padding:10px 16px;background:var(--surface);border-top:1px solid var(--border)}
+@media (max-width:1200px){.app{grid-template-columns:240px 1fr}.notes{display:none}}
+@media (max-width:820px){.app{display:block;height:auto}.navg{display:none}.stage{padding:16px 0}}
+</style>
+</head>
+<body>
+<div class="app">
+ <aside class="side">
+  <div class="brandrow"><span id="sideLogo"></span><h1>BarberQ</h1></div>
+  <div class="sidesub">Salon Booking &amp; Queue · Expo mobile UI prototype<br><span class="demo">DEMO DATA</span> Everything runs on client-side mock state, like the planned <code style="font-size:11px">mockAppStore</code>.</div>
+  <div class="ctl"><label>Theme</label><div class="seg2" id="themeSeg"></div></div>
+  <div id="navlist"></div>
+ </aside>
+ <main class="stage"><div class="phone"><div class="notch"></div><div id="screen"></div></div></main>
+ <aside class="notes" id="notes"></aside>
+</div>
+
+<script>
+/* =========================================================
+   ICONS (Ionicons-style outlines)
+========================================================= */
+const IC={
+ scissors:'<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12"/>',
+ home:'<path d="M3.5 10.5 12 3.5l8.5 7V20a1 1 0 0 1-1 1h-4.8v-6.2H9.3V21H4.5a1 1 0 0 1-1-1z"/>',
+ compass:'<circle cx="12" cy="12" r="9"/><path d="m15.6 8.4-2.1 5.1-5.1 2.1 2.1-5.1z"/>',
+ cal:'<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
+ user:'<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c1.4-3.8 4.2-5.6 7.5-5.6s6.1 1.8 7.5 5.6"/>',
+ users:'<circle cx="9" cy="8.5" r="3.5"/><path d="M2.5 20c1.1-3.3 3.6-5 6.5-5s5.4 1.7 6.5 5"/><circle cx="17" cy="9" r="2.8"/><path d="M17 14.3c2.2 0 3.9 1.3 4.6 3.7"/>',
+ grid:'<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>',
+ desk:'<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+ store:'<path d="M4 9.5 5.5 4h13L20 9.5"/><path d="M4 9.5a2.7 2.7 0 0 0 5.3 0 2.7 2.7 0 0 0 5.4 0 2.7 2.7 0 0 0 5.3 0"/><path d="M5 11v9h14v-9M10 20v-5h4v5"/>',
+ pin:'<path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/>',
+ nav:'<path d="M3 11 21 3l-8 18-2-8z"/>',
+ search:'<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
+ heart:'<path d="M12 20.3s-7.4-4.5-9.3-9C1.4 8.1 3.4 4.8 6.8 4.8c2.1 0 3.4 1.2 5.2 3.2 1.8-2 3.1-3.2 5.2-3.2 3.4 0 5.4 3.3 4.1 6.5-1.9 4.5-9.3 9-9.3 9z"/>',
+ heartf:'<path fill="currentColor" d="M12 20.3s-7.4-4.5-9.3-9C1.4 8.1 3.4 4.8 6.8 4.8c2.1 0 3.4 1.2 5.2 3.2 1.8-2 3.1-3.2 5.2-3.2 3.4 0 5.4 3.3 4.1 6.5-1.9 4.5-9.3 9-9.3 9z"/>',
+ star:'<path fill="currentColor" stroke="none" d="m12 3.8 2.5 5.1 5.6.8-4 3.9 1 5.6L12 16.6l-5 2.6 1-5.6-4-3.9 5.5-.8z"/>',
+ back:'<path d="M15 5 8 12l7 7"/>',
+ chev:'<path d="m9 5 7 7-7 7"/>',
+ down:'<path d="m6 9 6 6 6-6"/>',
+ x:'<path d="M6 6l12 12M18 6 6 18"/>',
+ check:'<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+ plus:'<path d="M12 5v14M5 12h14"/>',
+ clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/>',
+ phone:'<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
+ nophone:'<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M3 3l18 18"/>',
+ mail:'<rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="m4 7 8 6 8-6"/>',
+ at:'<circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/>',
+ shield:'<path d="M12 3 19.5 6v5.6c0 4.6-3.2 8.3-7.5 9.4-4.3-1.1-7.5-4.8-7.5-9.4V6z"/><path d="m8.8 12 2.3 2.3 4.2-4.4"/>',
+ sparkles:'<path d="M12 3.5 13.8 10 20.5 12l-6.7 2L12 20.5 10.2 14 3.5 12l6.7-2z"/>',
+ layers:'<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>',
+ chart:'<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+ wallet:'<rect x="3" y="6" width="18" height="14" rx="2.5"/><path d="M3 10h18M16 15h2"/>',
+ cash:'<rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.6"/>',
+ card:'<rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M2.5 10h19M6 15h4"/>',
+ bank:'<path d="M3 10 12 4l9 6M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18"/>',
+ seat:'<path d="M7 4v7h10V4M5 11h14v3H5zM7 14v6M17 14v6"/>',
+ edit:'<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/>',
+ trash:'<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/>',
+ alert:'<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5"/><circle cx="12" cy="16.3" r=".9" fill="currentColor"/>',
+ info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v5.5"/><circle cx="12" cy="7.8" r=".9" fill="currentColor"/>',
+ swap:'<path d="M7 7h13l-3-3M17 17H4l3 3"/>',
+ logout:'<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l-4-4 4-4M6 12h10"/>',
+ globe:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/>',
+ sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+ moon:'<path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/>',
+ image:'<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.8"/><path d="m4 18 5-5 4 4 2.5-2.5L20 19"/>',
+ filter:'<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
+ walk:'<circle cx="13" cy="4.5" r="2"/><path d="m9 21 2-7 3 3v5M7 12l2-4 4 1 2 3 3 1"/>',
+ bell:'<path d="M6 16.5V11a6 6 0 1 1 12 0v5.5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>',
+ cog:'<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
+ tea:'<path d="M4 9h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM16 10h1.5a2.5 2.5 0 0 1 0 5H16M8 3v3M12 3v3"/>',
+ bolt:'<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
+ broom:'<path d="M14 3 10 10M6 12l8 0 2 9H4z"/>',
+ box:'<path d="m12 3 8.5 4.5v9L12 21l-8.5-4.5v-9z"/><path d="m3.5 7.5 8.5 4.5 8.5-4.5M12 12v9"/>',
+ dots:'<circle cx="5.5" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="18.5" cy="12" r="1.3" fill="currentColor"/>',
+ flag:'<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>',
+ google:'<path fill="#4285F4" stroke="none" d="M21.6 12.2c0-.7-.1-1.4-.2-2H12v3.8h5.4a4.6 4.6 0 0 1-2 3v2.5h3.2c1.9-1.7 3-4.3 3-7.3z"/><path fill="#34A853" stroke="none" d="M12 22c2.7 0 5-.9 6.6-2.4l-3.2-2.5c-.9.6-2 1-3.4 1-2.6 0-4.8-1.8-5.6-4.1H3.1v2.6A10 10 0 0 0 12 22z"/><path fill="#FBBC05" stroke="none" d="M6.4 14c-.2-.6-.3-1.3-.3-2s.1-1.4.3-2V7.4H3.1a10 10 0 0 0 0 9.2z"/><path fill="#EA4335" stroke="none" d="M12 5.9c1.5 0 2.8.5 3.8 1.5l2.9-2.9A10 10 0 0 0 3.1 7.4L6.4 10c.8-2.4 3-4.1 5.6-4.1z"/>',
+};
+const ic=(n,s=22,sw=1.8)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${IC[n]||''}</svg>`;
+const mark=(s=38,r=11)=>`<div class="mark" style="width:${s}px;height:${s}px;border-radius:${r}px">${ic('scissors',s*.5,2)}</div>`;
+
+/* =========================================================
+   DEMO SEED DATA (Sri Lanka) — stand-in for mockAppStore.ts
+========================================================= */
+const APP={name:'BarberQ',slug:'barberq',support:'+94 77 123 4567'};
+const NOW=14*60+10; // demo clock: 2:10 PM
+const CAT={'cat-standard':['Standard','STD','scissors'],'cat-special':['Special','SPC','sparkles'],'cat-package':['Packages','PKG','layers']};
+let SERVICES=[
+ {id:'s1',cat:'cat-standard',name:'Skin Fade & Precision Cut',price:1500,dur:30},
+ {id:'s2',cat:'cat-standard',name:'Ladies Layer Cut & Blow Dry',price:2800,dur:45},
+ {id:'s3',cat:'cat-standard',name:'Royal Hot Towel Beard Sculpt',price:850,dur:20},
+ {id:'s8',cat:'cat-standard',name:'Kids Haircut',price:900,dur:20},
+ {id:'s4',cat:'cat-special',name:'Ayurvedic Head & Neck Massage',price:1600,dur:25},
+ {id:'s5',cat:'cat-special',name:'Keratin Smoothing',price:6500,dur:90},
+ {id:'s6',cat:'cat-package',name:'Executive Grooming Package',price:3500,dur:65},
+ {id:'s7',cat:'cat-package',name:'Groom’s Wedding Day Package',price:9500,dur:120},
+];
+const svc=id=>SERVICES.find(s=>s.id===id);
+let BRANCHES=[
+ {id:'b1',group:'Velvet Blade',name:'Velvet Blade — Kollupitiya',area:'Colombo 03',dist:1.2,audience:'BOTH',open:true,hours:'Mon–Sun 9:00 AM – 9:00 PM',rating:4.8,fav:true,cover:0,desc:'Flagship unisex studio on Galle Road. Precision fades, ladies styling and Ayurvedic treatments.',services:['s1','s2','s3','s4','s5','s6','s7','s8'],owner:true},
+ {id:'b2',group:'Velvet Blade',name:'Velvet Blade — Nugegoda',area:'Nugegoda',dist:4.6,audience:'MENS',open:true,hours:'Mon–Sat 9:00 AM – 8:00 PM',rating:4.6,fav:false,cover:1,desc:'Men’s barbershop near Nugegoda junction.',services:['s1','s3','s4','s6','s8'],owner:true},
+ {id:'b3',group:'Glow Studio',name:'Glow Studio',area:'Dehiwala',dist:2.8,audience:'LADIES',open:false,hours:'Tue–Sun 10:00 AM – 7:00 PM',rating:4.7,fav:false,cover:2,desc:'Ladies salon for colour, cuts and bridal prep.',services:['s2','s4','s5'],owner:false},
+ {id:'b4',group:'Kandy Cuts',name:'Kandy Cuts',area:'Kandy',dist:98,audience:'MENS',open:true,hours:'Mon–Sun 8:30 AM – 8:00 PM',rating:4.4,fav:false,cover:3,desc:'Classic barbers by the lake.',services:['s1','s3','s8'],owner:false},
+];
+const br=id=>BRANCHES.find(b=>b.id===id);
+let STAFF=[
+ {id:'st1',name:'Amal Perera',phone:'077 245 1180',role:'BARBER',spec:'Fades & beard design',phone_ok:true,invite:'ACCEPTED',branch:'b1',fav:true,ctype:'PERCENT',cval:40,color:'#2563EB'},
+ {id:'st2',name:'Nethmi Fernando',phone:'071 830 5521',role:'BARBER',spec:'Ladies cuts & colour',phone_ok:true,invite:'ACCEPTED',branch:'b1',fav:false,ctype:'PERCENT',cval:35,color:'#7C3AED'},
+ {id:'st3',name:'Dinesh Kumara',phone:'075 118 9043',role:'BARBER',spec:'Classic cuts',phone_ok:false,invite:'NO_PHONE',branch:'b1',fav:false,ctype:'FIXED',cval:500,color:'#0891B2'},
+ {id:'st4',name:'Samanthi De Silva',phone:'076 402 7731',role:'RECEPTIONIST',spec:'Front desk',phone_ok:true,invite:'ACCEPTED',branch:'b1',fav:false,ctype:'FIXED',cval:0,color:'#DB2777'},
+ {id:'st5',name:'Ruwan Jayawardena',phone:'070 552 1009',role:'BARBER',spec:'Skin fades',phone_ok:true,invite:'ACCEPTED',branch:'b2',fav:false,ctype:'PERCENT',cval:40,color:'#059669'},
+ {id:'st6',name:'Kasun Jayasuriya',phone:'077 900 1122',role:'BARBER',spec:'Owner — senior stylist',phone_ok:true,invite:'PENDING',branch:'b2',fav:false,ctype:'PERCENT',cval:0,color:'#D97706'},
+ {id:'st7',name:'Shehan Silva',phone:'078 334 2211',role:'BARBER',spec:'Glow Studio stylist',phone_ok:true,invite:'ACCEPTED',branch:'b3',fav:false,ctype:'PERCENT',cval:40,color:'#0F766E'},
+ {id:'st8',name:'Pradeep Bandara',phone:'072 774 1100',role:'BARBER',spec:'Classic cuts',phone_ok:true,invite:'ACCEPTED',branch:'b4',fav:false,ctype:'PERCENT',cval:40,color:'#4338CA'},
+];
+const stf=id=>STAFF.find(s=>s.id===id);
+const barbersOf=b=>STAFF.filter(s=>s.branch===b&&s.role==='BARBER'&&s.invite!=='PENDING');
+const T=(h,m=0)=>h*60+m;
+let BOOKINGS=[
+ {id:'k1',branch:'b1',barber:'st1',cust:'Ruwan Dias',start:T(10),svcs:['s1'],status:'COMPLETED',pay:'CASH',target:'BARBER',walkIn:false},
+ {id:'k2',branch:'b1',barber:'st2',cust:'Ishara Wijesinghe',start:T(11),svcs:['s2'],status:'COMPLETED',pay:'CARD',target:'BARBER',walkIn:false},
+ {id:'k3',branch:'b1',barber:'st3',cust:'Walk-in · Saman',start:T(12,30),svcs:['s1','s3'],status:'COMPLETED',pay:'CASH',target:'RECEPTIONIST',walkIn:true},
+ {id:'k14',branch:'b1',barber:'st2',cust:'Hiruni Rathnayake',start:T(12),svcs:['s4'],status:'COMPLETED',pay:'TRANSFER',target:'BARBER',walkIn:false},
+ {id:'k4',branch:'b1',barber:'st1',cust:'Kavindu Senanayake',start:T(14),svcs:['s6'],status:'IN_CHAIR',pay:null,target:'BARBER',walkIn:false},
+ {id:'k13',branch:'b1',barber:'st3',cust:'Sahan Gunasekara',start:T(15),svcs:['s3'],status:'APPROVED',pay:null,target:'RECEPTIONIST',walkIn:false},
+ {id:'k5',branch:'b1',barber:'st1',cust:'Nimal Perera',start:T(16,30),svcs:['s1','s3'],status:'APPROVED',pay:null,target:'BARBER',walkIn:false,mine:true},
+ {id:'k6',branch:'b1',barber:'st2',cust:'Tharindu Weerasinghe',start:T(15,30),svcs:['s4'],status:'PENDING',pay:null,target:'BARBER',reqBarber:'st2',walkIn:false},
+ {id:'k8',branch:'b1',barber:'st1',cust:'Chamod Ekanayake',start:T(16),svcs:['s1'],status:'PENDING',pay:null,target:'BARBER',reqBarber:'st1',walkIn:false},
+ {id:'k7',branch:'b1',barber:null,cust:'Dilini Abeykoon',start:T(17),svcs:['s2'],status:'PENDING',pay:null,target:'RECEPTIONIST',reqBarber:'any',walkIn:false},
+ {id:'k15',branch:'b1',barber:'st3',cust:'Lasith Herath',start:T(18),svcs:['s1'],status:'PENDING',pay:null,target:'RECEPTIONIST',reqBarber:'st3',walkIn:false},
+ {id:'k10',branch:'b2',barber:'st5',cust:'Nimal Perera',start:T(18),svcs:['s6'],status:'SUGGESTED',sugStart:T(18,30),sugBarber:'st5',sugNote:'Ruwan is finishing a package at 6 — 6:30 works best.',pay:null,target:'BARBER',walkIn:false,mine:true},
+ {id:'k11',branch:'b1',barber:'st1',cust:'Nimal Perera',start:T(11),svcs:['s1'],status:'COMPLETED',pay:'CASH',target:'BARBER',walkIn:false,mine:true,past:'Yesterday'},
+ {id:'k12',branch:'b3',barber:'st7',cust:'Nimal Perera',start:T(16),svcs:['s4'],status:'CANCELLED',pay:null,target:'BARBER',walkIn:false,mine:true,past:'Mon, 23 Nov'},
+ {id:'k16',branch:'b2',barber:'st5',cust:'Gayan Perera',start:T(9,30),svcs:['s1'],status:'COMPLETED',pay:'CASH',target:'BARBER',walkIn:false},
+ {id:'k17',branch:'b2',barber:'st5',cust:'Walk-in · Ajith',start:T(11),svcs:['s6'],status:'COMPLETED',pay:'CARD',target:'RECEPTIONIST',walkIn:true},
+];
+const dur=b=>b.svcs.reduce((a,id)=>a+svc(id).dur,0);
+const amt=b=>b.amount??b.svcs.reduce((a,id)=>a+svc(id).price,0);
+let PAYOUTS=[{id:'p1',barber:'st1',amount:500,type:'ADVANCE'},{id:'p2',barber:'st3',amount:500,type:'PARTIAL'}];
+let EXPENSES=[{id:'e1',cat:'TEA',amount:450,note:'Tea & biscuits'},{id:'e2',cat:'CLEANING',amount:1200,note:'Floor cleaner, towels wash'}];
+const EXCAT={TEA:['Tea / Refreshments','tea'],UTILITIES:['Utilities','bolt'],CLEANING:['Cleaning','broom'],PRODUCTS:['Products','box'],OTHER:['Other','dots']};
+const USERS={customer:{name:'Nimal Perera',phone:'077 123 4567',email:'nimal.perera@gmail.com',username:'nimalp'},owner:{name:'Kasun Jayasuriya',phone:'077 900 1122',salon:'Velvet Blade'},receptionist:{name:'Samanthi De Silva',staff:'st4'},barber:{name:'Amal Perera',staff:'st1'}};
+
+/* =========================================================
+   UTILITIES (bookingSlots / format / branchHours / reports)
+========================================================= */
+const money=n=>'Rs. '+Math.round(n).toLocaleString('en-US');
+const tm=m=>{let h=Math.floor(m/60),mm=m%60,ap=h>=12?'PM':'AM';h=h%12||12;return `${String(h).padStart(2,'0')}:${String(mm).padStart(2,'0')} ${ap}`};
+const ACTIVE=['PENDING','SUGGESTED','APPROVED','IN_CHAIR'];
+const initials=n=>n.replace('Walk-in · ','').split(' ').map(x=>x[0]).slice(0,2).join('');
+const avatar=(name,color='#2563EB',cls='')=>`<div class="av ${cls}" style="background:${color}">${initials(name)}</div>`;
+/* checkBarberIntervalFit → FREE | TIGHT_GAP | CONFLICT */
+function fit(barberId,start,d,exclude){
+ const end=start+d;let res={kind:'FREE',shift:0,next:null};
+ BOOKINGS.filter(b=>b.barber===barberId&&b.id!==exclude&&ACTIVE.includes(b.status)&&!b.past).forEach(b=>{
+  const bs=b.start,be=b.start+dur(b);let r=null;
+  if(start>=bs&&start<be) r={kind:'CONFLICT'};
+  else if(start<bs&&end>bs){const spill=end-bs;r=spill<=15?{kind:'TIGHT_GAP',shift:Math.min(20,Math.max(5,spill+5)),next:b}:{kind:'CONFLICT'}}
+  else if(bs>=end&&bs-end<10) r={kind:'TIGHT_GAP',shift:Math.max(5,10-(bs-end)),next:b};
+  else if(be<=start&&start-be<5) r={kind:'TIGHT_GAP',shift:5,next:null};
+  if(r){const rank={FREE:0,TIGHT_GAP:1,CONFLICT:2};if(rank[r.kind]>rank[res.kind])res={shift:0,next:null,...r}}
+ });return res;
+}
+function bestBarber(branch,start,d,exclude){
+ const opts=barbersOf(branch).map(b=>({b,f:fit(b.id,start,d,exclude)}));const rank={FREE:0,TIGHT_GAP:1,CONFLICT:2};
+ opts.sort((x,y)=>rank[x.f.kind]-rank[y.f.kind]);return opts[0]||null;
+}
+function slots(branch,barber,d){
+ const out=[];for(let m=T(9);m+d<=T(21);m+=30){if(m<NOW+60)continue;
+  let f,rec=null;if(barber==='any'){const bb=bestBarber(branch,m,d);f=bb?bb.f:{kind:'CONFLICT'};rec=bb&&bb.b}else f=fit(barber,m,d);
+  out.push({m,f,rec})}return out;
+}
+function nextFree(barber,d,after,exclude){for(let m=Math.max(after,Math.ceil((NOW+60)/30)*30);m+d<=T(21);m+=30){if(fit(barber,m,d,exclude).kind==='FREE')return m}return null}
+function impact(b){
+ if(b.barber) return {...fit(b.barber,b.start,dur(b),b.id),barber:b.barber};
+ const bb=bestBarber(b.branch,b.start,dur(b),b.id);return bb?{...bb.f,barber:bb.b.id}:{kind:'CONFLICT'};
+}
+const STATUS={PENDING:['Pending Approval','var(--warning)'],SUGGESTED:['New Time Suggested','var(--purple)'],APPROVED:['Approved','var(--primary)'],IN_CHAIR:['In Chair','var(--success)'],COMPLETED:['Completed','var(--success)'],REJECTED:['Rejected','var(--danger)'],CANCELLED:['Cancelled','var(--text3)'],NO_SHOW:['No Show','var(--danger)']};
+const sdl=(label,color)=>`<span class="sdl"><i style="background:${color}"></i>${label}</span>`;
+const statusDot=s=>sdl(...STATUS[s]);
+const AUD={MENS:['Men’s','user'],LADIES:['Ladies','user'],BOTH:['Unisex','users']};
+const metaTag=(icon,label)=>`<span class="meta">${ic(icon,14)}${label}</span>`;
+const tile=c=>`<div class="tile ${CAT[c][1]}">${ic(CAT[c][2],20)}</div>`;
+const branchOpen=b=>b.manual!=null?b.manual:b.open;
+/* gradient "photo" fallbacks — deterministic by coverIndex */
+const COVERS=[['#1E3A8A','#0F172A','#3B82F6'],['#0F172A','#1E293B','#64748B'],['#831843','#1E1B4B','#F472B6'],['#064E3B','#0F172A','#34D399']];
+function photo(i,h=150,label=''){const c=COVERS[i%COVERS.length];return `<svg class="photo" style="height:${h}px" viewBox="0 0 360 ${h}" preserveAspectRatio="xMidYMid slice">
+ <defs><linearGradient id="cg${i}${h}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${c[0]}"/><stop offset="1" stop-color="${c[1]}"/></linearGradient></defs>
+ <rect width="360" height="${h}" fill="url(#cg${i}${h})"/>
+ <g opacity=".22" stroke="${c[2]}" stroke-width="2" fill="none"><circle cx="300" cy="${h*.35}" r="${h*.5}"/><circle cx="300" cy="${h*.35}" r="${h*.3}"/><path d="M0 ${h*.8} L360 ${h*.55}"/></g>
+ <g transform="translate(268 ${h*.2}) scale(2.2)" stroke="#fff" stroke-opacity=".5" stroke-width="1.6" fill="none" stroke-linecap="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12"/></g>
+ ${label?`<text x="16" y="${h-14}" fill="#fff" font-size="12" font-family="-apple-system,Segoe UI,sans-serif" opacity=".85">${label}</text>`:''}</svg>`}
+
+/* =========================================================
+   STATE
+========================================================= */
+const S={screen:'splash',role:'customer',mode:'customer',theme:'light',sheet:null,modal:null,toast:null,
+ signTab:'in',signRole:'CUSTOMER',ident:'',otp:'',loc:{label:'Colombo 03 (Kollupitiya)',live:true},aud:'ALL',q:'',
+ bk:null,bTab:'up',ownerBranch:'b1',deskBranch:'b1',catTab:'cat-standard',sub:'CATALOG',filter:'TODAY',
+ opening:{b1:5000,b2:3000},invite:{salon:'Glow Studio',role:'RECEPTIONIST'},workspaces:[],lang:'en',
+ sel:null,form:{},noShow:new Set(),barberSel:'st1',busy:null};
+let toastT;function toast(m,k='success'){S.toast={m,k};render();clearTimeout(toastT);toastT=setTimeout(()=>{S.toast=null;render()},2300)}
+function busy(k,fn,ms=700){S.busy=k;render();setTimeout(()=>{S.busy=null;fn();render()},ms)}
+const spinOr=(k,html)=>S.busy===k?'<span class="spin"></span>':html;
+
+/* =========================================================
+   CHROME PIECES
+========================================================= */
+function sbar(light){return `<div class="sbar ${light?'light':''}"><span>2:10</span><span style="display:flex;gap:6px;align-items:center">
+ <svg width="18" height="12" viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg>
+ <svg width="26" height="12" viewBox="0 0 26 12"><rect x=".5" y=".5" width="22" height="11" rx="3.5" fill="none" stroke="currentColor" opacity=".45"/><rect x="2" y="2" width="15" height="8" rx="2" fill="currentColor"/></svg></span></div>`}
+const TABS={
+ customer:[['explore','Explore','compass'],['bookings','Bookings','cal'],['cprofile','Profile','user']],
+ owner:[['ownerDash','Dashboard','grid'],['desk','Floor Desk','desk'],['team','Team & Catalog','users'],['oprofile','Profile','user']],
+};
+function bnav(set,active){
+ const pend=BOOKINGS.filter(b=>b.status==='PENDING'&&b.branch===S.deskBranch).length;
+ const sug=BOOKINGS.filter(b=>b.mine&&b.status==='SUGGESTED').length;
+ return `<nav class="bnav">${TABS[set].map(([k,l,i])=>`<button class="${active===k?'on':''}" onclick="go('${k}')"><span class="ip">${ic(i,22,active===k?2.1:1.8)}</span>${l}
+  ${k==='desk'&&pend?`<span class="dotb">${pend}</span>`:''}${k==='bookings'&&sug?`<span class="dotb">${sug}</span>`:''}</button>`).join('')}</nav>`;
+}
+const hasStaff=()=>S.role!=='customer'||S.workspaces.length;
+function idHeader(title,roleLabel,sub){
+ const pill=S.mode==='staff'?`<button class="pill" onclick="switchMode('customer')">${ic('swap',14,2)} Customer App</button>`
+  :hasStaff()?`<button class="pill" onclick="switchMode('staff')">${ic('swap',14,2)} My Workspace</button>`:'';
+ return `<div class="idh">${mark()}<div class="grow"><div class="t ell">${title}${roleLabel?`<span class="badge blue">${roleLabel}</span>`:''}</div><div class="s ell">${sub}</div></div>${pill}</div>`;
+}
+const back=(fn,cls='')=>`<button class="iconbtn ${cls}" onclick="${fn}" aria-label="Back">${ic('back',20,2)}</button>`;
+const empty=(icon,title,body,act='')=>`<div class="empty fadeup"><div class="ill">${ic(icon,36,1.6)}</div><h2>${title}</h2><p>${body}</p>${act}</div>`;
+function switchMode(m){S.mode=m;go(m==='customer'?'explore':landing(S.role))}
+const landing=r=>({customer:'explore',owner:'ownerDash',receptionist:'recDesk',barber:'barberHome'}[r]);
+
+/* =========================================================
+   SCREENS — AUTH
+========================================================= */
+const SCREENS={};
+SCREENS.splash=()=>({light:true,nonav:true,html:`
+ <div style="position:absolute;inset:0;background:linear-gradient(135deg,#0F172A,#172554)"></div>
+ <div style="position:relative;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#fff;text-align:center">
+  <div style="animation:fu .7s ease both">${mark(88,26)}</div>
+  <div style="font-size:34px;font-weight:800;margin-top:18px;letter-spacing:.3px">${APP.name}</div>
+  <div style="font-size:14px;color:#94A3B8;margin-top:6px">Skip the wait. Book your chair.</div>
+  <div style="width:120px;height:4px;border-radius:2px;background:rgba(255,255,255,.12);margin-top:40px;overflow:hidden"><div style="width:60%;height:100%;background:#60A5FA;border-radius:2px;animation:sh 1.3s infinite"></div></div>
+ </div>`});
+
+function identKind(v){if(/^(\+94|0)?7\d{0,8}$/.test(v.replace(/\s/g,''))&&v.length>2)return 'PHONE';if(v.includes('@'))return 'EMAIL';return v?'USERNAME':null}
+function authHero(title,sub,h=290){return `<div style="position:relative;height:${h}px;flex-shrink:0;margin-top:-50px">${photo(0,h)}
+ <div style="position:absolute;inset:0;background:linear-gradient(180deg,rgba(2,6,23,.25),rgba(2,6,23,.85))"></div>
+ <div style="position:absolute;left:20px;right:20px;bottom:44px;color:#fff">
+  <span class="badge" style="background:rgba(255,255,255,.14);color:#fff;margin-bottom:12px">${ic('scissors',12,2)} ${APP.name}</span>
+  <div style="font-size:28px;font-weight:700;line-height:1.2">${title}</div><div style="color:#CBD5E1;font-size:14px;margin-top:6px">${sub}</div></div></div>`}
+SCREENS.signin=()=>{
+ const k=identKind(S.ident);const known=['0771234567','nimalp','nimal.perera@gmail.com'].includes(S.ident.replace(/\s/g,'').toLowerCase());
+ const kIcon={PHONE:'phone',EMAIL:'mail',USERNAME:'at'}[k]||'user';
+ const signIn=`
+  <div class="field"><label>Phone, email or username</label>
+   <div class="inp ${known?'ok':''}">${ic(kIcon,20)}<input placeholder="077 123 4567" value="${S.ident}" oninput="S.ident=this.value;rerenderKeep()">${k?`<span class="badge ${known?'green':'blue'}">${known?ic('check',11,3)+' ':''}${k}</span>`:''}</div>
+   <div class="fhelp">${known?'Registered account found':'We’ll send a 6-digit code to verify it’s you'}</div></div>
+  <button class="btn grad block" onclick="go('otp')">${k==='PHONE'||!k?'Send OTP':'Continue'}</button>
+  <button class="btn ghost block" style="margin-top:10px" onclick="S.sheet='google';render()">${ic('google',20)} Continue with Google</button>
+  <div style="display:flex;align-items:center;gap:10px;margin:22px 0 12px" class="xs t3"><span style="flex:1;height:1px;background:var(--border)"></span>QUICK DEMO LOGIN<span style="flex:1;height:1px;background:var(--border)"></span></div>
+  <div class="g2">${[['customer','Customer','Nimal Perera','user'],['owner','Salon Owner','Kasun Jayasuriya','store'],['receptionist','Receptionist','Samanthi De Silva','desk'],['barber','Barber','Amal Perera','scissors']].map(([r,l,n,i])=>`
+   <button class="card" style="padding:12px;text-align:left;display:flex;gap:10px;align-items:center" onclick="demoLogin('${r}')"><div class="mi">${ic(i,18)}</div><div class="grow"><div style="font-weight:600;font-size:13.5px">${l}</div><div class="xs t2 ell">${n}</div></div></button>`).join('')}</div>`;
+ const signUp=`
+  <div class="xs t2" style="margin-bottom:8px;font-weight:600">I’m signing up as</div>
+  <div class="g2" style="margin-bottom:16px">${[['CUSTOMER','Customer','Book salons near you','user'],['OWNER','Salon Owner','Manage my salon','store']].map(([v,l,d,i])=>`
+   <div class="opt ${S.signRole===v?'on':''}" style="flex-direction:column;align-items:flex-start;gap:6px;margin:0" onclick="S.signRole='${v}';render()"><div class="mi">${ic(i,18)}</div><b style="font-size:14px">${l}</b><span class="xs t2">${d}</span></div>`).join('')}</div>
+  <div class="field"><label>Full name</label><div class="inp">${ic('user',20)}<input placeholder="e.g. Nimal Perera"></div></div>
+  <div class="field"><label>Phone number</label><div class="inp">${ic('phone',20)}<input placeholder="07X XXX XXXX" inputmode="tel"></div><div class="fhelp">Saved as +94 7X XXX XXXX</div></div>
+  ${S.signRole==='OWNER'?`<div class="field"><label>Salon name</label><div class="inp">${ic('store',20)}<input placeholder="e.g. Velvet Blade"></div></div>`:''}
+  <label class="sm" style="font-weight:600;color:var(--text2);display:block;margin-bottom:6px">${S.signRole==='OWNER'?'Salon location (creates your first branch)':'Your location'}</label>
+  <div class="card" style="padding:12px;display:flex;gap:10px;align-items:center;box-shadow:none;margin-bottom:10px"><div class="mi" style="background:var(--successLight);color:var(--success)">${ic('pin',18)}</div><div class="grow sm">${S.loc.label}<div class="xs t3">${S.loc.live?'Live GPS':'Picked on map'}</div></div></div>
+  <div class="g2" style="margin-bottom:16px"><button class="btn soft sm" onclick="toast('GPS location updated','info')">${ic('nav',16)} Use Live GPS</button><button class="btn ghost sm" onclick="S.mapReturn='signin';go('map')">${ic('pin',16)} Pick on Map</button></div>
+  <button class="btn grad block" onclick="go('otp')">Create account</button>`;
+ return {light:true,nonav:true,noBar:true,html:`
+  ${authHero(S.signTab==='in'?'Welcome back':'Join '+APP.name,S.signTab==='in'?'Sign in to book your next cut':'Book chairs or run your salon')}
+  <div style="background:var(--surface);border-radius:24px 24px 0 0;margin-top:-26px;position:relative;padding:10px 20px 30px;min-height:600px">
+   <div style="width:40px;height:5px;border-radius:3px;background:var(--border);margin:0 auto 14px"></div>
+   <div class="seg" style="margin-bottom:18px"><button class="${S.signTab==='in'?'on':''}" onclick="S.signTab='in';render()">Sign In</button><button class="${S.signTab==='up'?'on':''}" onclick="S.signTab='up';render()">Sign Up</button></div>
+   ${S.signTab==='in'?signIn:signUp}</div>`};
+};
+SCREENS.otp=()=>({light:true,nonav:true,html:`
+ ${authHero('Verify it’s you','Enter the 6-digit code we sent to 077 123 4567',260)}
+ <div style="background:var(--surface);border-radius:24px 24px 0 0;margin-top:-26px;position:relative;padding:10px 20px 30px;min-height:560px">
+  <div style="width:40px;height:5px;border-radius:3px;background:var(--border);margin:0 auto 16px"></div>
+  <div class="mi" style="width:52px;height:52px;border-radius:16px;margin-bottom:14px">${ic('shield',26)}</div>
+  <div class="otp" style="margin-bottom:12px" onclick="document.getElementById('otpIn').focus()">${[0,1,2,3,4,5].map(i=>`<div class="${S.otp.length===i?'on':''}">${S.otp[i]||''}</div>`).join('')}</div>
+  <input id="otpIn" inputmode="numeric" maxlength="6" style="position:absolute;opacity:0;width:1px" value="${S.otp}" oninput="S.otp=this.value.replace(/\\D/g,'');render()">
+  <button class="chip" style="margin-bottom:22px" onclick="S.otp='123456';render()">${ic('sparkles',14)} Auto-fill Demo OTP (123456)</button>
+  <button class="btn grad block ${S.otp.length<6?'dis':''}" onclick="busy('otp',()=>demoLogin(S.pendingRole||'customer'))">${spinOr('otp','Verify')}</button>
+  <div class="sm t2" style="text-align:center;margin-top:16px">Didn’t get it? <button class="link" onclick="toast('Code resent','info')">Resend in 0:28</button></div>
+ </div>`});
+function demoLogin(r){S.role=r;S.mode=r==='customer'?'customer':'staff';S.otp='';S.workspaces=r==='owner'?[]:S.workspaces;
+ if(r==='receptionist')S.deskBranch='b1';go(landing(r));toast(`Signed in as ${USERS[r].name}`)}
+
+/* =========================================================
+   CUSTOMER
+========================================================= */
+SCREENS.explore=()=>{
+ const q=S.q.toLowerCase();
+ const list=BRANCHES.filter(b=>(S.aud==='ALL'||b.audience===S.aud)&&(!q||(b.name+b.area).toLowerCase().includes(q))).sort((a,b)=>a.dist-b.dist);
+ return {tab:'explore',set:'customer',header:S.mode==='customer'&&hasStaff()?idHeader(APP.name,'','Customer App · '+USERS.customer.name):'',html:`
+ <div class="pad" style="padding-top:${hasStaff()?12:4}px">
+  <button class="card" style="width:100%;padding:12px 14px;display:flex;gap:10px;align-items:center;text-align:left;margin-bottom:12px" onclick="S.mapReturn='explore';go('map')">
+   <div class="mi" style="background:var(--successLight);color:var(--success)">${ic('nav',18)}</div>
+   <div class="grow"><div class="xs t3">${S.loc.live?'● Live GPS':'Saved location'}</div><div style="font-weight:600" class="ell">${S.loc.label}</div></div>${ic('down',18)}</button>
+  <div class="inp" style="height:46px;margin-bottom:12px">${ic('search',20)}<input placeholder="Search salons or areas" value="${S.q}" oninput="S.q=this.value;rerenderKeep()"></div></div>
+ <div class="hs" style="margin-bottom:14px">${[['ALL','All'],['MENS','Men’s'],['LADIES','Ladies'],['BOTH','Unisex']].map(([v,l])=>`<button class="chip ${S.aud===v?'on':''}" onclick="S.aud='${v}';render()">${l}</button>`).join('')}</div>
+ <div class="pad" style="padding-bottom:20px">
+  <div class="xs t3" style="margin-bottom:10px">${list.length} salons · nearest first</div>
+  ${list.length?list.map(b=>{const open=branchOpen(b);const bar=barbersOf(b.id);const free=bar.filter(x=>!BOOKINGS.some(k=>k.barber===x.id&&k.status==='IN_CHAIR')).length;return `
+  <div class="card fadeup" style="margin-bottom:14px;overflow:hidden;cursor:pointer" onclick="openSalon('${b.id}')">
+   <div class="cover" style="height:140px">${photo(b.cover,140)}<div class="scrim"></div>
+    <button class="fav" onclick="event.stopPropagation();toggleFav('${b.id}')">${ic(b.fav?'heartf':'heart',18,2)}</button>
+    <div style="position:absolute;left:12px;bottom:10px;color:#fff;display:flex;gap:6px;align-items:center;font-size:12.5px;font-weight:600"><span style="color:#FBBF24">${ic('star',14)}</span>${b.rating} · ${b.dist<10?b.dist.toFixed(1):Math.round(b.dist)} km</div></div>
+   <div style="padding:12px 14px">
+    <div style="font-weight:700;font-size:16px" class="ell">${b.name}</div>
+    <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:6px">${sdl(open?'Open Today':'Closed',open?'var(--success)':'var(--danger)')}${metaTag(AUD[b.audience][1],AUD[b.audience][0])}${metaTag('pin',b.area)}</div>
+    <div class="xs t2" style="margin-top:8px">${open?`${free} of ${bar.length} barbers free now`:b.hours}</div></div></div>`}).join('')
+  :empty('search','No salons found','Try another area or clear the filter.',`<button class="btn secondary sm" onclick="S.q='';S.aud='ALL';render()">Clear filters</button>`)}
+ </div>`};
+};
+function toggleFav(id){const b=br(id);b.fav=!b.fav;render()}
+SCREENS.map=()=>({nonav:true,html:`
+ <div class="topbar">${back(`go(S.mapReturn||'explore')`)}<span class="h3" style="flex:1">Pick location</span></div>
+ <div class="map" id="mapBox" onclick="movePin(event)">
+  <svg width="100%" height="100%" viewBox="0 0 360 330" preserveAspectRatio="none" style="position:absolute;inset:0">
+   <g stroke="currentColor" style="color:var(--border)" stroke-width="7" fill="none" stroke-linecap="round"><path d="M-10 70 L380 110"/><path d="M-10 220 L380 190"/><path d="M80 -10 L120 340"/><path d="M250 -10 L230 340"/></g>
+   <g stroke="currentColor" style="color:var(--border)" stroke-width="3" fill="none" opacity=".7"><path d="M-10 150 L380 150"/><path d="M180 -10 L170 340"/><path d="M-10 290 L380 270"/></g>
+   <path d="M300 0 Q330 160 360 330 L360 0Z" fill="#93C5FD" opacity=".45"/></svg>
+  <div style="position:absolute;left:${S.pin?.x??170}px;top:${S.pin?.y??140}px;transform:translate(-50%,-100%);color:var(--primary);filter:drop-shadow(0 4px 6px rgba(0,0,0,.25))"><svg width="40" height="48" viewBox="0 0 24 28"><path fill="currentColor" d="M12 27s-9-8.3-9-15a9 9 0 0 1 18 0c0 6.7-9 15-9 15z"/><circle cx="12" cy="12" r="3.6" fill="#fff"/></svg></div>
+  <div class="xs" style="position:absolute;right:8px;bottom:6px;color:var(--text3)">© OpenStreetMap</div>
+  <button class="btn ghost sm" style="position:absolute;left:12px;bottom:12px" onclick="event.stopPropagation();S.pin=null;S.loc={label:'Colombo 03 (Kollupitiya)',live:true};render();toast('Using live GPS','info')">${ic('nav',16)} Use My GPS</button></div>
+ <div class="pad" style="padding-top:14px">
+  <div class="xs t3" style="margin-bottom:8px">Drag or tap the map to move the pin · Sri Lanka presets</div>
+  <div class="chips" style="margin-bottom:16px">${['Colombo 03 (Kollupitiya)','Dehiwala','Nugegoda','Kandy','Negombo','Galle'].map(p=>`<button class="chip ${S.loc.label===p?'on':''}" onclick="S.loc={label:'${p}',live:false};render()">${p}</button>`).join('')}</div>
+  <div class="card" style="padding:12px 14px;display:flex;gap:10px;align-items:center;box-shadow:none"><div class="mi">${ic('pin',18)}</div><div class="grow"><div class="xs t3">Selected address</div><b class="sm">${S.loc.label}, Sri Lanka</b></div></div>
+ </div>`,footer:`<div class="actbar"><button class="btn primary block" onclick="go(S.mapReturn||'explore');toast('Location updated')">Confirm location</button></div>`});
+function movePin(e){const r=document.getElementById('mapBox').getBoundingClientRect();S.pin={x:e.clientX-r.left,y:e.clientY-r.top};S.loc={label:['Bambalapitiya','Wellawatte','Kirulapone','Havelock Town'][Math.floor(Math.random()*4)],live:false};render()}
+
+/* --- booking modal --- */
+function openSalon(id,pre){S.bk={branch:id,barber:pre?.barber??null,svcs:pre?.svcs??[],slot:null,step:pre?.barber?2:1,tab:'ALL',resched:pre?.resched||null};go('book')}
+SCREENS.book=()=>{
+ const k=S.bk,b=br(k.branch);const tot=k.svcs.reduce((a,id)=>a+svc(id).price,0),d=k.svcs.reduce((a,id)=>a+svc(id).dur,0);
+ let body='',foot='';
+ if(!branchOpen(b)) body=empty('store','Closed today',`${b.name} isn’t taking bookings today. Opening hours: ${b.hours}.`,`<button class="btn secondary sm" onclick="go('explore')">Find another salon</button>`);
+ else if(k.step===1){
+  const bars=barbersOf(b.id);
+  body=`<div class="pad"><div class="h3" style="margin:4px 0 12px">Choose your barber</div>
+   <div class="opt ${k.barber==='any'?'on':''}" onclick="S.bk.barber='any';render()"><div class="mi">${ic('users',18)}</div><div class="grow"><b>Any Available Barber</b><div class="xs t2">Fastest option · reception assigns the best match</div></div><span class="radio"></span></div>
+   ${bars.map(s=>`<div class="opt ${k.barber===s.id?'on':''}" onclick="S.bk.barber='${s.id}';render()">${avatar(s.name,s.color)}<div class="grow"><div style="display:flex;gap:6px;align-items:center"><b class="ell">${s.name}</b>${s.fav?`<span style="color:var(--fav)">${ic('heartf',14)}</span>`:''}</div>
+    <div class="xs t2">${s.spec}</div><div style="margin-top:4px">${s.phone_ok?metaTag('phone','Confirms on own phone'):metaTag('desk','Confirmed by front desk')}</div></div><span class="radio"></span></div>`).join('')}</div>`;
+  foot=`<button class="btn primary block ${!k.barber?'dis':''}" onclick="S.bk.step=2;render()">Continue</button>`;
+ } else if(k.step===2){
+  const list=b.services.map(svc).filter(s=>k.tab==='ALL'||s.cat===k.tab);
+  body=`<div class="pad"><div class="seg" style="margin-bottom:14px">${[['ALL','All'],['cat-special','Special'],['cat-package','Packages']].map(([v,l])=>`<button class="${k.tab===v?'on':''}" onclick="S.bk.tab='${v}';render()">${l}</button>`).join('')}</div>
+   <div class="card">${list.map(s=>{const on=k.svcs.includes(s.id);return `<div class="row" style="cursor:pointer" onclick="togSvc('${s.id}')">${tile(s.cat)}<div class="grow"><div style="font-weight:600;font-size:14.5px">${s.name}</div><div class="xs t2">${metaTag('clock',s.dur+' min')}</div></div><b class="num sm">${money(s.price)}</b><span class="check ${on?'on':''}">${on?ic('check',14,3):''}</span></div>`}).join('')}</div><div style="height:12px"></div></div>`;
+  foot=`<div class="grow"><div class="xs t2">${k.svcs.length} selected · ${d} min</div><b class="num" style="font-size:18px">${money(tot)}</b></div><button class="btn primary ${!k.svcs.length?'dis':''}" onclick="S.bk.step=3;S.bk.slot=null;render()">Pick time</button>`;
+ } else {
+  const sl=slots(b.id,k.barber,d);const sel=sl.find(x=>x.m===k.slot);
+  body=`<div class="pad"><div style="display:flex;justify-content:space-between;align-items:baseline;margin:4px 0 6px"><div class="h3">Today · Tue 1 Dec</div><span class="xs t3">Now 2:10 PM</span></div>
+   <div class="xs t2" style="margin-bottom:12px">Same-day only · earliest slot is 1 hour from now</div>
+   <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px">${sl.map(x=>`<button class="slot ${x.f.kind==='CONFLICT'?'conf':x.f.kind==='TIGHT_GAP'?'tight':''} ${k.slot===x.m?'on':''}" onclick="S.bk.slot=${x.m};render()">${tm(x.m)}${x.f.kind==='TIGHT_GAP'?'<small>Tight gap</small>':''}</button>`).join('')}</div>
+   ${sel&&sel.f.kind==='TIGHT_GAP'?`<div class="alert amber" style="margin-bottom:12px">${ic('alert',16)}<div>This slot is a little tight. If staff approve, the next appointment moves by about ${sel.f.shift} min.</div></div>`:''}
+   ${sel&&sel.rec?`<div class="alert blue" style="margin-bottom:12px">${ic('info',16)}<div>Best match for this time: <b>${sel.rec.name}</b></div></div>`:''}
+   <div class="card" style="padding:14px;margin-bottom:12px"><div class="xs t3" style="margin-bottom:8px;font-weight:600">BOOKING SUMMARY</div>
+    ${[['Salon',b.name],['Barber',k.barber==='any'?'Any available':stf(k.barber).name],['Services',k.svcs.map(i=>svc(i).name).join(', ')],['Duration',d+' min'],['Time',sel?tm(sel.m):'—']].map(([a,v])=>`<div style="display:flex;justify-content:space-between;gap:12px;padding:5px 0;font-size:13.5px"><span class="t2">${a}</span><b style="text-align:right">${v}</b></div>`).join('')}
+    <div style="display:flex;justify-content:space-between;border-top:1px solid var(--border);margin-top:8px;padding-top:10px"><b>Total</b><b class="num">${money(tot)}</b></div></div>
+   <div class="xs t2" style="margin-bottom:14px">${k.barber!=='any'&&stf(k.barber).phone_ok?`Your request goes to ${stf(k.barber).name} for approval.`:'Your request goes to the front desk for approval.'} Pay at the salon.</div></div>`;
+  foot=`<button class="btn grad block ${k.slot==null?'dis':''}" onclick="busy('send',sendBooking)">${spinOr('send',ic('check',18,2.2)+(k.resched?' Send new time request':' Send Booking Request'))}</button>`;
+ }
+ const steps=['Barber','Services','Time'];
+ return {nonav:true,header:`<div class="topbar" style="padding-bottom:8px">${back(k.step>1?'S.bk.step--;render()':"go('explore')")}<button class="grow" style="text-align:left" onclick="go('portfolio')"><div style="font-weight:700;font-size:17px;display:flex;align-items:center;gap:2px" class="ell">${b.name} ${ic('chev',16,2.2)}</div><div class="xs t2">${b.area} · ${b.hours}</div></button></div>
+  ${branchOpen(b)?`<div class="stepper">${steps.map((s,i)=>`<div class="st ${i<k.step?'on':''}"><i></i><span>${i+1}. ${s}</span></div>`).join('')}</div>`:''}`,
+  html:`<div class="fadeup" style="padding-top:6px">${body}</div>`,footer:foot?`<div class="actbar">${foot}</div>`:''};
+};
+function togSvc(id){const a=S.bk.svcs;const i=a.indexOf(id);i>-1?a.splice(i,1):a.push(id);render()}
+function sendBooking(){
+ const k=S.bk;const d=k.svcs.reduce((a,id)=>a+svc(id).dur,0);let barber=k.barber,f;
+ if(barber==='any'){const bb=bestBarber(k.branch,k.slot,d);barber=null;f=bb.f}else f=fit(barber,k.slot,d);
+ const toBarber=k.barber!=='any'&&stf(k.barber).phone_ok;
+ if(k.resched){const old=BOOKINGS.find(x=>x.id===k.resched);old.status='CANCELLED'}
+ BOOKINGS.push({id:'n'+Date.now(),branch:k.branch,barber,cust:'Nimal Perera',start:k.slot,svcs:[...k.svcs],status:'PENDING',pay:null,target:toBarber?'BARBER':'RECEPTIONIST',reqBarber:k.barber,walkIn:false,mine:true,tight:f.kind==='TIGHT_GAP'});
+ S.bTab='up';go('bookings');toast(toBarber?'Request sent to '+stf(k.barber).name:'Request sent to the front desk');
+}
+SCREENS.portfolio=()=>{const b=br(S.bk.branch);const others=BRANCHES.filter(x=>x.group===b.group&&x.id!==b.id);return {nonav:true,noBar:true,light:true,html:`
+ <div style="position:relative;height:250px;margin-top:-50px">${photo(b.cover,250)}<div style="position:absolute;inset:0;background:linear-gradient(180deg,rgba(2,6,23,.3),rgba(2,6,23,.8))"></div>
+  <div style="position:absolute;top:58px;left:16px">${back("go('book')",'glass')}</div>
+  <div style="position:absolute;left:16px;right:16px;bottom:16px;color:#fff"><div style="font-size:24px;font-weight:700">${b.name}</div>
+   <div style="display:flex;gap:10px;margin-top:6px;font-size:13px;color:#CBD5E1"><span style="color:#FBBF24;display:flex;gap:3px;align-items:center">${ic('star',14)}${b.rating}</span>${b.area} · ${AUD[b.audience][0]}</div></div></div>
+ <div class="pad" style="padding-top:16px">
+  <div class="card" style="padding:4px 0">${[['pin',b.area+', Sri Lanka'],['clock',b.hours],['phone',APP.support]].map(([i,t])=>`<div class="row"><span class="t3">${ic(i,18)}</span><span class="sm">${t}</span></div>`).join('')}</div>
+  <p class="sm t2" style="line-height:1.6;margin:14px 2px">${b.desc}</p>
+  <div class="h3" style="margin:16px 0 10px">Gallery</div>
+  <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">${['Fade work','Beard sculpt','Studio','Colour','Styling','Kids corner'].map((t,i)=>`<div style="border-radius:12px;overflow:hidden;height:92px">${photo((b.cover+i)%4,92,t)}</div>`).join('')}</div>
+  <div class="h3" style="margin:20px 0 10px">Barbers</div>
+  <div class="card">${barbersOf(b.id).map(s=>`<div class="row">${avatar(s.name,s.color,'sm')}<div class="grow"><b class="sm">${s.name}</b><div class="xs t2">${s.spec}</div></div><button class="btn soft xs" onclick="S.bk.barber='${s.id}';S.bk.step=2;go('book')">Book</button></div>`).join('')}</div>
+  ${others.length?`<div class="h3" style="margin:20px 0 10px">Other branches</div><div class="card">${others.map(o=>`<div class="row" style="cursor:pointer" onclick="openSalon('${o.id}')"><div class="mi">${ic('store',18)}</div><div class="grow"><b class="sm">${o.name}</b><div class="xs t2">${o.area} · ${o.dist} km</div></div>${ic('chev',18)}</div>`).join('')}</div>`:''}
+  <div style="height:24px"></div></div>`}};
+
+SCREENS.bookings=()=>{
+ const mine=BOOKINGS.filter(b=>b.mine);
+ const up=mine.filter(b=>ACTIVE.includes(b.status)&&!b.past),past=mine.filter(b=>!up.includes(b));
+ const list=S.bTab==='up'?up:past;
+ const card=b=>{const br_=br(b.branch);const bar=b.barber?stf(b.barber).name:'Any available';return `
+  <div class="card fadeup" style="padding:14px;margin-bottom:12px">
+   <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start"><div class="grow"><b class="ell" style="display:block">${br_.name}</b><div class="xs t2" style="margin-top:2px">${b.past||'Today'} · ${tm(b.start)} · ${bar}</div></div>${statusDot(b.status)}</div>
+   <div class="sm" style="margin-top:10px">${b.svcs.map(i=>svc(i).name).join(' + ')}</div>
+   <div style="display:flex;gap:14px;margin-top:6px">${metaTag('clock',dur(b)+' min')}${metaTag('cash',money(amt(b)))}</div>
+   ${b.status==='SUGGESTED'?`<div class="alert" style="background:var(--purpleLight);color:var(--purple);margin-top:12px;flex-direction:column;gap:8px"><div style="display:flex;gap:8px">${ic('clock',16)}<div><b>New time suggested: ${tm(b.sugStart)}</b>${b.sugBarber!==b.barber?` with ${stf(b.sugBarber).name}`:''}<div style="margin-top:3px;opacity:.9">“${b.sugNote}”</div></div></div>
+     <div style="display:flex;gap:8px"><button class="btn sm ghost" style="flex:1" onclick="custCancel('${b.id}')">Cancel</button><button class="btn sm primary" style="flex:1.4" onclick="acceptSug('${b.id}')">${ic('check',16,2.2)} Accept New Time</button></div></div>`:''}
+   ${b.status==='PENDING'?`<div class="xs t2" style="margin-top:10px">${b.target==='BARBER'?'Waiting for '+stf(b.reqBarber).name+' to confirm':'Waiting for the front desk to confirm'}${b.tight?' · tight slot':''}</div>`:''}
+   ${['PENDING','APPROVED'].includes(b.status)?`<div style="display:flex;gap:8px;margin-top:12px"><button class="btn ghost sm" style="flex:1" onclick="openSalon('${b.branch}',{barber:'${b.barber||b.reqBarber||'any'}',svcs:${JSON.stringify(b.svcs).replace(/"/g,"'")},resched:'${b.id}'});S.bk.step=3;render()">${ic('clock',16)} Reschedule</button><button class="btn danger sm" style="flex:1" onclick="S.sel='${b.id}';S.sheet='cancel';render()">Cancel</button></div>`:''}
+  </div>`};
+ return {tab:'bookings',set:'customer',html:`
+  <div class="topbar"><span class="ttl">My Bookings</span></div>
+  <div class="pad"><div class="seg" style="margin-bottom:14px"><button class="${S.bTab==='up'?'on':''}" onclick="S.bTab='up';render()">Upcoming <span class="cnt">${up.length}</span></button><button class="${S.bTab==='past'?'on':''}" onclick="S.bTab='past';render()">Past</button></div>
+   ${list.length?list.map(card).join(''):empty('cal','No upcoming bookings','Find a salon nearby and book a chair for today.',`<button class="btn primary sm" onclick="go('explore')">Explore salons</button>`)}</div>`};
+};
+function acceptSug(id){const b=BOOKINGS.find(x=>x.id===id);b.start=b.sugStart;b.barber=b.sugBarber;b.status='APPROVED';toast('New time accepted');render()}
+function custCancel(id){BOOKINGS.find(x=>x.id===id).status='CANCELLED';S.sheet=null;toast('Booking cancelled — the salon has been updated','info');render()}
+
+SCREENS.cprofile=()=>{const u=USERS.customer;const favB=BRANCHES.filter(b=>b.fav),favS=STAFF.filter(s=>s.fav);
+ return {tab:'cprofile',set:'customer',html:`
+ <div class="topbar"><span class="ttl">Profile</span></div>
+ <div class="pad">
+  <div class="card" style="padding:16px;display:flex;gap:14px;align-items:center">${avatar(u.name,'#2563EB','lg')}<div class="grow"><div class="h2">${u.name}</div><div class="sm t2">${u.phone}</div><div class="xs t3">${u.email}</div></div><button class="iconbtn" onclick="S.sheet='editProfile';render()">${ic('edit',18)}</button></div>
+  <button class="card" style="width:100%;margin-top:12px;padding:12px 14px;display:flex;gap:10px;align-items:center;text-align:left" onclick="S.mapReturn='cprofile';go('map')"><div class="mi" style="background:var(--successLight);color:var(--success)">${ic('nav',18)}</div><div class="grow"><div class="xs t3">${S.loc.live?'Live location':'Saved location'}</div><b class="sm">${S.loc.label}</b></div>${ic('chev',18)}</button>
+  ${S.invite?`<div class="card" style="margin-top:12px;padding:14px;border-color:var(--primaryBorder)"><div style="display:flex;gap:10px;align-items:center"><div class="mi">${ic('mail',18)}</div><div class="grow"><b class="sm">Staff invitation</b><div class="xs t2">${S.invite.salon} invited you as <b>${S.invite.role==='BARBER'?'Barber':'Receptionist'}</b></div></div></div>
+   <div style="display:flex;gap:8px;margin-top:12px"><button class="btn ghost sm" style="flex:1" onclick="S.invite=null;toast('Invitation declined','info')">Decline</button><button class="btn primary sm" style="flex:1" onclick="S.workspaces.push({salon:S.invite.salon,role:S.invite.role});S.invite=null;toast('Workspace unlocked')">Accept</button></div></div>`:''}
+  ${S.workspaces.length||S.role!=='customer'?`<div class="sec" style="margin:20px 0 10px"><h3>My Workspaces</h3></div><div class="card">${(S.role!=='customer'?[{salon:S.role==='owner'?'Velvet Blade':'Velvet Blade — Kollupitiya',role:S.role.toUpperCase()}]:[]).concat(S.workspaces).map(w=>`<div class="row" style="cursor:pointer" onclick="${S.role!=='customer'?"switchMode('staff')":"toast('Opens the '+'"+w.role.toLowerCase()+"'+' workspace','info')"}"><div class="mi">${ic('store',18)}</div><div class="grow"><b class="sm">${w.salon}</b><div class="xs t2">${w.role[0]+w.role.slice(1).toLowerCase()}</div></div>${ic('chev',18)}</div>`).join('')}</div>`:''}
+  <div class="sec" style="margin:20px 0 10px"><h3>Favourite Salons</h3></div>
+  <div class="card">${favB.length?favB.map(b=>`<div class="row" style="cursor:pointer" onclick="openSalon('${b.id}')"><div style="width:44px;height:44px;border-radius:12px;overflow:hidden">${photo(b.cover,44)}</div><div class="grow"><b class="sm">${b.name}</b><div class="xs t2">${b.area} · ${b.dist} km</div></div><span style="color:var(--fav)">${ic('heartf',18)}</span></div>`).join(''):'<div class="row xs t3">Tap the heart on a salon to save it here.</div>'}</div>
+  <div class="sec" style="margin:20px 0 10px"><h3>Favourite Barbers</h3></div>
+  <div class="card">${favS.map(s=>`<div class="row" style="cursor:pointer" onclick="openSalon('${s.branch}',{barber:'${s.id}'})">${avatar(s.name,s.color)}<div class="grow"><b class="sm">${s.name}</b><div class="xs t2">${br(s.branch).name}</div></div><span class="btn soft xs">Book</span></div>`).join('')}</div>
+  ${prefsBlock()}
+  <button class="btn ghost block" style="margin:18px 0 24px;color:var(--danger)" onclick="go('signin')">${ic('logout',18)} Sign out</button></div>`}};
+function prefsBlock(){return `<div class="sec" style="margin:20px 0 10px"><h3>Preferences</h3></div>
+ <div class="card" style="padding:14px"><div class="xs t3" style="margin-bottom:8px;font-weight:600">LANGUAGE</div>
+  <div class="seg" style="margin-bottom:14px">${[['en','English'],['si','සිංහල'],['ta','தமிழ்']].map(([v,l])=>`<button class="${S.lang===v?'on':''}" onclick="S.lang='${v}';render();toast('${v==='en'?'Language: English':'Strings come from '+v+'.ts in the app'}','info')">${l}</button>`).join('')}</div>
+  <div class="xs t3" style="margin-bottom:8px;font-weight:600">THEME</div>
+  <div class="seg">${[['light','Light','sun'],['dark','Dark','moon'],['system','System','phone']].map(([v,l,i])=>`<button class="${S.themePref===v||(!S.themePref&&v==='light')?'on':''}" onclick="setTheme('${v}')">${ic(i,15)} ${l}</button>`).join('')}</div></div>`}
+
+/* =========================================================
+   STAFF — shared desk pieces
+========================================================= */
+function pendingCard(b,mode){
+ const im=impact(b);const sv=b.svcs.map(i=>svc(i).name).join(' + ');
+ const imp=im.kind==='FREE'?`<div class="alert green">${ic('check',16,2.2)}<div><b>Free</b> · fits without affecting others</div></div>`
+  :im.kind==='TIGHT_GAP'?`<div class="alert amber">${ic('alert',16)}<div><b>Tight gap</b> · accepting shifts ${im.next?im.next.cust+'’s':'the next'} booking by ${im.shift} min</div></div>`
+  :`<div class="alert red">${ic('alert',16)}<div><b>Conflict</b> · ${(()=>{const n=nextFree(im.barber||b.barber,dur(b),b.start,b.id);return n?'next free slot '+tm(n):'no free slot today'})()}</div></div>`;
+ return `<div class="card fadeup" style="padding:14px;margin-bottom:12px">
+  <div style="display:flex;gap:12px;align-items:center">${avatar(b.cust,'#475569','sm')}<div class="grow"><b class="ell" style="display:block">${b.cust}</b><div class="xs t2">${tm(b.start)} · ${dur(b)} min · ${money(amt(b))}</div></div>${statusDot('PENDING')}</div>
+  <div class="sm" style="margin:10px 0 4px">${sv}</div>
+  <div class="xs t2" style="margin-bottom:10px">${b.reqBarber==='any'?'Requested: Any barber'+(im.barber?' → best match <b>'+stf(im.barber).name+'</b>':''):'Requested: '+stf(b.reqBarber).name+(stf(b.reqBarber).phone_ok?'':' (no smartphone)')}</div>
+  ${imp}
+  <div style="display:flex;gap:8px;margin-top:12px"><button class="btn danger sm" style="flex:1" onclick="S.sel='${b.id}';S.sheet='reject';render()">Reject</button><button class="btn ghost sm" style="flex:1.2" onclick="S.sel='${b.id}';S.form={slot:null,barber:'${im.barber||b.barber||''}',note:''};S.sheet='suggest';render()">Suggest time</button><button class="btn primary sm ${im.kind==='CONFLICT'?'dis':''}" style="flex:1" onclick="acceptReq('${b.id}')">${spinOr('acc'+b.id,'Accept')}</button></div></div>`;
+}
+function queueCard(b){
+ const s=b.barber?stf(b.barber):null;const flagged=S.noShow.has(b.id);
+ let acts='';
+ if(b.status==='APPROVED') acts=`<button class="btn ghost xs" onclick="S.noShow.has('${b.id}')?S.noShow.delete('${b.id}'):S.noShow.add('${b.id}');render()" style="${flagged?'color:var(--danger);border-color:var(--danger)':''}">${ic('flag',14)} ${flagged?'Flagged':'No-show'}</button><button class="btn ghost xs" onclick="S.sel='${b.id}';S.form={svcs:[...BOOKINGS.find(x=>x.id==='${b.id}').svcs]};S.sheet='edit';render()">${ic('edit',14)} Edit</button><button class="btn soft xs" onclick="setSt('${b.id}','IN_CHAIR')">${ic('seat',14)} Seat</button>`;
+ if(b.status==='IN_CHAIR') acts=`<button class="btn ghost xs" onclick="S.sel='${b.id}';S.form={svcs:[...BOOKINGS.find(x=>x.id==='${b.id}').svcs]};S.sheet='edit';render()">${ic('edit',14)} Edit</button><button class="btn success xs" onclick="S.sel='${b.id}';S.form={amount:${amt(b)},pay:'CASH'};S.sheet='complete';render()">${ic('check',14,2.2)} Complete work</button>`;
+ return `<div class="row" style="align-items:flex-start;flex-wrap:wrap">
+  <div style="width:62px" class="num"><b class="sm">${tm(b.start).replace(' ','<br><span class="xs t3">')}</span></b></div>
+  <div class="grow"><div style="display:flex;justify-content:space-between;gap:8px"><b class="ell sm">${b.cust}</b>${statusDot(b.status)}</div>
+   <div class="xs t2 ell" style="margin-top:2px">${b.svcs.map(i=>svc(i).name).join(' + ')}</div>
+   <div style="display:flex;gap:12px;margin-top:4px">${s?metaTag('scissors',s.name.split(' ')[0]):''}${b.walkIn?metaTag('walk','Walk-in'):''}${b.status==='COMPLETED'?metaTag(b.pay==='CASH'?'cash':b.pay==='CARD'?'card':'bank',money(amt(b))):''}${b.shifted?`<span class="meta" style="color:var(--warning)">+${b.shifted} min shifted</span>`:''}</div>
+   ${acts?`<div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">${acts}</div>`:''}</div></div>`;
+}
+function deskBody(branch,barberFilter,showPending){
+ const today=BOOKINGS.filter(b=>b.branch===branch&&!b.past&&(!barberFilter||b.barber===barberFilter));
+ const pending=today.filter(b=>b.status==='PENDING'&&showPending(b));
+ const queue=today.filter(b=>['APPROVED','IN_CHAIR','COMPLETED','NO_SHOW'].includes(b.status)).sort((a,b)=>a.start-b.start);
+ return `<div class="sec"><h3>Pending Requests</h3><span class="cnt">${pending.length}</span></div>
+  <div class="pad">${pending.length?pending.map(b=>pendingCard(b)).join(''):`<div class="card" style="padding:14px;box-shadow:none" class="sm t2"><span class="sm t2">No requests waiting. New ones appear here instantly.</span></div>`}</div>
+  <div class="sec"><h3>Today’s Queue</h3><span class="xs t3">${queue.filter(b=>b.status==='COMPLETED').length}/${queue.length} done</span></div>
+  <div class="pad"><div class="card">${queue.map(queueCard).join('')||'<div class="row sm t3">No appointments yet today.</div>'}</div>
+   ${S.noShow.size?`<button class="btn danger block" style="margin-top:12px" onclick="confirmNoShows()">${ic('flag',16)} Confirm ${S.noShow.size} end-of-day no-show${S.noShow.size>1?'s':''}</button>`:''}
+   <div style="height:20px"></div></div>`;
+}
+function acceptReq(id){busy('acc'+id,()=>{const b=BOOKINGS.find(x=>x.id===id);const im=impact(b);if(!b.barber)b.barber=im.barber;
+ if(im.kind==='TIGHT_GAP'&&im.next){im.next.start+=im.shift;im.next.shifted=im.shift}
+ b.status='APPROVED';toast(im.kind==='TIGHT_GAP'&&im.next?`Accepted · ${im.next.cust} moved ${im.shift} min`:'Booking accepted')})}
+function setSt(id,st){BOOKINGS.find(x=>x.id===id).status=st;toast(st==='IN_CHAIR'?'Customer seated':'Updated','info')}
+function confirmNoShows(){S.noShow.forEach(id=>{BOOKINGS.find(x=>x.id===id).status='NO_SHOW'});toast(`${S.noShow.size} marked as no-show`,'warning');S.noShow=new Set();render()}
+function deskTop(title,sub,right=''){return `<div class="idh">${mark()}<div class="grow"><div class="t ell">${title}</div><div class="s ell">${sub}</div></div>${right}</div>`}
+
+/* =========================================================
+   OWNER
+========================================================= */
+function branchStats(bid,mult=1){
+ const done=BOOKINGS.filter(b=>b.branch===bid&&b.status==='COMPLETED'&&!b.past);
+ return {income:done.reduce((a,b)=>a+amt(b),0)*mult,total:BOOKINGS.filter(b=>b.branch===bid&&!b.past&&b.status!=='CANCELLED').length*mult,done:done.length*mult,barbers:barbersOf(bid).length,active:BOOKINGS.filter(b=>b.branch===bid&&!b.past&&ACTIVE.includes(b.status)).length};
+}
+SCREENS.ownerDash=()=>({tab:'ownerDash',set:'owner',header:idHeader(USERS.owner.salon,'Owner',USERS.owner.name),html:`
+ <div class="pad" style="padding-top:14px">
+  <div class="inkhero"><div class="xs m">Today across all branches</div><div style="font-size:28px;font-weight:700;margin:4px 0" class="num">${money(branchStats('b1').income+branchStats('b2').income)}</div>
+   <div style="display:flex;gap:18px" class="xs m"><span>${BOOKINGS.filter(b=>['b1','b2'].includes(b.branch)&&b.status==='PENDING').length} pending requests</span><span>${BOOKINGS.filter(b=>['b1','b2'].includes(b.branch)&&b.status==='IN_CHAIR').length} in chair</span></div></div></div>
+ <div class="sec"><h3>Branches</h3><button class="link" onclick="go('branches')">Manage</button></div>
+ <div class="pad">${BRANCHES.filter(b=>b.owner).map(b=>{const s=branchStats(b.id);const open=branchOpen(b);return `
+  <div class="card fadeup" style="margin-bottom:12px;overflow:hidden">
+   <div style="padding:14px"><div style="display:flex;justify-content:space-between;gap:8px"><div class="grow"><b class="ell" style="display:block">${b.name}</b><div class="xs t2">${b.area} · ${b.hours}</div></div>${sdl(open?'Open':'Closed',open?'var(--success)':'var(--danger)')}</div>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px">${[['Income',money(s.income)],['Bookings',s.total],['Barbers',s.barbers]].map(([l,v])=>`<div style="background:var(--muted);border-radius:10px;padding:9px 10px"><div class="xs t2">${l}</div><b class="num">${v}</b></div>`).join('')}</div>
+    ${s.active?`<div class="xs" style="color:var(--warning);margin-top:10px;display:flex;gap:5px;align-items:center">${ic('clock',13)} ${s.active} active or pending bookings today</div>`:''}</div>
+   <div style="display:flex;border-top:1px solid var(--border)">
+    <button class="grow" style="padding:11px;font-size:13px;font-weight:600;color:var(--primary)" onclick="S.ownerBranch='${b.id}';go('analytics')">${ic('chart',15)} Open Branch</button>
+    <button class="grow" style="padding:11px;font-size:13px;font-weight:600;border-left:1px solid var(--border);color:${open?'var(--danger)':'var(--success)'}" onclick="toggleOpen('${b.id}')">${open?'Close today':'Open today'}</button>
+    <button class="grow" style="padding:11px;font-size:13px;font-weight:600;border-left:1px solid var(--border)" onclick="S.sel='${b.id}';S.sheet='assignBarbers';render()">Assign Barbers</button></div></div>`}).join('')}</div>`});
+function toggleOpen(id){const b=br(id);const open=branchOpen(b);const n=branchStats(id).active;
+ if(open&&n){toast(`Can’t close: ${n} active or pending bookings today`,'warning');return}
+ b.manual=!open;b.manualDate='today';toast(open?'Branch closed for today':'Branch opened for today',open?'info':'success')}
+const FMULT={TODAY:1,YESTERDAY:.9,WEEK:6.4,MONTH:27,CUSTOM:1};
+SCREENS.analytics=()=>{
+ const b=br(S.ownerBranch),m=FMULT[S.filter];const s=branchStats(b.id,m);
+ const bars=barbersOf(b.id).map(x=>{const done=BOOKINGS.filter(k=>k.barber===x.id&&k.status==='COMPLETED'&&!k.past);const gross=done.reduce((a,k)=>a+amt(k),0)*m;
+  const earned=x.ctype==='PERCENT'?Math.round(gross*x.cval/100):done.length*m*x.cval;const paid=PAYOUTS.filter(p=>p.barber===x.id).reduce((a,p)=>a+p.amount,0);return {x,gross,count:done.length*m,earned,paid,due:Math.max(0,earned-paid)}});
+ const completed=BOOKINGS.filter(k=>k.branch===b.id&&k.status==='COMPLETED'&&!k.past);
+ return {nonav:true,header:`<div class="topbar">${back("go('ownerDash')")}<div class="grow"><b style="font-size:17px;display:block" class="ell">${b.name}</b><div class="xs t2">Branch analytics</div></div><button class="pill" onclick="S.sheet='dateFilter';render()">${ic('cal',14)} ${{TODAY:'Today',YESTERDAY:'Yesterday',WEEK:'Last 7 days',MONTH:'Last 30 days',CUSTOM:'28 Nov'}[S.filter]}</button></div>`,html:`
+ <div class="pad">
+  <div class="inkhero"><div class="xs m">Total income</div><div style="font-size:30px;font-weight:700;margin:4px 0 14px" class="num">${money(s.income)}</div>
+   <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px">${[['Bookings',s.total],['Completed',s.done],['Active barbers',s.barbers]].map(([l,v])=>`<div><div class="xs m">${l}</div><b class="num" style="font-size:18px">${Math.round(v)}</b></div>`).join('')}</div></div>
+  <div class="g2" style="margin-top:12px">
+   <button class="card" style="padding:14px;text-align:left" onclick="go('expenses')"><div class="mi" style="margin-bottom:8px;background:var(--successLight);color:var(--success)">${ic('wallet',18)}</div><b class="sm">Petty Cash &amp; Expenses</b><div class="xs t2">Closing ${money(petty(b.id).closing)}</div></button>
+   <button class="card" style="padding:14px;text-align:left" onclick="S.sheet='completed';render()"><div class="mi" style="margin-bottom:8px">${ic('check',18,2.2)}</div><b class="sm">Completed Bookings</b><div class="xs t2">${completed.length} today</div></button></div>
+  <div class="h3" style="margin:20px 0 10px">Barber performance</div>
+  <div class="card">${bars.map(r=>`<div class="row" style="cursor:pointer" onclick="S.barberSel='${r.x.id}';go('barberDetail')">${avatar(r.x.name,r.x.color,'sm')}<div class="grow"><b class="sm">${r.x.name}</b><div class="xs t2">${Math.round(r.count)} service${Math.round(r.count)===1?'':'s'} · ${r.x.ctype==='PERCENT'?r.x.cval+'%':money(r.x.cval)+'/service'}</div></div>
+   <div style="text-align:right"><b class="num sm">${money(r.gross)}</b><div class="xs" style="color:${r.due?'var(--warning)':'var(--success)'}">${r.due?'Due '+money(r.due):'Settled'}</div></div>${ic('chev',16)}</div>`).join('')}</div>
+  <div style="height:24px"></div></div>`};
+};
+SCREENS.barberDetail=()=>{const x=stf(S.barberSel);const done=BOOKINGS.filter(k=>k.barber===x.id&&k.status==='COMPLETED'&&!k.past);const gross=done.reduce((a,k)=>a+amt(k),0);
+ const earned=x.ctype==='PERCENT'?Math.round(gross*x.cval/100):done.length*x.cval;const pays=PAYOUTS.filter(p=>p.barber===x.id);const paid=pays.reduce((a,p)=>a+p.amount,0);const due=Math.max(0,earned-paid);
+ return {nonav:true,header:`<div class="topbar">${back("go('analytics')")}<span class="h3" style="flex:1">Barber detail</span></div>`,html:`
+ <div class="pad">
+  <div class="card" style="padding:16px;display:flex;gap:14px;align-items:center">${avatar(x.name,x.color,'lg')}<div><div class="h2">${x.name}</div><div class="sm t2">${x.spec}</div><div style="margin-top:6px">${metaTag('pin',br(x.branch).name)}</div></div></div>
+  <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px">${[['Earned today',earned],['Paid',paid],['Balance',due]].map(([l,v],i)=>`<div class="stat"><span>${l}</span><b style="font-size:16px;${i===2&&v?'color:var(--warning)':''}">${money(v)}</b></div>`).join('')}</div>
+  <div class="xs t2" style="margin-top:8px">Commission: ${x.ctype==='PERCENT'?`${x.cval}% of ${money(gross)} completed`:`${money(x.cval)} × ${done.length} services`}</div>
+  <button class="btn ${due?'success':'ghost dis'} block" style="margin-top:14px" onclick="PAYOUTS.push({id:'p'+Date.now(),barber:'${x.id}',amount:${due},type:'DAILY'});toast('Marked ${money(due)} as paid')">${ic('cash',18)} ${due?'Mark '+money(due)+' as paid':'Nothing due'}</button>
+  ${pays.length?`<div class="h3" style="margin:20px 0 10px">Payouts today</div><div class="card">${pays.map(p=>`<div class="row"><div class="mi">${ic('wallet',16)}</div><div class="grow sm">${p.type[0]+p.type.slice(1).toLowerCase()} payout</div><b class="num sm">${money(p.amount)}</b></div>`).join('')}</div>`:''}
+  <div class="h3" style="margin:20px 0 10px">Completed services</div>
+  <div class="xs t3" style="margin-bottom:6px;font-weight:600">TODAY</div>
+  <div class="card">${done.map(k=>`<div class="row"><div class="grow"><b class="sm">${k.cust}</b><div class="xs t2">${tm(k.start)} · ${k.svcs.map(i=>svc(i).name).join(' + ')}</div></div><b class="num sm">${money(amt(k))}</b></div>`).join('')||'<div class="row sm t3">No completed services yet.</div>'}</div>
+  <div class="xs t3" style="margin:14px 0 6px;font-weight:600">YESTERDAY</div>
+  <div class="card"><div class="row"><div class="grow"><b class="sm">Nimal Perera</b><div class="xs t2">11:00 AM · Skin Fade & Precision Cut</div></div><b class="num sm">Rs. 1,500</b></div><div class="row"><div class="grow"><b class="sm">Walk-in · Kamal</b><div class="xs t2">04:00 PM · Executive Grooming Package</div></div><b class="num sm">Rs. 3,500</b></div></div>
+  <div style="height:24px"></div></div>`}};
+function petty(bid){const cash=BOOKINGS.filter(b=>b.branch===bid&&b.status==='COMPLETED'&&b.pay==='CASH'&&!b.past).reduce((a,b)=>a+amt(b),0);const exp=EXPENSES.reduce((a,e)=>a+e.amount,0);const opening=S.opening[bid]||0;return {opening,cash,exp,closing:opening+cash-exp}}
+SCREENS.expenses=()=>{const b=br(S.ownerBranch);const p=petty(b.id);return {nonav:true,header:`<div class="topbar">${back("go('analytics')")}<div class="grow"><b style="font-size:17px">Petty Cash &amp; Expenses</b><div class="xs t2">${b.name} · Today</div></div></div>`,html:`
+ <div class="pad">
+  <div class="field"><label>Opening petty cash</label><div class="inp">${ic('wallet',20)}<span class="t2">Rs.</span><input inputmode="numeric" value="${p.opening}" onchange="S.opening['${b.id}']=+this.value||0;render()"></div><div class="fhelp">Pre-filled from yesterday’s closing. You can edit it.</div></div>
+  <div class="card" style="padding:4px 0">
+   <div class="row"><span class="grow sm t2">Opening petty cash</span><b class="num sm">${money(p.opening)}</b></div>
+   <div class="row"><span class="grow sm t2">+ Cash income <span class="xs t3">(cash payments only)</span></span><b class="num sm" style="color:var(--success)">${money(p.cash)}</b></div>
+   <div class="row"><span class="grow sm t2">− Today’s expenses</span><b class="num sm" style="color:var(--danger)">${money(p.exp)}</b></div>
+   <div class="row" style="background:var(--primaryLight)"><b class="grow">Closing petty cash</b><b class="num" style="font-size:18px;color:var(--primary)">${money(p.closing)}</b></div></div>
+  <div style="display:flex;justify-content:space-between;align-items:center;margin:20px 0 10px"><div class="h3">Today’s expenses</div><button class="btn soft sm" onclick="S.form={cat:'TEA',amount:'',note:''};S.sheet='addExpense';render()">${ic('plus',16,2.2)} Add expense</button></div>
+  <div class="card">${EXPENSES.map(e=>`<div class="row"><div class="mi">${ic(EXCAT[e.cat][1],18)}</div><div class="grow"><b class="sm">${EXCAT[e.cat][0]}</b><div class="xs t2 ell">${e.note}</div></div><b class="num sm">${money(e.amount)}</b><button class="iconbtn flat" style="width:30px;height:30px" onclick="EXPENSES=EXPENSES.filter(x=>x.id!=='${e.id}');render()">${ic('trash',16)}</button></div>`).join('')||'<div class="row sm t3">No expenses recorded today.</div>'}</div>
+  <div class="card" style="margin-top:12px;padding:12px 14px;display:flex;justify-content:space-between;box-shadow:none"><span class="sm t2">This month’s expenses</span><b class="num sm">${money(38650+p.exp)}</b></div>
+  <div style="height:24px"></div></div>`}};
+
+SCREENS.desk=()=>{const b=br(S.deskBranch);return {tab:'desk',set:'owner',header:deskTop('Floor Desk',`<button style="display:flex;gap:3px;align-items:center;color:var(--text2)" onclick="S.sheet='branchPick';render()">${b.name} ${ic('down',14,2.2)}</button>`,`<button class="btn primary sm" onclick="openWalkIn()">${ic('plus',16,2.2)} Walk-in</button>`),html:deskBody(b.id,null,()=>true)}};
+SCREENS.branches=()=>({nonav:false,tab:'ownerDash',set:'owner',header:`<div class="topbar">${back("go('ownerDash')")}<span class="h3" style="flex:1">Branches</span><button class="btn primary sm" onclick="S.form={name:'',area:'',aud:'BOTH'};S.sheet='newBranch';render()">${ic('plus',16,2.2)} New</button></div>`,html:`
+ <div class="pad">${BRANCHES.filter(b=>b.owner).map(b=>`<div class="card" style="margin-bottom:12px;overflow:hidden;cursor:pointer" onclick="S.sel='${b.id}';go('branchDetail')"><div class="cover" style="height:110px">${photo(b.cover,110)}<div class="scrim"></div></div>
+  <div style="padding:12px 14px;display:flex;align-items:center;gap:10px"><div class="grow"><b>${b.name}</b><div style="display:flex;gap:10px;margin-top:4px">${metaTag('pin',b.area)}${metaTag(AUD[b.audience][1],AUD[b.audience][0])}${metaTag('scissors',barbersOf(b.id).length+' barbers')}</div></div>${ic('chev',18)}</div></div>`).join('')}</div>`});
+SCREENS.branchDetail=()=>{const b=br(S.sel);return {nonav:true,header:`<div class="topbar">${back("go('branches')")}<span class="h3" style="flex:1">Branch details</span></div>`,html:`
+ <div class="pad">
+  <div style="border-radius:16px;overflow:hidden;height:150px;position:relative">${photo(b.cover,150)}<button class="btn ghost sm" style="position:absolute;right:10px;bottom:10px" onclick="b=br('${b.id}');b.cover=(b.cover+1)%4;render()">${ic('image',16)} Change cover</button></div>
+  <div class="field" style="margin-top:14px"><label>Branch name</label><div class="inp"><input value="${b.name}"></div></div>
+  <div class="field"><label>Area</label><div class="inp">${ic('pin',19)}<input value="${b.area}"></div></div>
+  <button class="card" style="width:100%;padding:12px 14px;display:flex;gap:10px;align-items:center;text-align:left;margin-bottom:14px;box-shadow:none" onclick="S.mapReturn='branchDetail';go('map')"><div class="mi">${ic('pin',18)}</div><div class="grow"><b class="sm">Exact map pin</b><div class="xs t2">6.9102° N, 79.8510° E</div></div>${ic('chev',18)}</button>
+  <div class="field"><label>Opening hours</label><div class="inp">${ic('clock',19)}<input value="${b.hours}"></div></div>
+  <div class="field"><label>Audience</label><div class="seg">${['MENS','LADIES','BOTH'].map(a=>`<button class="${b.audience===a?'on':''}" onclick="br('${b.id}').audience='${a}';render()">${AUD[a][0]}</button>`).join('')}</div></div>
+  <div class="field"><label>Description</label><textarea class="ta">${b.desc}</textarea></div>
+  <div style="display:flex;justify-content:space-between;align-items:center;margin:6px 0 10px"><b>Services (${b.services.length})</b><button class="link" onclick="S.sheet='assignServices';render()">Assign</button></div>
+  <div class="chips" style="margin-bottom:16px">${b.services.map(id=>`<span class="chip">${svc(id).name}</span>`).join('')}</div>
+  <div style="display:flex;justify-content:space-between;align-items:center;margin:6px 0 10px"><b>Barbers (${barbersOf(b.id).length})</b><button class="link" onclick="S.sheet='assignBarbers';render()">Assign</button></div>
+  <div class="card" style="margin-bottom:16px">${barbersOf(b.id).map(s=>`<div class="row">${avatar(s.name,s.color,'sm')}<div class="grow sm"><b>${s.name}</b></div>${s.phone_ok?metaTag('phone','App'):metaTag('nophone','No phone')}</div>`).join('')}</div>
+  <div style="display:flex;justify-content:space-between;align-items:center;margin:6px 0 10px"><b>Gallery</b><button class="link" onclick="toast('Opens photo picker','info')">Add photo</button></div>
+  <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:16px">${['Fade work','Studio','Styling'].map((t,i)=>`<div style="border-radius:12px;overflow:hidden;height:86px">${photo((b.cover+i)%4,86,t)}</div>`).join('')}</div>
+  <button class="btn danger block" onclick="S.sheet='delBranch';render()">${ic('trash',18)} Delete branch</button><div style="height:20px"></div></div>`,
+  footer:`<div class="actbar"><button class="btn primary block" onclick="go('branches');toast('Branch saved')">Save changes</button></div>`}};
+SCREENS.team=()=>{
+ const sub=S.sub;let body='';
+ if(sub==='CATALOG'){const list=SERVICES.filter(s=>s.cat===S.catTab);body=`
+  <div class="pad"><div class="seg" style="margin-bottom:14px">${Object.entries(CAT).map(([k,[l]])=>`<button class="${S.catTab===k?'on':''}" onclick="S.catTab='${k}';render()">${l} <span class="cnt">${SERVICES.filter(s=>s.cat===k).length}</span></button>`).join('')}</div>
+   <div class="card">${list.map(s=>`<div class="row">${tile(s.cat)}<div class="grow"><b class="sm">${s.name}</b><div class="xs t2">${s.dur} min</div></div><b class="num sm">${money(s.price)}</b><button class="iconbtn flat" style="width:32px;height:32px" onclick="S.form={...SERVICES.find(x=>x.id==='${s.id}')};S.sheet='service';render()">${ic('edit',16)}</button></div>`).join('')}</div>
+   <div class="xs t3" style="margin-top:10px">Three fixed tiers: Standard, Special and Packages.</div></div>
+  <button class="fab" onclick="S.form={id:null,cat:S.catTab,name:'',price:'',dur:30};S.sheet='service';render()">${ic('plus',26,2.2)}</button>`}
+ else{body=`<div class="pad">${STAFF.filter(s=>BRANCHES.find(b=>b.id===s.branch).owner).map(s=>{const inv={ACCEPTED:['Accepted','var(--success)'],PENDING:['Pending','var(--warning)'],NO_PHONE:['No Phone','var(--text3)']}[s.invite];return `
+   <div class="card" style="padding:12px 14px;margin-bottom:10px"><div style="display:flex;gap:12px;align-items:center">${avatar(s.name,s.color)}<div class="grow"><div style="display:flex;gap:6px;align-items:center"><b class="sm ell">${s.name}</b><span class="badge ${s.role==='BARBER'?'blue':'purple'}">${s.role==='BARBER'?'Barber':'Receptionist'}</span></div>
+    <div style="display:flex;gap:10px;margin-top:4px;flex-wrap:wrap">${metaTag('pin',br(s.branch).name.replace('Velvet Blade — ',''))}${sdl(...inv)}${s.role==='BARBER'?`<span class="meta">${ic('wallet',14)}${s.ctype==='PERCENT'?s.cval+'%':money(s.cval)}</span>`:''}</div></div>
+    <button class="iconbtn flat" onclick="S.sel='${s.id}';S.sheet='staffMenu';render()">${ic('dots',20)}</button></div></div>`}).join('')}</div>
+   <button class="fab" onclick="S.form={q:'',role:'BARBER',phone_ok:true,ctype:'PERCENT',cval:40,spec:''};S.sheet='invite';render()">${ic('plus',26,2.2)}</button>`}
+ return {tab:'team',set:'owner',header:`<div class="topbar"><span class="ttl">Team &amp; Catalog</span></div><div class="pad" style="padding-bottom:12px"><div class="seg"><button class="${sub==='CATALOG'?'on':''}" onclick="S.sub='CATALOG';render()">${ic('layers',15)} Catalog</button><button class="${sub==='TEAM'?'on':''}" onclick="S.sub='TEAM';render()">${ic('users',15)} Team</button></div></div>`,html:body+'<div style="height:80px"></div>'};
+};
+SCREENS.oprofile=()=>({tab:'oprofile',set:'owner',header:idHeader(USERS.owner.salon,'Owner',USERS.owner.name),html:`
+ <div class="pad" style="padding-top:14px">
+  <div class="card" style="padding:16px;display:flex;gap:14px;align-items:center">${avatar(USERS.owner.name,'#D97706','lg')}<div class="grow"><div class="h2">${USERS.owner.name}</div><div class="sm t2">${USERS.owner.phone}</div><div class="xs t3">Owner · ${USERS.owner.salon}</div></div><button class="iconbtn" onclick="S.sheet='editProfile';render()">${ic('edit',18)}</button></div>
+  <div class="card" style="margin-top:12px">${[['store','Salon details',"S.sheet='editProfile';render()"],['grid','Branches',"go('branches')"],['scissors','Work as a barber too',"toast('Adds you to the barber list','info')"],['swap','Switch to Customer App',"switchMode('customer')"]].map(([i,l,a])=>`<div class="row" style="cursor:pointer" onclick="${a}"><div class="mi">${ic(i,18)}</div><b class="grow sm">${l}</b>${ic('chev',18)}</div>`).join('')}</div>
+  ${prefsBlock()}
+  <button class="btn ghost block" style="margin:18px 0 24px;color:var(--danger)" onclick="go('signin')">${ic('logout',18)} Sign out</button></div>`});
+
+/* =========================================================
+   RECEPTIONIST & BARBER
+========================================================= */
+SCREENS.recDesk=()=>{const b=br('b1');return {nonav:true,header:idHeader('Reception','Receptionist',USERS.receptionist.name+' · '+b.name),
+ html:`<div class="xs t2 pad" style="padding-top:12px">Locked to your branch · desk requests are “Any barber” and barbers without a smartphone.</div>${deskBody(b.id,null,k=>k.target==='RECEPTIONIST')}`,
+ footer:`<div class="footbar"><div class="grow"><div class="xs t3">Assigned branch</div><b class="sm">${b.name}</b></div><button class="btn success" onclick="openWalkIn()">${ic('walk',18)} Add Walk-in</button></div><div style="height:22px;background:var(--surface)"></div>`}};
+SCREENS.barberHome=()=>{const me=stf('st1');const done=BOOKINGS.filter(k=>k.barber===me.id&&k.status==='COMPLETED'&&!k.past);const gross=done.reduce((a,k)=>a+amt(k),0);const earned=Math.round(gross*me.cval/100);const paid=PAYOUTS.filter(p=>p.barber===me.id).reduce((a,p)=>a+p.amount,0);
+ return {nonav:true,header:idHeader(me.name,'Barber',br(me.branch).name),html:`
+ <div class="pad" style="padding-top:14px"><div class="inkhero"><div class="xs m">My earnings today · ${me.cval}% commission</div><div style="font-size:28px;font-weight:700;margin:4px 0 12px" class="num">${money(earned)}</div>
+  <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">${[['Services',done.length],['Paid',money(paid)],['Balance',money(Math.max(0,earned-paid))]].map(([l,v])=>`<div><div class="xs m">${l}</div><b class="num">${v}</b></div>`).join('')}</div></div></div>
+ ${deskBody(me.branch,me.id,k=>k.target==='BARBER'&&k.reqBarber===me.id)}`,
+ footer:`<div class="footbar"><div class="grow"><div class="xs t3">Today</div><b class="sm">My Chair</b></div><button class="btn primary" onclick="openWalkIn('st1')">${ic('walk',18)} Add Walk-in</button></div><div style="height:22px;background:var(--surface)"></div>`}};
+function openWalkIn(barber){const branch=S.role==='owner'?S.deskBranch:'b1';S.form={name:'',svcs:[],barber:barber||barbersOf(branch)[0].id,branch};S.sheet='walkin';render()}
+
+/* =========================================================
+   STATES
+========================================================= */
+SCREENS.sLoading=()=>({tab:'explore',set:'customer',html:`<div class="topbar"><div class="sk" style="height:48px;flex:1;border-radius:14px"></div></div><div class="pad">${[1,2].map(()=>`<div class="card" style="margin-bottom:14px;overflow:hidden"><div class="sk" style="height:140px;border-radius:0"></div><div style="padding:14px"><div class="sk" style="height:14px;width:70%"></div><div class="sk" style="height:11px;width:45%;margin-top:10px"></div></div></div>`).join('')}</div>`});
+SCREENS.sEmpty=()=>({tab:'bookings',set:'customer',html:`<div class="topbar"><span class="ttl">My Bookings</span></div>${empty('cal','No upcoming bookings','Find a salon nearby and book a chair for today.',`<button class="btn primary sm" onclick="go('explore')">Explore salons</button>`)}`});
+SCREENS.sError=()=>({tab:'explore',set:'customer',html:`<div style="padding-top:60px">${empty('alert','Something went wrong','We couldn’t load salons near you. Check your connection and try again.',`<button class="btn primary sm" onclick="go('explore')">Try again</button>`)}</div>`});
+SCREENS.sGps=()=>({tab:'explore',set:'customer',html:`<div style="padding-top:60px">${empty('nav','Location is off','Turn on location to see the nearest salons first, or pick your area on the map.',`<div style="display:flex;gap:8px"><button class="btn ghost sm" onclick="S.mapReturn='explore';go('map')">Pick on map</button><button class="btn primary sm" onclick="go('explore')">Allow location</button></div>`)}</div>`});
+
+/* =========================================================
+   SHEETS
+========================================================= */
+function sheetWrap(title,body,foot,h){return `<div class="scrim2" onclick="S.sheet=null;render()"></div><div class="sheet" ${h?`style="height:${h}"`:''}><div class="grab"></div>
+ <div class="sh-h"><b style="font-size:16px">${title}</b><button class="iconbtn flat" style="width:32px;height:32px" onclick="S.sheet=null;render()">${ic('x',18)}</button></div><div class="sh-b">${body}</div>${foot?`<div class="sh-f">${foot}</div>`:''}</div>`}
+function renderSheet(){
+ const s=S.sheet;if(!s)return'';const b=S.sel?BOOKINGS.find(x=>x.id===S.sel):null;const f=S.form;
+ if(s==='google') return sheetWrap('Choose an account',`<div class="card">${[['Nimal Perera','nimal.perera@gmail.com','customer'],['Kasun Jayasuriya','kasun.velvetblade@gmail.com','owner']].map(([n,e,r])=>`<div class="row" style="cursor:pointer" onclick="S.sheet=null;demoLogin('${r}')">${avatar(n,'#2563EB','sm')}<div class="grow"><b class="sm">${n}</b><div class="xs t2">${e}</div></div></div>`).join('')}
+  <div class="row"><div class="mi">${ic('plus',18)}</div><div class="grow"><div class="inp" style="height:42px"><input placeholder="Use another Gmail"></div></div></div></div><div class="fhelp" style="margin-top:10px">Demo Google picker — no real sign-in.</div>`);
+ if(s==='cancel') return sheetWrap('Cancel booking?',`<p class="sm t2" style="line-height:1.5">The salon will see this booking as cancelled straight away.</p>`,`<button class="btn ghost" style="flex:1" onclick="S.sheet=null;render()">Keep it</button><button class="btn danger" style="flex:1" onclick="custCancel('${S.sel}')">Cancel booking</button>`);
+ if(s==='editProfile') return sheetWrap('Edit profile',`<div class="field"><label>Full name</label><div class="inp"><input value="${S.role==='owner'&&S.mode==='staff'?USERS.owner.name:USERS.customer.name}"></div></div><div class="field"><label>Phone</label><div class="inp"><input value="${USERS.customer.phone}"></div></div>${S.role==='owner'&&S.mode==='staff'?`<div class="field"><label>Salon name</label><div class="inp"><input value="Velvet Blade"></div></div>`:`<div class="field"><label>Email</label><div class="inp"><input value="${USERS.customer.email}"></div></div>`}`,`<button class="btn primary block" onclick="S.sheet=null;toast('Profile saved')">Save</button>`);
+ if(s==='reject') return sheetWrap('Reject request',`<p class="sm t2" style="margin-bottom:12px">${b.cust} · ${tm(b.start)}</p><div class="chips" style="margin-bottom:12px">${['Fully booked','Barber unavailable','Closing early'].map(r=>`<button class="chip ${f.reason===r?'on':''}" onclick="S.form.reason='${r}';render()">${r}</button>`).join('')}</div><textarea class="ta" placeholder="Reason (optional)"></textarea>`,
+  `<button class="btn ghost" style="flex:1" onclick="S.sheet=null;render()">Back</button><button class="btn danger" style="flex:1" onclick="BOOKINGS.find(x=>x.id==='${b.id}').status='REJECTED';S.sheet=null;toast('Request rejected','info')">Reject</button>`);
+ if(s==='suggest'){const bars=barbersOf(b.branch);const sl=slots(b.branch,f.barber||bars[0].id,dur(b)).filter(x=>x.f.kind!=='CONFLICT');
+  return sheetWrap('Suggest another time',`<p class="sm t2" style="margin-bottom:12px">${b.cust} asked for ${tm(b.start)} · ${dur(b)} min</p>
+   <div class="xs t3" style="font-weight:600;margin-bottom:8px">BARBER</div><div class="chips" style="margin-bottom:14px">${bars.map(x=>`<button class="chip ${f.barber===x.id?'on':''}" onclick="S.form.barber='${x.id}';S.form.slot=null;render()">${x.name.split(' ')[0]}</button>`).join('')}</div>
+   <div class="xs t3" style="font-weight:600;margin-bottom:8px">FREE TIMES TODAY</div><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:14px">${sl.map(x=>`<button class="slot ${x.f.kind==='TIGHT_GAP'?'tight':''} ${f.slot===x.m?'on':''}" onclick="S.form.slot=${x.m};render()">${tm(x.m)}${x.f.kind==='TIGHT_GAP'?'<small>Tight</small>':''}</button>`).join('')}</div>
+   <textarea class="ta" placeholder="Note to customer (optional)" oninput="S.form.note=this.value">${f.note||''}</textarea>`,
+   `<button class="btn primary block ${f.slot==null?'dis':''}" onclick="sugSend()">Send suggestion</button>`,'86%')}
+ if(s==='complete') return sheetWrap('Complete work',`<p class="sm t2" style="margin-bottom:12px">${b.cust} · ${b.svcs.map(i=>svc(i).name).join(' + ')}</p>
+  <div class="field"><label>Amount</label><div class="inp"><span class="t2">Rs.</span><input inputmode="numeric" value="${f.amount}" oninput="S.form.amount=+this.value"></div></div>
+  <label class="sm" style="font-weight:600;color:var(--text2);display:block;margin-bottom:8px">Payment method</label>
+  <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">${[['CASH','Cash','cash'],['CARD','Card','card'],['TRANSFER','Transfer','bank']].map(([v,l,i])=>`<div class="opt ${f.pay===v?'on':''}" style="flex-direction:column;gap:6px;margin:0;padding:12px" onclick="S.form.pay='${v}';render()">${ic(i,22)}<b class="sm">${l}</b></div>`).join('')}</div>
+  <div class="fhelp" style="margin-top:10px">Only cash payments count toward petty cash.</div>`,
+  `<button class="btn success block" onclick="doComplete()">${ic('check',18,2.2)} Mark completed · ${money(f.amount||0)}</button>`);
+ if(s==='edit'){const all=SERVICES.filter(x=>br(b.branch).services.includes(x.id));return sheetWrap('Edit booking',`<p class="sm t2" style="margin-bottom:10px">${b.cust} · ${tm(b.start)}</p><div class="card">${all.map(x=>{const on=f.svcs.includes(x.id);return `<div class="row" style="cursor:pointer" onclick="const a=S.form.svcs,i=a.indexOf('${x.id}');i>-1?a.splice(i,1):a.push('${x.id}');render()">${tile(x.cat)}<div class="grow"><b class="sm">${x.name}</b><div class="xs t2">${x.dur} min</div></div><b class="num sm">${money(x.price)}</b><span class="check ${on?'on':''}">${on?ic('check',14,3):''}</span></div>`}).join('')}</div>`,
+  `<button class="btn ghost" style="flex:0 0 auto;color:var(--danger)" onclick="S.sheet='delBooking';render()">${ic('trash',18)}</button><button class="btn primary" style="flex:1" onclick="BOOKINGS.find(x=>x.id==='${b.id}').svcs=[...S.form.svcs];S.sheet=null;toast('Booking updated')">Save · ${money(f.svcs.reduce((a,i)=>a+svc(i).price,0))}</button>`,'80%')}
+ if(s==='delBooking') return sheetWrap('Delete booking?',`<p class="sm t2">This removes ${b.cust}’s booking from today’s queue.</p>`,`<button class="btn ghost" style="flex:1" onclick="S.sheet=null;render()">Cancel</button><button class="btn danger" style="flex:1" onclick="BOOKINGS=BOOKINGS.filter(x=>x.id!=='${b.id}');S.sheet=null;toast('Booking deleted','info')">Delete</button>`);
+ if(s==='walkin'){const all=SERVICES.filter(x=>br(f.branch).services.includes(x.id));const d=f.svcs.reduce((a,i)=>a+svc(i).dur,0);return sheetWrap('Add walk-in',`
+  <div class="field"><label>Customer name (optional)</label><div class="inp">${ic('user',19)}<input placeholder="Walk-in customer" oninput="S.form.name=this.value" value="${f.name}"></div></div>
+  ${S.role!=='barber'?`<div class="xs t3" style="font-weight:600;margin-bottom:8px">BARBER</div><div class="chips" style="margin-bottom:14px">${barbersOf(f.branch).map(x=>`<button class="chip ${f.barber===x.id?'on':''}" onclick="S.form.barber='${x.id}';render()">${x.name.split(' ')[0]}</button>`).join('')}</div>`:''}
+  <div class="xs t3" style="font-weight:600;margin-bottom:8px">SERVICES</div>
+  <div class="card">${all.map(x=>{const on=f.svcs.includes(x.id);return `<div class="row" style="cursor:pointer;padding:10px 12px" onclick="const a=S.form.svcs,i=a.indexOf('${x.id}');i>-1?a.splice(i,1):a.push('${x.id}');render()"><div class="grow"><b class="sm">${x.name}</b><div class="xs t2">${x.dur} min · ${money(x.price)}</div></div><span class="check ${on?'on':''}">${on?ic('check',14,3):''}</span></div>`}).join('')}</div>
+  ${d?`<div class="alert blue" style="margin-top:12px">${ic('clock',16)}<div>Next free with ${stf(f.barber).name.split(' ')[0]}: <b>${(()=>{const n=nextFree(f.barber,d,NOW);return n?tm(n):'none today'})()}</b></div></div>`:''}`,
+  `<button class="btn primary block ${!f.svcs.length?'dis':''}" onclick="addWalkIn()">Add to queue</button>`,'86%')}
+ if(s==='branchPick') return sheetWrap('Select branch',BRANCHES.filter(x=>x.owner).map(x=>`<div class="opt ${S.deskBranch===x.id?'on':''}" onclick="S.deskBranch='${x.id}';S.sheet=null;render()"><div class="mi">${ic('store',18)}</div><div class="grow"><b class="sm">${x.name}</b><div class="xs t2">${BOOKINGS.filter(k=>k.branch===x.id&&k.status==='PENDING').length} pending</div></div><span class="radio"></span></div>`).join(''));
+ if(s==='dateFilter') return sheetWrap('Date range',[['TODAY','Today'],['YESTERDAY','Yesterday'],['WEEK','Last 7 days'],['MONTH','Last 30 days'],['CUSTOM','Custom date / range']].map(([v,l])=>`<div class="opt ${S.filter===v?'on':''}" onclick="S.filter='${v}';S.sheet=null;render()"><span class="radio"></span><b class="grow sm">${l}</b>${v==='CUSTOM'?'<span class="xs t3">YYYY-MM-DD</span>':''}</div>`).join(''));
+ if(s==='completed'){const list=BOOKINGS.filter(k=>k.branch===S.ownerBranch&&k.status==='COMPLETED'&&!k.past);return sheetWrap('Completed bookings',`<div class="chips" style="margin-bottom:12px"><span class="chip on">All barbers</span>${barbersOf(S.ownerBranch).map(x=>`<span class="chip">${x.name.split(' ')[0]}</span>`).join('')}</div><div class="card">${list.map(k=>`<div class="row"><div class="grow"><b class="sm">${k.cust}</b><div class="xs t2">${tm(k.start)} · ${stf(k.barber).name.split(' ')[0]} · ${k.pay[0]+k.pay.slice(1).toLowerCase()}</div></div><b class="num sm">${money(amt(k))}</b></div>`).join('')}</div>`,'','80%')}
+ if(s==='addExpense') return sheetWrap('Add expense',`<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:14px">${Object.entries(EXCAT).map(([k,[l,i]])=>`<div class="opt ${f.cat===k?'on':''}" style="flex-direction:column;gap:5px;margin:0;padding:10px 6px;text-align:center" onclick="S.form.cat='${k}';render()">${ic(i,20)}<span class="xs" style="font-weight:600">${l}</span></div>`).join('')}</div>
+  <div class="field"><label>Amount</label><div class="inp"><span class="t2">Rs.</span><input inputmode="numeric" placeholder="0" value="${f.amount}" oninput="S.form.amount=this.value"></div></div><div class="field"><label>Note</label><div class="inp"><input placeholder="What was it for?" value="${f.note}" oninput="S.form.note=this.value"></div></div>`,
+  `<button class="btn primary block" onclick="if(!+S.form.amount)return toast('Enter an amount','warning');EXPENSES.push({id:'e'+Date.now(),cat:S.form.cat,amount:+S.form.amount,note:S.form.note||'—'});S.sheet=null;toast('Expense added')">Add expense</button>`);
+ if(s==='service') return sheetWrap(f.id?'Edit service':'New service',`<div class="field"><label>Name</label><div class="inp"><input value="${f.name}" oninput="S.form.name=this.value" placeholder="e.g. Hair Colour"></div></div>
+  <div class="field"><label>Category</label><div class="seg">${Object.entries(CAT).map(([k,[l]])=>`<button class="${f.cat===k?'on':''}" onclick="S.form.cat='${k}';render()">${l}</button>`).join('')}</div></div>
+  <div class="g2"><div class="field"><label>Price</label><div class="inp"><span class="t2">Rs.</span><input inputmode="numeric" value="${f.price}" oninput="S.form.price=+this.value"></div></div><div class="field"><label>Duration</label><div class="inp"><input inputmode="numeric" value="${f.dur}" oninput="S.form.dur=+this.value"><span class="t2 sm">min</span></div></div></div>`,
+  `${f.id?`<button class="btn danger" onclick="SERVICES=SERVICES.filter(x=>x.id!=='${f.id}');S.sheet=null;toast('Service deleted','info')">${ic('trash',18)}</button>`:''}<button class="btn primary" style="flex:1" onclick="saveService()">Save service</button>`);
+ if(s==='invite'){const known=f.q&&['0771234567','nimalp','ruwan'].some(x=>f.q.replace(/\s/g,'').toLowerCase().includes(x));return sheetWrap('Add / invite staff',`
+  <div class="field"><label>Phone, email or username</label><div class="inp ${known?'ok':''}">${ic('search',19)}<input placeholder="077 123 4567" value="${f.q}" oninput="S.form.q=this.value;rerenderKeep()"></div>${known?`<div class="fhelp" style="color:var(--success)">Found: ${f.q.includes('ruwan')?'Ruwan Dias':'Nimal Perera'} — they’ll get an invite in their profile</div>`:'<div class="fhelp">Existing users are found automatically</div>'}</div>
+  <div class="field"><label>Role</label><div class="seg"><button class="${f.role==='BARBER'?'on':''}" onclick="S.form.role='BARBER';render()">Barber</button><button class="${f.role==='RECEPTIONIST'?'on':''}" onclick="S.form.role='RECEPTIONIST';render()">Receptionist</button></div></div>
+  ${f.role==='BARBER'?`<div class="field"><label>Specialty</label><div class="inp"><input placeholder="e.g. Fades & beard design" oninput="S.form.spec=this.value"></div></div>
+  <div class="card" style="padding:12px 14px;display:flex;align-items:center;gap:12px;box-shadow:none;margin-bottom:14px"><div class="grow"><b class="sm">Has a smartphone</b><div class="xs t2">Off = the front desk confirms their bookings</div></div><span class="toggle ${f.phone_ok?'on':''}" onclick="S.form.phone_ok=!S.form.phone_ok;render()"></span></div>
+  <div class="field"><label>Commission</label><div class="seg" style="margin-bottom:8px"><button class="${f.ctype==='PERCENT'?'on':''}" onclick="S.form.ctype='PERCENT';S.form.cval=40;render()">Percentage</button><button class="${f.ctype==='FIXED'?'on':''}" onclick="S.form.ctype='FIXED';S.form.cval=500;render()">Fixed per service</button></div>
+   <div class="inp">${f.ctype==='FIXED'?'<span class="t2">Rs.</span>':''}<input inputmode="numeric" value="${f.cval}" oninput="S.form.cval=+this.value">${f.ctype==='PERCENT'?'<span class="t2">%</span>':''}</div></div>`:''}`,
+  `<button class="btn primary block" onclick="addStaff()">${f.role==='BARBER'&&!f.phone_ok?'Add barber':'Send invite'}</button>`,'88%')}
+ if(s==='staffMenu'){const x=stf(S.sel);return sheetWrap(x.name,`<div class="card">${[['edit','Edit staff',"toast('Opens edit form','info')"],['pin','Assign branch',"S.sheet='assignBranch';render()"],...(x.invite==='PENDING'?[['check','Simulate accept invite (demo)',`stf('${x.id}').invite='ACCEPTED';S.sheet=null;toast('Invite accepted')`]]:[]),['trash','Remove staff',`STAFF=STAFF.filter(s=>s.id!=='${x.id}');S.sheet=null;toast('Staff removed','info')`]].map(([i,l,a])=>`<div class="row" style="cursor:pointer;${i==='trash'?'color:var(--danger)':''}" onclick="${a}"><div class="mi" ${i==='trash'?'style="background:var(--dangerLight);color:var(--danger)"':''}>${ic(i,18)}</div><b class="sm grow">${l}</b></div>`).join('')}</div>`)}
+ if(s==='assignBranch'){const x=stf(S.sel);return sheetWrap('Assign branch',BRANCHES.filter(b=>b.owner).map(b=>`<div class="opt ${x.branch===b.id?'on':''}" onclick="stf('${x.id}').branch='${b.id}';S.sheet=null;toast('Branch updated')"><span class="radio"></span><b class="sm grow">${b.name}</b></div>`).join(''))}
+ if(s==='assignBarbers'){const bid=S.sel&&br(S.sel)?S.sel:S.ownerBranch;return sheetWrap('Assign barbers · '+br(bid).name.replace('Velvet Blade — ',''),STAFF.filter(x=>x.role==='BARBER'&&br(x.branch).owner).map(x=>`<div class="opt ${x.branch===bid?'on':''}" onclick="stf('${x.id}').branch='${bid}';render()">${avatar(x.name,x.color,'sm')}<b class="sm grow">${x.name}</b><span class="check ${x.branch===bid?'on':''}">${x.branch===bid?ic('check',14,3):''}</span></div>`).join(''),`<button class="btn primary block" onclick="S.sheet=null;toast('Barbers assigned')">Done</button>`)}
+ if(s==='assignServices'){const bb=br(S.sel);return sheetWrap('Assign services',`<div class="card">${SERVICES.map(x=>{const on=bb.services.includes(x.id);return `<div class="row" style="cursor:pointer" onclick="const a=br('${bb.id}').services,i=a.indexOf('${x.id}');i>-1?a.splice(i,1):a.push('${x.id}');render()">${tile(x.cat)}<b class="sm grow">${x.name}</b><span class="check ${on?'on':''}">${on?ic('check',14,3):''}</span></div>`}).join('')}</div>`,`<button class="btn primary block" onclick="S.sheet=null;render()">Done</button>`,'80%')}
+ if(s==='newBranch') return sheetWrap('Create new branch',`<div class="field"><label>Branch name</label><div class="inp"><input placeholder="Velvet Blade — Dehiwala" oninput="S.form.name=this.value"></div></div><div class="field"><label>Area</label><div class="inp">${ic('pin',19)}<input placeholder="Dehiwala" oninput="S.form.area=this.value"></div></div>
+  <button class="card" style="width:100%;padding:12px 14px;display:flex;gap:10px;align-items:center;text-align:left;margin-bottom:14px;box-shadow:none" onclick="toast('Opens LocationMapPicker','info')"><div class="mi">${ic('pin',18)}</div><b class="sm grow">Set exact map pin</b>${ic('chev',18)}</button>
+  <div class="field"><label>Audience</label><div class="seg">${['MENS','LADIES','BOTH'].map(a=>`<button class="${f.aud===a?'on':''}" onclick="S.form.aud='${a}';render()">${AUD[a][0]}</button>`).join('')}</div></div><div class="field"><label>Description</label><textarea class="ta"></textarea></div>`,
+  `<button class="btn primary block" onclick="BRANCHES.push({id:'b'+Date.now(),group:'Velvet Blade',name:S.form.name||'Velvet Blade — New branch',area:S.form.area||'Dehiwala',dist:3,audience:S.form.aud,open:true,hours:'Mon–Sun 9:00 AM – 9:00 PM',rating:0,fav:false,cover:3,desc:'',services:['s1','s3'],owner:true});S.sheet=null;toast('Branch created')">Create branch</button>`,'86%');
+ if(s==='delBranch') return sheetWrap('Delete branch?',`<p class="sm t2" style="line-height:1.5">This removes the branch and its schedule. Staff stay on your team.</p>`,`<button class="btn ghost" style="flex:1" onclick="S.sheet=null;render()">Cancel</button><button class="btn danger" style="flex:1" onclick="if(branchStats(S.sel).active){S.sheet=null;return toast('Can’t delete: branch has active bookings today','warning')}BRANCHES=BRANCHES.filter(x=>x.id!==S.sel);S.sheet=null;go('branches')">Delete</button>`);
+ return '';
+}
+function sugSend(){const b=BOOKINGS.find(x=>x.id===S.sel);Object.assign(b,{status:'SUGGESTED',sugStart:S.form.slot,sugBarber:S.form.barber,sugNote:S.form.note||'This time works better for us.'});if(!b.barber)b.barber=S.form.barber;S.sheet=null;toast('Suggestion sent to customer','info')}
+function doComplete(){const b=BOOKINGS.find(x=>x.id===S.sel);if(!['APPROVED','IN_CHAIR'].includes(b.status))return toast('Only approved or in-chair bookings can be completed','warning');Object.assign(b,{status:'COMPLETED',pay:S.form.pay,amount:S.form.amount});S.sheet=null;toast(`Completed · ${money(S.form.amount)} ${S.form.pay.toLowerCase()}`)}
+function addWalkIn(){const f=S.form;const d=f.svcs.reduce((a,i)=>a+svc(i).dur,0);const st=nextFree(f.barber,d,NOW)||NOW;BOOKINGS.push({id:'w'+Date.now(),branch:f.branch,barber:f.barber,cust:'Walk-in · '+(f.name||'Customer'),start:st,svcs:[...f.svcs],status:'APPROVED',pay:null,target:'RECEPTIONIST',walkIn:true});S.sheet=null;toast(`Walk-in added at ${tm(st)}`)}
+function saveService(){const f=S.form;if(!f.name)return toast('Enter a service name','warning');if(f.id)Object.assign(SERVICES.find(x=>x.id===f.id),f);else SERVICES.push({...f,id:'s'+Date.now(),price:+f.price||0});S.catTab=f.cat;S.sheet=null;toast('Service saved')}
+function addStaff(){const f=S.form;const known=f.q&&['0771234567','nimalp','ruwan'].some(x=>f.q.replace(/\s/g,'').toLowerCase().includes(x));
+ STAFF.push({id:'st'+Date.now(),name:known?(f.q.includes('ruwan')?'Ruwan Dias':'Nimal Perera'):(f.q||'New staff member'),phone:f.q,role:f.role,spec:f.spec||'—',phone_ok:f.phone_ok,invite:f.role==='BARBER'&&!f.phone_ok?'NO_PHONE':'PENDING',branch:'b1',fav:false,ctype:f.ctype,cval:f.cval,color:'#64748B'});S.sub='TEAM';S.sheet=null;toast(f.role==='BARBER'&&!f.phone_ok?'Barber added':'Invite sent')}
+
+/* =========================================================
+   ROUTER / RENDER
+========================================================= */
+function go(id){S.screen=id;S.sheet=null;
+ if(['ownerDash','desk','team','oprofile','analytics','branches'].includes(id)){S.role='owner';S.mode='staff'}
+ if(id==='recDesk'){S.role='receptionist';S.mode='staff'}
+ if(id==='barberHome'){S.role='barber';S.mode='staff'}
+ if(['explore','bookings','cprofile'].includes(id))S.mode='customer';
+ if(id==='book'&&!S.bk)openSalon('b1');if(id==='portfolio'&&!S.bk)S.bk={branch:'b1',barber:null,svcs:[],step:1,tab:'ALL'};
+ if(id==='branchDetail'&&!br(S.sel))S.sel='b1';
+ render();const c=document.querySelector('#screen .content');if(c)c.scrollTop=0;renderSide()}
+function rerenderKeep(){const a=document.activeElement;const v=a&&a.tagName==='INPUT'?a.selectionStart:null;const ph=a&&a.placeholder;render();if(ph!=null){const n=[...document.querySelectorAll('#screen input')].find(i=>i.placeholder===ph);if(n){n.focus();try{n.setSelectionRange(v,v)}catch(e){}}}}
+function render(){
+ const r=(SCREENS[S.screen]||SCREENS.explore)();const el=document.getElementById('screen');
+ const sc=el.querySelector('.content');const keep=sc&&S._last===S.screen?sc.scrollTop:0;
+ el.className=S.theme==='dark'?'dark':'';
+ el.innerHTML=`<div class="scr">${r.noBar?`<div style="position:absolute;top:0;left:0;right:0;z-index:6">${sbar(true)}</div>`:sbar(r.light&&!r.html.includes('class="topbar"')?true:false)}
+  ${r.header||''}<div class="content">${r.html}</div>${r.footer||''}${r.nonav||!r.set?'':bnav(r.set,r.tab)}${renderSheet()}
+  ${S.toast?`<div class="toast ${S.toast.k}">${ic(S.toast.k==='success'?'check':S.toast.k==='warning'||S.toast.k==='danger'?'alert':'info',18,2.2)} ${S.toast.m}</div>`:''}</div>`;
+ const n=el.querySelector('.content');if(n&&S._last===S.screen)n.scrollTop=keep;S._last=S.screen;renderNotes();
+}
+function setTheme(v){S.themePref=v;S.theme=v==='system'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):v;render();renderSide()}
+
+const NAV=[
+ ['Auth',[['splash','Branded splash'],['signin','Sign in / Sign up'],['otp','OTP verification']]],
+ ['Customer',[['explore','Explore (nearest first)'],['map','Location map picker'],['book','Booking · 3 steps'],['portfolio','Salon portfolio'],['bookings','My bookings'],['cprofile','Profile & favourites']]],
+ ['Salon owner',[['ownerDash','Dashboard'],['analytics','Branch analytics'],['barberDetail','Barber detail & payout'],['expenses','Petty cash & expenses'],['desk','Floor desk'],['branches','Branches'],['branchDetail','Branch detail'],['team','Team & catalog'],['oprofile','Owner profile']]],
+ ['Staff',[['recDesk','Receptionist desk'],['barberHome','Barber · my chair']]],
+ ['States',[['sLoading','Loading skeletons'],['sEmpty','Empty bookings'],['sError','Error + retry'],['sGps','Location off']]],
+];
+function renderSide(){
+ document.getElementById('themeSeg').innerHTML=[['light','Light'],['dark','Dark']].map(([v,l])=>`<button class="${S.theme===v?'on':''}" onclick="setTheme('${v}')">${l}</button>`).join('');
+ let n=0;document.getElementById('navlist').innerHTML=NAV.map(([g,items])=>`<div class="navg"><h4>${g}</h4>${items.map(([k,l])=>{n++;return `<button class="${S.screen===k?'on':''}" onclick="go('${k}')"><span class="n">${String(n).padStart(2,'0')}</span>${l}</button>`}).join('')}</div>`).join('');
+}
+const NOTES={
+ splash:['BrandedSplashScreen',['Dark ink gradient (slate-900 → blue-950), logo and tagline, ~1.35 s.','App name comes from src/config/app.ts.']],
+ signin:['AuthFlowView',['One identifier field auto-detects PHONE / EMAIL / USERNAME. Try 077 123 4567 or “nimalp”.','Quick Demo Login opens each role in 1 tap.','Sign Up: Customer vs Salon Owner. Owner sign-up creates the first branch from the location.']],
+ otp:['OTP verification',['6 digit boxes over a hidden numeric input.','Demo OTP: 123456.']],
+ explore:['Customer · Explore',['Sorted nearest-first (Haversine distance).','“Open Today” and audience are quiet read-only indicators; the heart is the only tappable thing on the photo.']],
+ map:['LocationMapPicker',['In the app: Leaflet + OpenStreetMap in react-native-webview.','Tap the map to move the pin, or use a Sri Lanka preset.']],
+ book:['FullScreenSalonBookingModal',['Step 1 barber → Step 2 services (All / Special / Packages) → Step 3 time.','Today only, first slot ≥ now + 60 min (demo clock 2:10 PM).','Slots use the FREE / TIGHT_GAP / CONFLICT fit engine. Try Amal → Skin Fade to see tight gaps.','Smartphone barber → goes to the barber; “Any” or no-phone barber → goes to the desk.']],
+ portfolio:['Salon portfolio',['Opened by tapping the salon name in the booking header.']],
+ bookings:['Customer · Bookings',['SUGGESTED shows Accept New Time / Cancel.','PENDING and APPROVED can be rescheduled or cancelled; cancelling updates the salon side right away.']],
+ cprofile:['Customer · Profile',['Pending staff invitation: Accept unlocks a workspace.','Favourites live inline here (no separate screen).','Language (en / si / ta) and theme (Light / Dark / System).']],
+ ownerDash:['Owner · Dashboard',['Close today is blocked while the branch has active or pending bookings (try Kollupitiya).','“Customer App” pill switches modes in 1 tap.']],
+ analytics:['OwnerBranchAnalyticsModal',['Date filter: Today, Yesterday, Week, Month, Custom.','Commission: PERCENT = round(gross × % / 100); FIXED = count × value. Balance = max(0, earned − paid).']],
+ barberDetail:['OwnerBarberDetailModal',['Mark Paid records a DAILY payout and clears the balance.']],
+ expenses:['OwnerExpensesModal',['Closing = Opening + Cash income − Today’s expenses.','Only CASH completions count; card and transfer don’t.']],
+ desk:['Owner · Floor Desk',['Pending requests show live impact: Free / Tight gap (+ shift preview) / Conflict (+ next free slot).','Accepting a tight-gap booking shifts the next booking.','Seat → In Chair → Complete work (amount + Cash / Card / Transfer, no tip).','Flag no-shows, then confirm them at end of day.']],
+ branches:['Branches',['Create branch: name, area, map pin, audience, description.']],
+ branchDetail:['FullScreenOwnerBranchDetailModal',['Edit details, audience, cover, gallery, services and barbers, or delete.']],
+ team:['Team & Catalog',['Catalog: 3 fixed tiers — owners can’t add categories.','Team: invite by phone/email/username, role, smartphone toggle, commission. “Simulate accept invite” is in the ⋯ menu.']],
+ oprofile:['Owner profile',['Edit salon info, settings, switch to Customer App, sign out.']],
+ recDesk:['Receptionist workspace',['Locked to the assigned branch; no financial screens.','Only desk-routed requests appear (Any barber or no-smartphone barber).']],
+ barberHome:['Barber workspace',['Own earnings, requests sent to this barber, and their own queue.','Accept on a tight gap shifts the next booking automatically.']],
+ sLoading:['Skeletons',['Shimmer placeholders match the real layout.']],sEmpty:['Empty state',['Clear next action.']],sError:['Error state',['Retry action.']],sGps:['Location permission',['Fallback to the map picker.']],
+};
+function renderNotes(){const n=NOTES[S.screen]||['Screen',[]];document.getElementById('notes').innerHTML=`<h3>${n[0]}</h3><span class="demo">${S.theme.toUpperCase()} THEME · DEMO DATA</span><h5>Rules shown</h5><ul>${n[1].map(x=>`<li>${x}</li>`).join('')}</ul>
+ <h5>Colour tokens</h5><code>primary  #2563EB (light) · #60A5FA (dark)</code><code>ink gradient  #0F172A → #172554</code><code>success #059669 · warning #D97706 · danger #E11D48</code>
+ <h5>Legend</h5><ul><li>${'●'} dot + text = read-only status (not a button)</li><li>Filled, bordered or chevron = tappable</li></ul>`}
+
+document.getElementById('sideLogo').innerHTML=mark(32,9);
+renderSide();go('splash');setTimeout(()=>{if(S.screen==='splash')go('signin')},1600);
+</script>
+</body>
+</html>

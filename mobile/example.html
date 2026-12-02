@@ -1,0 +1,1169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mangaliyam Matrimony Mobile App Prototype</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,400&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        maroon: {
+                            DEFAULT: '#9F2938',
+                            dark: '#741D2A',
+                            light: '#F6E8E7',
+                        },
+                        ivory: {
+                            DEFAULT: '#FFF9F4',
+                            dark: '#F3E8E0',
+                        },
+                        gold: {
+                            DEFAULT: '#C5A46D',
+                            light: '#E8D5B5',
+                        },
+                        charcoal: {
+                            DEFAULT: '#292326',
+                            muted: '#81767A',
+                        },
+                        bordercolor: '#EFE5E3'
+                    },
+                    fontFamily: {
+                        serif: ['"Playfair Display"', 'serif'],
+                        sans: ['"Plus Jakarta Sans"', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body {
+            font-family: 'Plus Jakarta Sans', sans-serif;
+            background-color: #1E1A1B;
+            color: #292326;
+            margin: 0;
+            padding: 0;
+            overflow-x: hidden;
+        }
+        .font-serif {
+            font-family: 'Playfair Display', serif;
+        }
+        /* Custom scrollbar for mobile container */
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+        /* Glassmorphism utility */
+        .glass-panel {
+            background: rgba(255, 249, 244, 0.92);
+            backdrop-filter: blur(12px);
+        }
+        /* Blurred photo overlay for free tier */
+        .blurred-photo {
+            filter: blur(8px) contrast(0.9);
+            transform: scale(1.05);
+        }
+        @keyframes pulse-subtle {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.6; }
+        }
+        .animate-pulse-subtle {
+            animation: pulse-subtle 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col items-center justify-center py-4 px-2 sm:px-4">
+
+    <!-- DEVELOPER & CONTROLLER BAR -->
+    <header class="w-full max-w-4xl mb-4 bg-zinc-900 border border-zinc-800 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-3 text-xs text-zinc-300 shadow-2xl">
+        <div class="flex items-center gap-2">
+            <div class="w-3 h-3 rounded-full bg-maroon animate-pulse"></div>
+            <span class="font-bold text-white tracking-wide font-serif text-sm">Mangaliyam Designer Suite</span>
+        </div>
+        
+        <div class="flex items-center gap-2 flex-wrap">
+            <span class="text-zinc-400">Account Tier:</span>
+            <button onclick="toggleTier('FREE')" id="tier-free-btn" class="px-3 py-1 rounded-lg font-medium transition-all bg-maroon text-white shadow-sm">Free User</button>
+            <button onclick="toggleTier('PREMIUM')" id="tier-prem-btn" class="px-3 py-1 rounded-lg font-medium transition-all bg-zinc-800 text-zinc-300 hover:bg-zinc-700">Premium Member</button>
+        </div>
+
+        <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="text-zinc-400 mr-1">Quick Screen Jump:</span>
+            <select id="screen-jump" onchange="jumpToScreen(this.value)" class="bg-zinc-800 border border-zinc-700 text-white rounded-lg px-2.5 py-1.5 outline-none focus:border-gold">
+                <optgroup label="Authentication & Onboarding">
+                    <option value="splash">1. Splash Screen</option>
+                    <option value="login">2. Login Screen</option>
+                    <option value="forgot">3. Forgot Password</option>
+                    <option value="reset">4. Password Reset</option>
+                    <option value="onboarding">5. First-Login Preferences Setup</option>
+                </optgroup>
+                <optgroup label="Account Status Restrictions">
+                    <option value="status_pending">Status: Pending Approval</option>
+                    <option value="status_rejected">Status: Rejected</option>
+                    <option value="status_banned">Status: Banned / Restricted</option>
+                </optgroup>
+                <optgroup label="Main App (Bottom Nav)">
+                    <option value="home" selected>Home Dashboard</option>
+                    <option value="discover">Discover & Filter</option>
+                    <option value="likes">Likes & Mutual Matches</option>
+                    <option value="chats">Chat Inbox</option>
+                    <option value="profile">My Profile</option>
+                </optgroup>
+                <optgroup label="Detail & Interactive Modals">
+                    <option value="profile_detail">Profile Detail Preview</option>
+                    <option value="mutual_celebration">Mutual Match Celebration</option>
+                    <option value="chat_conversation">Active Conversation</option>
+                    <option value="notifications">Notification Center</option>
+                    <option value="edit_profile">Edit Profile & Photos</option>
+                    <option value="premium_benefits">Premium Benefits Info</option>
+                </optgroup>
+            </select>
+        </div>
+    </header>
+
+    <!-- MOBILE DEVICE FRAME -->
+    <main class="relative w-full max-w-[412px] h-[847px] bg-ivory rounded-[48px] shadow-[0_25px_60px_-15px_rgba(0,0,0,0.7)] border-[10px] border-zinc-900 flex flex-col overflow-hidden">
+        
+        <!-- TOP DEVICE STATUS BAR -->
+        <div id="device-statusbar" class="w-full h-11 bg-ivory flex items-center justify-between px-6 pt-2 shrink-0 select-none z-50">
+            <span class="text-xs font-semibold text-charcoal tracking-tight">9:41</span>
+            <!-- Dynamic Island / Notch -->
+            <div class="w-24 h-5 bg-zinc-900 rounded-full flex items-center justify-center px-2">
+                <div class="w-2 h-2 rounded-full bg-zinc-800 mr-auto"></div>
+                <div class="w-2.5 h-2.5 rounded-full bg-zinc-950"></div>
+            </div>
+            <div class="flex items-center gap-1.5 text-xs text-charcoal">
+                <i class="fa-solid fa-signal text-[10px]"></i>
+                <i class="fa-solid fa-wifi text-[10px]"></i>
+                <i class="fa-solid fa-battery-full text-xs"></i>
+            </div>
+        </div>
+
+        <!-- APP HEADER (Conditional per screen) -->
+        <header id="app-header" class="w-full px-5 py-3 bg-ivory/90 border-b border-bordercolor flex items-center justify-between shrink-0 z-40 hidden">
+            <div class="flex items-center gap-2">
+                <div class="w-8 h-8 rounded-full bg-maroon text-ivory flex items-center justify-center font-serif font-bold text-base shadow-sm">M</div>
+                <div>
+                    <h1 class="font-serif font-bold text-maroon text-base tracking-wide leading-tight">Mangaliyam</h1>
+                    <p class="text-[10px] text-charcoal-muted tracking-wider uppercase font-semibold">Matrimony</p>
+                </div>
+            </div>
+            <div class="flex items-center gap-3">
+                <button onclick="navigateTo('notifications')" class="relative w-9 h-9 rounded-full bg-maroon-light flex items-center justify-center text-maroon hover:bg-maroon hover:text-white transition-all">
+                    <i class="fa-regular fa-bell text-sm"></i>
+                    <span class="absolute top-1 right-1 w-2 h-2 bg-maroon rounded-full ring-2 ring-ivory"></span>
+                </button>
+                <button onclick="navigateTo('profile')" class="w-9 h-9 rounded-full overflow-hidden border border-gold shadow-sm">
+                    <img src="https://placehold.co/100x100/9F2938/FFF9F4?text=VR" alt="User avatar" class="w-full h-full object-cover">
+                </button>
+            </div>
+        </header>
+
+        <!-- MAIN SCROLLABLE APP CONTENT AREA -->
+        <div id="app-viewport" class="flex-1 overflow-y-auto no-scrollbar relative flex flex-col bg-ivory">
+            <!-- Dynamic screen injections take place here -->
+        </div>
+
+        <!-- BOTTOM NAVIGATION BAR (Conditional) -->
+        <nav id="bottom-nav" class="w-full bg-ivory/95 backdrop-blur-md border-t border-bordercolor py-2.5 px-3 grid grid-cols-5 shrink-0 z-40 hidden">
+            <button onclick="navigateTo('home')" class="nav-btn flex flex-col items-center justify-center text-charcoal-muted transition-all" data-target="home">
+                <i class="fa-solid fa-house text-lg mb-0.5"></i>
+                <span class="text-[10px] font-medium">Home</span>
+            </button>
+            <button onclick="navigateTo('discover')" class="nav-btn flex flex-col items-center justify-center text-charcoal-muted transition-all" data-target="discover">
+                <i class="fa-solid fa-compass text-lg mb-0.5"></i>
+                <span class="text-[10px] font-medium">Discover</span>
+            </button>
+            <button onclick="navigateTo('likes')" class="nav-btn flex flex-col items-center justify-center text-charcoal-muted transition-all relative" data-target="likes">
+                <i class="fa-solid fa-heart text-lg mb-0.5"></i>
+                <span class="text-[10px] font-medium">Likes</span>
+                <span class="absolute top-0 right-3 w-4 h-4 bg-maroon text-white text-[9px] font-bold rounded-full flex items-center justify-center">3</span>
+            </button>
+            <button onclick="navigateTo('chats')" class="nav-btn flex flex-col items-center justify-center text-charcoal-muted transition-all relative" data-target="chats">
+                <i class="fa-solid fa-comment-dots text-lg mb-0.5"></i>
+                <span class="text-[10px] font-medium">Chats</span>
+                <span class="absolute top-0 right-3 w-4 h-4 bg-maroon text-white text-[9px] font-bold rounded-full flex items-center justify-center">2</span>
+            </button>
+            <button onclick="navigateTo('profile')" class="nav-btn flex flex-col items-center justify-center text-charcoal-muted transition-all" data-target="profile">
+                <i class="fa-solid fa-user-gear text-lg mb-0.5"></i>
+                <span class="text-[10px] font-medium">My Profile</span>
+            </button>
+        </nav>
+
+        <!-- BOTTOM IOS HOME INDICATOR -->
+        <div class="w-full h-5 bg-ivory flex items-center justify-center shrink-0 z-50">
+            <div class="w-32 h-1 bg-charcoal/30 rounded-full"></div>
+        </div>
+    </main>
+
+    <!-- TOAST MESSAGE BOX (Custom replacement for alert) -->
+    <div id="toast-box" class="fixed bottom-6 left-1/2 -translate-x-1/2 bg-zinc-900 text-ivory px-5 py-3 rounded-2xl shadow-2xl z-[100] hidden items-center gap-3 border border-zinc-700 max-w-sm text-sm">
+        <i id="toast-icon" class="fa-solid fa-circle-check text-gold text-lg"></i>
+        <span id="toast-msg" class="flex-1 font-medium">Action completed successfully.</span>
+        <button onclick="hideToast()" class="text-zinc-400 hover:text-white ml-2"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+
+    <!-- JAVASCRIPT APP LOGIC & MOCK STATE -->
+    <script>
+        // Global App State
+        let currentTier = 'FREE'; // FREE or PREMIUM
+        let currentScreen = 'home';
+        let onboardingStep = 1;
+        let selectedFilterReligion = 'All';
+        let selectedFilterCaste = 'All';
+        let selectedFilterCountry = 'All';
+        let activeLikesTab = 'received';
+        let activeChatId = null;
+
+        // Mock Database Profiles
+        const profiles = [
+            {
+                id: 'usr_101',
+                name: 'Ananya Sundaram',
+                age: 26,
+                gender: 'Female',
+                height: "5'5\"",
+                religion: 'Hindu',
+                caste: 'Iyer',
+                country: 'India (Chennai)',
+                profession: 'Senior Software Engineer',
+                education: 'M.Tech, IIT Madras',
+                verified: true,
+                premium: true,
+                photo: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=600',
+                about: 'Calming classical Carnatic singer and tech professional seeking someone with balanced traditional values and modern outlook.',
+                origin: 'Tirunelveli, Tamil Nadu'
+            },
+            {
+                id: 'usr_102',
+                name: 'Karthik Subramanian',
+                age: 28,
+                gender: 'Male',
+                height: "5'11\"",
+                religion: 'Hindu',
+                caste: 'Mudaliar',
+                country: 'United Kingdom (London)',
+                profession: 'Financial Risk Analyst',
+                education: 'MSc Finance, LSE',
+                verified: true,
+                premium: false,
+                photo: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&q=80&w=600',
+                about: 'Passionate about weekend photography, badminton, and preserving ancestral roots while building a global career.',
+                origin: 'Coimbatore, Tamil Nadu'
+            },
+            {
+                id: 'usr_103',
+                name: 'Divya Ranganathan',
+                age: 25,
+                gender: 'Female',
+                height: "5'4\"",
+                religion: 'Hindu',
+                caste: 'Iyengar',
+                country: 'Singapore',
+                profession: 'UI/UX Lead Designer',
+                education: 'B.Des, NIFT',
+                verified: true,
+                premium: true,
+                photo: 'https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&q=80&w=600',
+                about: 'Art lover, avid reader, and culinary enthusiast who values family bonds, mutual respect, and honest communication.',
+                origin: 'Madurai, Tamil Nadu'
+            },
+            {
+                id: 'usr_104',
+                name: 'Arjun Vijayakumar',
+                age: 30,
+                gender: 'Male',
+                height: "6'0\"",
+                religion: 'Hindu',
+                caste: 'Vellalar',
+                country: 'United States (San Francisco)',
+                profession: 'AI Research Scientist',
+                education: 'PhD, Stanford University',
+                verified: true,
+                premium: true,
+                photo: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&q=80&w=600',
+                about: 'Dedicated researcher loving hiking, coffee brewing, and deep conversations about art, philosophy, and technology.',
+                origin: 'Trichy, Tamil Nadu'
+            }
+        ];
+
+        // Toggle Tier (Free vs Premium)
+        function toggleTier(tier) {
+            currentTier = tier;
+            document.getElementById('tier-free-btn').className = tier === 'FREE' ? 'px-3 py-1 rounded-lg font-medium transition-all bg-maroon text-white shadow-sm' : 'px-3 py-1 rounded-lg font-medium transition-all bg-zinc-800 text-zinc-300 hover:bg-zinc-700';
+            document.getElementById('tier-prem-btn').className = tier === 'PREMIUM' ? 'px-3 py-1 rounded-lg font-medium transition-all bg-maroon text-white shadow-sm' : 'px-3 py-1 rounded-lg font-medium transition-all bg-zinc-800 text-zinc-300 hover:bg-zinc-700';
+            showToast(`Switched to ${tier} Tier membership rules.`);
+            renderScreen();
+        }
+
+        // Jump to any screen
+        function jumpToScreen(screenName) {
+            document.getElementById('screen-jump').value = screenName;
+            navigateTo(screenName);
+        }
+
+        function navigateTo(screenName) {
+            currentScreen = screenName;
+            renderScreen();
+        }
+
+        function showToast(message, type = 'success') {
+            const toast = document.getElementById('toast-box');
+            const msg = document.getElementById('toast-msg');
+            const icon = document.getElementById('toast-icon');
+            msg.innerText = message;
+            icon.className = type === 'success' ? 'fa-solid fa-circle-check text-gold text-lg' : 'fa-solid fa-circle-exclamation text-red-400 text-lg';
+            toast.classList.remove('hidden');
+            toast.classList.add('flex');
+            setTimeout(() => {
+                toast.classList.remove('flex');
+                toast.classList.add('hidden');
+            }, 3000);
+        }
+
+        // Main Screen Router & Renderer
+        function renderScreen() {
+            const viewport = document.getElementById('app-viewport');
+            const header = document.getElementById('app-header');
+            const nav = document.getElementById('bottom-nav');
+            const statusBar = document.getElementById('device-statusbar');
+
+            // Default visibility rules
+            header.classList.add('hidden');
+            nav.classList.add('hidden');
+            statusBar.className = "w-full h-11 bg-ivory flex items-center justify-between px-6 pt-2 shrink-0 select-none z-50 text-charcoal";
+
+            // Determine what to display based on currentScreen
+            switch(currentScreen) {
+                case 'splash':
+                    statusBar.className = "w-full h-11 bg-maroon-dark flex items-center justify-between px-6 pt-2 shrink-0 select-none z-50 text-white";
+                    viewport.innerHTML = renderSplashScreen();
+                    break;
+                case 'login':
+                    statusBar.className = "w-full h-11 bg-maroon flex items-center justify-between px-6 pt-2 shrink-0 select-none z-50 text-white";
+                    viewport.innerHTML = renderLoginScreen();
+                    break;
+                case 'forgot':
+                    viewport.innerHTML = renderForgotPasswordScreen();
+                    break;
+                case 'reset':
+                    viewport.innerHTML = renderPasswordResetScreen();
+                    break;
+                case 'status_pending':
+                    viewport.innerHTML = renderAccountStatusScreen('PENDING_APPROVAL');
+                    break;
+                case 'status_rejected':
+                    viewport.innerHTML = renderAccountStatusScreen('REJECTED');
+                    break;
+                case 'status_banned':
+                    viewport.innerHTML = renderAccountStatusScreen('BANNED');
+                    break;
+                case 'onboarding':
+                    viewport.innerHTML = renderOnboardingScreen();
+                    break;
+                case 'home':
+                    header.classList.remove('hidden');
+                    nav.classList.remove('hidden');
+                    viewport.innerHTML = renderHomeScreen();
+                    setActiveNav('home');
+                    break;
+                case 'discover':
+                    header.classList.remove('hidden');
+                    nav.classList.remove('hidden');
+                    viewport.innerHTML = renderDiscoverScreen();
+                    setActiveNav('discover');
+                    break;
+                case 'likes':
+                    header.classList.remove('hidden');
+                    nav.classList.remove('hidden');
+                    viewport.innerHTML = renderLikesScreen();
+                    setActiveNav('likes');
+                    break;
+                case 'chats':
+                    header.classList.remove('hidden');
+                    nav.classList.remove('hidden');
+                    viewport.innerHTML = renderChatsScreen();
+                    setActiveNav('chats');
+                    break;
+                case 'profile':
+                    header.classList.remove('hidden');
+                    nav.classList.remove('hidden');
+                    viewport.innerHTML = renderProfileScreen();
+                    setActiveNav('profile');
+                    break;
+                case 'profile_detail':
+                    header.classList.remove('hidden');
+                    viewport.innerHTML = renderProfileDetailScreen();
+                    break;
+                case 'mutual_celebration':
+                    viewport.innerHTML = renderMutualCelebrationModal();
+                    break;
+                case 'chat_conversation':
+                    header.classList.remove('hidden');
+                    viewport.innerHTML = renderChatConversationScreen();
+                    break;
+                case 'notifications':
+                    header.classList.remove('hidden');
+                    viewport.innerHTML = renderNotificationsScreen();
+                    break;
+                case 'edit_profile':
+                    header.classList.remove('hidden');
+                    viewport.innerHTML = renderEditProfileScreen();
+                    break;
+                case 'premium_benefits':
+                    header.classList.remove('hidden');
+                    viewport.innerHTML = renderPremiumBenefitsScreen();
+                    break;
+                default:
+                    viewport.innerHTML = renderHomeScreen();
+            }
+            viewport.scrollTop = 0;
+        }
+
+        function setActiveNav(target) {
+            document.querySelectorAll('.nav-btn').forEach(btn => {
+                if(btn.getAttribute('data-target') === target) {
+                    btn.classList.add('text-maroon', 'font-bold');
+                    btn.classList.remove('text-charcoal-muted');
+                } else {
+                    btn.classList.remove('text-maroon', 'font-bold');
+                    btn.classList.add('text-charcoal-muted');
+                }
+            });
+        }
+
+        // --- SCREEN GENERATORS ---
+
+        function renderSplashScreen() {
+            return `
+                <div class="flex-1 bg-gradient-to-b from-maroon-dark to-maroon flex flex-col items-center justify-between p-8 text-ivory text-center">
+                    <div class="my-auto flex flex-col items-center">
+                        <div class="w-24 h-24 rounded-full bg-ivory/10 border-2 border-gold flex items-center justify-center mb-6 shadow-2xl animate-pulse-subtle">
+                            <span class="font-serif text-4xl text-gold font-bold">M</span>
+                        </div>
+                        <h1 class="font-serif text-4xl font-bold tracking-wide text-ivory mb-2">Mangaliyam</h1>
+                        <p class="text-xs uppercase tracking-[0.25em] text-gold-light mb-8">Sacred Matrimonial Bonds</p>
+                        <div class="w-12 h-1 bg-gold/50 rounded-full mb-6"></div>
+                        <p class="text-sm text-ivory/80 max-w-xs font-light">Discover life partners rooted in shared values, culture, and mutual respect.</p>
+                    </div>
+                    <div class="w-full space-y-3 pb-6">
+                        <button onclick="jumpToScreen('login')" class="w-full py-3.5 bg-gold text-charcoal font-semibold rounded-2xl shadow-lg hover:bg-gold-light transition-all">Sign In to Account</button>
+                        <button onclick="jumpToScreen('status_pending')" class="text-xs text-ivory/60 hover:text-ivory underline">View Account Status & Verification</button>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderLoginScreen() {
+            return `
+                <div class="flex-1 bg-maroon p-6 flex flex-col justify-between text-ivory">
+                    <div class="pt-6">
+                        <div class="w-12 h-12 rounded-full bg-ivory/10 border border-gold flex items-center justify-center mb-6">
+                            <span class="font-serif text-2xl text-gold font-bold">M</span>
+                        </div>
+                        <h2 class="font-serif text-3xl font-bold mb-2">Find a connection that lasts.</h2>
+                        <p class="text-xs text-ivory/70 mb-8">Enter your registered email and password to securely sign in.</p>
+                        
+                        <div class="space-y-4">
+                            <div>
+                                <label class="block text-xs font-medium text-ivory/80 mb-1">Email Address</label>
+                                <input type="email" value="ananya.s@example.com" class="w-full bg-ivory/10 border border-ivory/20 rounded-xl px-4 py-3 text-ivory text-sm placeholder-ivory/40 outline-none focus:border-gold">
+                            </div>
+                            <div>
+                                <div class="flex justify-between items-center mb-1">
+                                    <label class="block text-xs font-medium text-ivory/80">Password</label>
+                                    <button onclick="jumpToScreen('forgot')" class="text-xs text-gold hover:underline">Forgot password?</button>
+                                </div>
+                                <div class="relative">
+                                    <input type="password" value="secretpassword" class="w-full bg-ivory/10 border border-ivory/20 rounded-xl px-4 py-3 text-ivory text-sm placeholder-ivory/40 outline-none focus:border-gold">
+                                    <button class="absolute right-4 top-3.5 text-ivory/60 hover:text-ivory"><i class="fa-regular fa-eye"></i></button>
+                                </div>
+                            </div>
+                            <div class="flex items-center gap-2 pt-1">
+                                <input type="checkbox" id="remember" checked class="accent-gold rounded">
+                                <label for="remember" class="text-xs text-ivory/80">Remember this device</label>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="space-y-4 pb-6">
+                        <button onclick="jumpToScreen('home')" class="w-full py-4 bg-gold text-charcoal font-bold rounded-2xl shadow-xl hover:bg-gold-light transition-all flex items-center justify-center gap-2">
+                            <span>Secure Login</span>
+                            <i class="fa-solid fa-arrow-right text-xs"></i>
+                        </button>
+                        <p class="text-center text-[11px] text-ivory/60">New user registration is managed via the official Mangaliyam website.</p>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderForgotPasswordScreen() {
+            return `
+                <div class="flex-1 p-6 flex flex-col justify-between bg-ivory">
+                    <div>
+                        <button onclick="jumpToScreen('login')" class="mb-6 w-9 h-9 rounded-full bg-ivory-dark flex items-center justify-center text-charcoal hover:bg-bordercolor"><i class="fa-solid fa-arrow-left"></i></button>
+                        <h2 class="font-serif text-2xl font-bold text-maroon mb-2">Reset Password</h2>
+                        <p class="text-xs text-charcoal-muted mb-6">Enter your registered email address and we will send you a secure password reset link.</p>
+                        
+                        <div class="space-y-4">
+                            <div>
+                                <label class="block text-xs font-medium text-charcoal mb-1">Email Address</label>
+                                <input type="email" placeholder="name@example.com" class="w-full bg-white border border-bordercolor rounded-xl px-4 py-3 text-charcoal text-sm outline-none focus:border-maroon">
+                            </div>
+                        </div>
+                    </div>
+                    <div class="space-y-3 pb-6">
+                        <button onclick="showToast('Password reset link sent successfully.'); jumpToScreen('reset');" class="w-full py-3.5 bg-maroon text-ivory font-semibold rounded-2xl shadow-md hover:bg-maroon-dark transition-all">Send Reset Link</button>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderPasswordResetScreen() {
+            return `
+                <div class="flex-1 p-6 flex flex-col justify-between bg-ivory">
+                    <div>
+                        <h2 class="font-serif text-2xl font-bold text-maroon mb-2">Create New Password</h2>
+                        <p class="text-xs text-charcoal-muted mb-6">Your new password must be at least 8 characters long and secure.</p>
+                        
+                        <div class="space-y-4">
+                            <div>
+                                <label class="block text-xs font-medium text-charcoal mb-1">New Password</label>
+                                <input type="password" value="newsecurepass" class="w-full bg-white border border-bordercolor rounded-xl px-4 py-3 text-charcoal text-sm outline-none focus:border-maroon">
+                            </div>
+                            <div>
+                                <label class="block text-xs font-medium text-charcoal mb-1">Confirm Password</label>
+                                <input type="password" value="newsecurepass" class="w-full bg-white border border-bordercolor rounded-xl px-4 py-3 text-charcoal text-sm outline-none focus:border-maroon">
+                            </div>
+                        </div>
+                    </div>
+                    <div class="pb-6">
+                        <button onclick="showToast('Password updated successfully!'); jumpToScreen('login');" class="w-full py-3.5 bg-maroon text-ivory font-semibold rounded-2xl shadow-md hover:bg-maroon-dark transition-all">Update Password & Login</button>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderAccountStatusScreen(status) {
+            let title = "Account Pending Approval";
+            let desc = "Our verification team is reviewing your profile credentials and community background to maintain a trusted sanctuary for genuine matrimony.";
+            let badgeColor = "bg-amber-100 text-amber-800 border-amber-300";
+            let icon = "fa-clock";
+
+            if(status === 'REJECTED') {
+                title = "Account Verification Unsuccessful";
+                desc = "We were unable to verify your profile details against official registry standards submitted during website onboarding.";
+                badgeColor = "bg-red-100 text-red-800 border-red-300";
+                icon = "fa-triangle-exclamation";
+            } else if(status === 'BANNED') {
+                title = "Account Restricted";
+                desc = "This account has been suspended due to community guideline violations or reported activity.";
+                badgeColor = "bg-zinc-200 text-zinc-800 border-zinc-400";
+                icon = "fa-ban";
+            }
+
+            return `
+                <div class="flex-1 p-6 flex flex-col items-center justify-center text-center bg-ivory">
+                    <div class="w-20 h-20 rounded-full bg-maroon-light flex items-center justify-center text-maroon text-3xl mb-6 shadow-inner">
+                        <i class="fa-solid ${icon}"></i>
+                    </div>
+                    <span class="px-3 py-1 rounded-full text-xs font-bold border ${badgeColor} mb-3 uppercase tracking-wider">${status.replace('_', ' ')}</span>
+                    <h2 class="font-serif text-2xl font-bold text-maroon mb-3">${title}</h2>
+                    <p class="text-sm text-charcoal-muted mb-8 leading-relaxed">${desc}</p>
+                    
+                    <div class="w-full space-y-3">
+                        <button onclick="jumpToScreen('onboarding')" class="w-full py-3.5 bg-maroon text-ivory font-semibold rounded-2xl shadow-md hover:bg-maroon-dark transition-all">Complete Partner Preferences</button>
+                        <button onclick="jumpToScreen('login')" class="w-full py-3.5 bg-ivory-dark text-charcoal font-semibold rounded-2xl border border-bordercolor hover:bg-bordercolor transition-all">Back to Login</button>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderOnboardingScreen() {
+            return `
+                <div class="flex-1 p-6 flex flex-col justify-between bg-ivory">
+                    <div>
+                        <div class="flex justify-between items-center mb-4">
+                            <span class="text-xs font-bold text-maroon tracking-wider uppercase">Step ${onboardingStep} of 3: Partner Preferences</span>
+                            <span class="text-xs text-charcoal-muted">${Math.round((onboardingStep/3)*100)}% Complete</span>
+                        </div>
+                        <div class="w-full h-1.5 bg-bordercolor rounded-full mb-6 overflow-hidden">
+                            <div class="h-full bg-maroon transition-all duration-300" style="width: ${(onboardingStep/3)*100}%"></div>
+                        </div>
+
+                        ${onboardingStep === 1 ? `
+                            <h2 class="font-serif text-2xl font-bold text-maroon mb-2">Religious & Cultural Preferences</h2>
+                            <p class="text-xs text-charcoal-muted mb-6">Specify the cultural background you prefer for your compatible life partner.</p>
+                            <div class="space-y-4">
+                                <div>
+                                    <label class="block text-xs font-medium text-charcoal mb-1">Preferred Religion</label>
+                                    <select class="w-full bg-white border border-bordercolor rounded-xl px-4 py-3 text-charcoal text-sm outline-none focus:border-maroon">
+                                        <option>Hindu</option>
+                                        <option>Christian</option>
+                                        <option>Muslim</option>
+                                        <option>Jain</option>
+                                        <option>Any Religion</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-medium text-charcoal mb-1">Preferred Caste / Denomination</label>
+                                    <select class="w-full bg-white border border-bordercolor rounded-xl px-4 py-3 text-charcoal text-sm outline-none focus:border-maroon">
+                                        <option>Any Caste / Open</option>
+                                        <option>Iyer / Iyengar</option>
+                                        <option>Mudaliar / Pillai</option>
+                                        <option>Vellalar / Gounder</option>
+                                        <option>Naicker / Vanniyar</option>
+                                    </select>
+                                </div>
+                            </div>
+                        ` : onboardingStep === 2 ? `
+                            <h2 class="font-serif text-2xl font-bold text-maroon mb-2">Location & Geography</h2>
+                            <p class="text-xs text-charcoal-muted mb-6">Where would you prefer your partner to be located?</p>
+                            <div class="space-y-4">
+                                <div>
+                                    <label class="block text-xs font-medium text-charcoal mb-1">Preferred Country</label>
+                                    <select class="w-full bg-white border border-bordercolor rounded-xl px-4 py-3 text-charcoal text-sm outline-none focus:border-maroon">
+                                        <option>India (All States)</option>
+                                        <option>United Kingdom</option>
+                                        <option>United States</option>
+                                        <option>Singapore / Malaysia</option>
+                                        <option>Australia / New Zealand</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-medium text-charcoal mb-1">State / Region Preference</label>
+                                    <input type="text" value="Tamil Nadu or Overseas" class="w-full bg-white border border-bordercolor rounded-xl px-4 py-3 text-charcoal text-sm outline-none focus:border-maroon">
+                                </div>
+                            </div>
+                        ` : `
+                            <h2 class="font-serif text-2xl font-bold text-maroon mb-2">Age & Lifestyle</h2>
+                            <p class="text-xs text-charcoal-muted mb-6">Set your partner age bracket and lifestyle criteria.</p>
+                            <div class="space-y-4">
+                                <div class="grid grid-cols-2 gap-3">
+                                    <div>
+                                        <label class="block text-xs font-medium text-charcoal mb-1">Min Age</label>
+                                        <input type="number" value="24" class="w-full bg-white border border-bordercolor rounded-xl px-4 py-3 text-charcoal text-sm outline-none focus:border-maroon">
+                                    </div>
+                                    <div>
+                                        <label class="block text-xs font-medium text-charcoal mb-1">Max Age</label>
+                                        <input type="number" value="32" class="w-full bg-white border border-bordercolor rounded-xl px-4 py-3 text-charcoal text-sm outline-none focus:border-maroon">
+                                    </div>
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-medium text-charcoal mb-1">Sexual Orientation / Marital Status</label>
+                                    <select class="w-full bg-white border border-bordercolor rounded-xl px-4 py-3 text-charcoal text-sm outline-none focus:border-maroon">
+                                        <option>Never Married</option>
+                                        <option>Open to all</option>
+                                    </select>
+                                </div>
+                            </div>
+                        `}
+                    </div>
+
+                    <div class="flex gap-3 pb-6">
+                        ${onboardingStep > 1 ? `<button onclick="onboardingStep--; renderScreen();" class="flex-1 py-3.5 bg-ivory-dark text-charcoal font-semibold rounded-2xl border border-bordercolor">Back</button>` : ''}
+                        <button onclick="if(onboardingStep < 3) { onboardingStep++; renderScreen(); } else { showToast('Partner preferences saved successfully!'); jumpToScreen('home'); }" class="flex-1 py-3.5 bg-maroon text-ivory font-semibold rounded-2xl shadow-md hover:bg-maroon-dark transition-all">${onboardingStep === 3 ? 'Save & Explore' : 'Continue'}</button>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderHomeScreen() {
+            return `
+                <div class="p-5 space-y-6 pb-20">
+                    <!-- Greeting & Daily Limit Banner -->
+                    <div class="bg-gradient-to-r from-maroon-dark to-maroon text-ivory p-5 rounded-3xl shadow-lg relative overflow-hidden">
+                        <div class="absolute -right-6 -bottom-6 w-32 h-32 bg-gold/10 rounded-full blur-xl pointer-events-none"></div>
+                        <div class="flex justify-between items-start mb-3">
+                            <div>
+                                <span class="text-[10px] uppercase tracking-widest text-gold-light font-bold">Welcome Back</span>
+                                <h2 class="font-serif text-2xl font-bold">Vanakkam, Ananya</h2>
+                            </div>
+                            <span class="px-2.5 py-1 rounded-full text-[10px] font-bold ${currentTier === 'PREMIUM' ? 'bg-gold text-charcoal' : 'bg-ivory/20 text-ivory'}">${currentTier} MEMBER</span>
+                        </div>
+                        <p class="text-xs text-ivory/80 mb-4 font-light">Your profile matches 94% compatibility with 12 new profiles today.</p>
+                        
+                        <!-- Daily limit counter for free tier -->
+                        <div class="bg-black/20 backdrop-blur-sm rounded-2xl p-3 flex items-center justify-between text-xs">
+                            <span class="text-ivory/90"><i class="fa-solid fa-eye text-gold mr-1.5"></i> Daily Profile Views</span>
+                            <span class="font-bold text-gold">${currentTier === 'PREMIUM' ? 'Unlimited' : '7 / 10 used'}</span>
+                        </div>
+                    </div>
+
+                    <!-- Suggested For You Carousel -->
+                    <div>
+                        <div class="flex justify-between items-center mb-3">
+                            <h3 class="font-serif font-bold text-lg text-charcoal">Suggested for You</h3>
+                            <button onclick="jumpToScreen('discover')" class="text-xs font-bold text-maroon hover:underline">View All</button>
+                        </div>
+                        <div class="flex gap-4 overflow-x-auto no-scrollbar pb-2">
+                            ${profiles.map(p => `
+                                <div onclick="jumpToScreen('profile_detail')" class="w-48 bg-white rounded-3xl border border-bordercolor shadow-sm shrink-0 overflow-hidden cursor-pointer hover:shadow-md transition-all">
+                                    <div class="h-52 relative overflow-hidden bg-zinc-200">
+                                        <img src="${p.photo}" alt="${p.name}" class="w-full h-full object-cover ${currentTier === 'FREE' ? 'blurred-photo' : ''}">
+                                        ${currentTier === 'FREE' ? `<div class="absolute inset-0 bg-black/30 backdrop-blur-sm flex items-center justify-center"><span class="text-[10px] font-bold text-white bg-maroon/80 px-2.5 py-1 rounded-full shadow">PREMIUM BLURRED</span></div>` : ''}
+                                        <div class="absolute top-2 right-2 bg-black/40 backdrop-blur-md text-white text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1">
+                                            <i class="fa-solid fa-shield-halved text-gold"></i> Verified
+                                        </div>
+                                    </div>
+                                    <div class="p-3">
+                                        <h4 class="font-bold text-sm text-charcoal truncate">${currentTier === 'FREE' ? 'Verified Member #' + p.id.slice(-3) : p.name}</h4>
+                                        <p class="text-xs text-charcoal-muted">${p.age} yrs • ${p.profession.split(' ')[0]}</p>
+                                        <p class="text-[11px] text-maroon font-medium mt-1">${p.caste}, ${p.religion}</p>
+                                    </div>
+                                </div>
+                            `).join('')}
+                        </div>
+                    </div>
+
+                    <!-- Mutual Matches Summary Section -->
+                    <div class="bg-white border border-bordercolor rounded-3xl p-4 shadow-sm">
+                        <div class="flex justify-between items-center mb-3">
+                            <h3 class="font-serif font-bold text-base text-charcoal">Mutual Matches</h3>
+                            <button onclick="jumpToScreen('likes')" class="text-xs font-bold text-maroon hover:underline">See 3 Matches</button>
+                        </div>
+                        <div class="flex items-center gap-3">
+                            <div class="flex -space-x-3">
+                                <img class="w-12 h-12 rounded-full border-2 border-white object-cover" src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=200">
+                                <img class="w-12 h-12 rounded-full border-2 border-white object-cover" src="https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&q=80&w=200">
+                                <img class="w-12 h-12 rounded-full border-2 border-white object-cover" src="https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&q=80&w=200">
+                            </div>
+                            <div class="flex-1">
+                                <p class="text-xs font-bold text-charcoal">You have 3 mutual matches ready to chat!</p>
+                                <p class="text-[11px] text-charcoal-muted">Start a meaningful conversation today.</p>
+                            </div>
+                            <button onclick="jumpToScreen('chats')" class="px-3 py-2 bg-maroon-light text-maroon font-bold text-xs rounded-xl hover:bg-maroon hover:text-white transition-all">Chat Now</button>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderDiscoverScreen() {
+            return `
+                <div class="p-5 space-y-4 pb-20">
+                    <!-- Search & Filter Bar -->
+                    <div class="flex gap-2">
+                        <div class="flex-1 bg-white border border-bordercolor rounded-2xl px-4 py-2.5 flex items-center gap-2 shadow-sm">
+                            <i class="fa-solid fa-search text-charcoal-muted text-sm"></i>
+                            <input type="text" placeholder="Search by profession, caste, city..." class="w-full text-sm bg-transparent outline-none text-charcoal placeholder-charcoal-muted">
+                        </div>
+                        <button onclick="showToast('Filter modal opened')" class="w-11 h-11 bg-maroon text-ivory rounded-2xl flex items-center justify-center shadow-md hover:bg-maroon-dark transition-all">
+                            <i class="fa-solid fa-sliders text-sm"></i>
+                        </button>
+                    </div>
+
+                    <!-- Filter Chips -->
+                    <div class="flex gap-2 overflow-x-auto no-scrollbar py-1">
+                        <span class="px-3 py-1.5 bg-maroon text-ivory text-xs font-medium rounded-full shrink-0">All Profiles</span>
+                        <span class="px-3 py-1.5 bg-white border border-bordercolor text-charcoal text-xs font-medium rounded-full shrink-0">Verified Only</span>
+                        <span class="px-3 py-1.5 bg-white border border-bordercolor text-charcoal text-xs font-medium rounded-full shrink-0">Iyer / Iyengar <i class="fa-solid fa-lock text-[10px] text-gold ml-1" title="Premium Filter"></i></span>
+                        <span class="px-3 py-1.5 bg-white border border-bordercolor text-charcoal text-xs font-medium rounded-full shrink-0">Overseas</span>
+                    </div>
+
+                    <!-- Profile List Grid -->
+                    <div class="grid grid-cols-1 gap-4">
+                        ${profiles.map(p => `
+                            <div onclick="jumpToScreen('profile_detail')" class="bg-white border border-bordercolor rounded-3xl p-4 shadow-sm flex gap-4 cursor-pointer hover:shadow-md transition-all">
+                                <div class="w-28 h-36 rounded-2xl relative overflow-hidden bg-zinc-200 shrink-0">
+                                    <img src="${p.photo}" alt="${p.name}" class="w-full h-full object-cover ${currentTier === 'FREE' ? 'blurred-photo' : ''}">
+                                    ${currentTier === 'FREE' ? `<div class="absolute inset-0 bg-black/20 backdrop-blur-[2px] flex items-center justify-center"><i class="fa-solid fa-lock text-white text-lg"></i></div>` : ''}
+                                </div>
+                                <div class="flex-1 flex flex-col justify-between">
+                                    <div>
+                                        <div class="flex justify-between items-start">
+                                            <h4 class="font-serif font-bold text-base text-charcoal">${currentTier === 'FREE' ? 'Profile #' + p.id.slice(-3) : p.name}</h4>
+                                            <span class="text-xs bg-maroon-light text-maroon px-2 py-0.5 rounded-full font-bold">94% Match</span>
+                                        </div>
+                                        <p class="text-xs text-charcoal-muted mt-0.5">${p.age} yrs • ${p.height} • ${p.profession}</p>
+                                        <p class="text-xs text-maroon font-medium mt-1">${p.caste}, ${p.religion}</p>
+                                        <p class="text-[11px] text-charcoal-muted mt-1.5 line-clamp-2">${p.about}</p>
+                                    </div>
+                                    <div class="flex items-center justify-between pt-2 border-t border-bordercolor mt-2">
+                                        <span class="text-[10px] text-charcoal-muted"><i class="fa-solid fa-location-dot text-maroon mr-1"></i>${p.country}</span>
+                                        <span class="text-xs font-bold text-maroon hover:underline">View Profile →</span>
+                                    </div>
+                                </div>
+                            </div>
+                        `).join('')}
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderLikesScreen() {
+            return `
+                <div class="p-5 space-y-4 pb-20">
+                    <h2 class="font-serif text-2xl font-bold text-maroon">Likes & Matches</h2>
+                    
+                    <!-- Segmented Tabs -->
+                    <div class="grid grid-cols-3 bg-ivory-dark p-1 rounded-2xl border border-bordercolor text-xs font-semibold text-center">
+                        <button onclick="activeLikesTab='received'; renderScreen();" class="py-2 rounded-xl transition-all ${activeLikesTab==='received' ? 'bg-maroon text-ivory shadow' : 'text-charcoal-muted'}">Incoming (2)</button>
+                        <button onclick="activeLikesTab='sent'; renderScreen();" class="py-2 rounded-xl transition-all ${activeLikesTab==='sent' ? 'bg-maroon text-ivory shadow' : 'text-charcoal-muted'}">Liked (4)</button>
+                        <button onclick="activeLikesTab='mutual'; renderScreen();" class="py-2 rounded-xl transition-all ${activeLikesTab==='mutual' ? 'bg-maroon text-ivory shadow' : 'text-charcoal-muted'}">Mutual (3)</button>
+                    </div>
+
+                    <div class="space-y-3">
+                        ${activeLikesTab === 'received' ? `
+                            <div class="bg-amber-50 border border-amber-200 rounded-2xl p-3 text-xs text-amber-900 flex items-center gap-2">
+                                <i class="fa-solid fa-shield-heart text-amber-700 text-base"></i>
+                                <span>Members below have expressed interest in your profile. Like back to create a mutual match!</span>
+                            </div>
+                            ${profiles.slice(0, 2).map(p => `
+                                <div class="bg-white border border-bordercolor rounded-2xl p-3.5 flex items-center gap-3 shadow-sm">
+                                    <img src="${p.photo}" class="w-14 h-14 rounded-2xl object-cover ${currentTier==='FREE'?'blurred':''}">
+                                    <div class="flex-1">
+                                        <h4 class="font-bold text-sm text-charcoal">${currentTier==='FREE'?'Member #'+p.id.slice(-3):p.name}</h4>
+                                        <p class="text-xs text-charcoal-muted">${p.age} yrs • ${p.profession}</p>
+                                        <span class="text-[10px] text-maroon font-medium">${p.caste}</span>
+                                    </div>
+                                    <div class="flex gap-2">
+                                        <button onclick="showToast('Chat request accepted! Mutual match created.')" class="w-9 h-9 rounded-xl bg-maroon text-white flex items-center justify-center hover:bg-maroon-dark"><i class="fa-solid fa-heart"></i></button>
+                                        <button onclick="showToast('Interest ignored')" class="w-9 h-9 rounded-xl bg-ivory-dark text-charcoal-muted flex items-center justify-center hover:bg-bordercolor"><i class="fa-solid fa-xmark"></i></button>
+                                    </div>
+                                </div>
+                            `).join('')}
+                        ` : activeLikesTab === 'sent' ? `
+                            <p class="text-xs text-charcoal-muted">Profiles you have liked and are awaiting response.</p>
+                            ${profiles.slice(2, 4).map(p => `
+                                <div class="bg-white border border-bordercolor rounded-2xl p-3.5 flex items-center gap-3 shadow-sm">
+                                    <img src="${p.photo}" class="w-14 h-14 rounded-2xl object-cover">
+                                    <div class="flex-1">
+                                        <h4 class="font-bold text-sm text-charcoal">${p.name}</h4>
+                                        <p class="text-xs text-charcoal-muted">${p.age} yrs • ${p.profession}</p>
+                                        <span class="text-[10px] text-gold font-bold">Request Pending</span>
+                                    </div>
+                                </div>
+                            `).join('')}
+                        ` : `
+                            <p class="text-xs text-charcoal-muted">Mutual connections where both parties expressed interest.</p>
+                            ${profiles.slice(0, 3).map(p => `
+                                <div onclick="jumpToScreen('chat_conversation')" class="bg-white border border-bordercolor rounded-2xl p-3.5 flex items-center gap-3 shadow-sm cursor-pointer hover:border-maroon">
+                                    <img src="${p.photo}" class="w-14 h-14 rounded-2xl object-cover">
+                                    <div class="flex-1">
+                                        <h4 class="font-bold text-sm text-charcoal">${p.name}</h4>
+                                        <p class="text-xs text-emerald-600 font-semibold"><i class="fa-solid fa-circle text-[8px] mr-1"></i> Mutual Match</p>
+                                        <span class="text-[11px] text-charcoal-muted">Tap to open secure conversation</span>
+                                    </div>
+                                    <button class="px-3 py-2 bg-maroon text-white rounded-xl text-xs font-semibold">Chat</button>
+                                </div>
+                            `).join('')}
+                        `}
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderChatsScreen() {
+            return `
+                <div class="p-5 space-y-4 pb-20">
+                    <h2 class="font-serif text-2xl font-bold text-maroon">Messages</h2>
+                    
+                    <div class="space-y-3">
+                        ${profiles.slice(0, 3).map((p, idx) => `
+                            <div onclick="jumpToScreen('chat_conversation')" class="bg-white border border-bordercolor rounded-2xl p-3.5 flex items-center gap-3.5 shadow-sm cursor-pointer hover:shadow-md transition-all">
+                                <div class="relative">
+                                    <img src="${p.photo}" class="w-13 h-13 rounded-2xl object-cover">
+                                    <span class="absolute bottom-0 right-0 w-3.5 h-3.5 bg-emerald-500 rounded-full ring-2 ring-white"></span>
+                                </div>
+                                <div class="flex-1 min-w-0">
+                                    <div class="flex justify-between items-baseline mb-0.5">
+                                        <h4 class="font-bold text-sm text-charcoal truncate">${p.name}</h4>
+                                        <span class="text-[10px] text-charcoal-muted">10:42 AM</span>
+                                    </div>
+                                    <p class="text-xs text-charcoal-muted truncate font-normal">Namaste! Thank you for connecting. Would love to know more about your...</p>
+                                </div>
+                                ${idx === 0 ? '<span class="w-5 h-5 bg-maroon text-white text-[10px] font-bold rounded-full flex items-center justify-center">2</span>' : ''}
+                            </div>
+                        `).join('')}
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderProfileScreen() {
+            return `
+                <div class="p-5 space-y-5 pb-20">
+                    <!-- Profile Header Card -->
+                    <div class="bg-white border border-bordercolor rounded-3xl p-5 text-center shadow-sm relative overflow-hidden">
+                        <div class="absolute top-0 left-0 right-0 h-20 bg-gradient-to-r from-maroon-dark to-maroon"></div>
+                        <div class="relative pt-6">
+                            <img src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=400" class="w-24 h-24 rounded-full border-4 border-white object-cover mx-auto shadow-md mb-3">
+                            <h3 class="font-serif font-bold text-xl text-charcoal">Ananya Sundaram</h3>
+                            <p class="text-xs text-charcoal-muted">ID: MANG-89214 • Chennai, India</p>
+                            
+                            <div class="flex justify-center gap-2 mt-3">
+                                <span class="px-3 py-1 bg-amber-50 text-amber-800 border border-amber-200 text-xs rounded-full font-bold flex items-center gap-1">
+                                    <i class="fa-solid fa-shield-check text-amber-600"></i> Verified Profile
+                                </span>
+                                <span class="px-3 py-1 bg-maroon-light text-maroon text-xs rounded-full font-bold uppercase">${currentTier}</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Menu List -->
+                    <div class="bg-white border border-bordercolor rounded-3xl overflow-hidden shadow-sm divide-y divide-bordercolor">
+                        <button onclick="jumpToScreen('edit_profile')" class="w-full p-4 flex items-center justify-between hover:bg-ivory text-left text-sm font-medium text-charcoal">
+                            <div class="flex items-center gap-3"><i class="fa-solid fa-user-pen text-maroon"></i> Edit Profile & Gallery Photos</div>
+                            <i class="fa-solid fa-chevron-right text-xs text-charcoal-muted"></i>
+                        </button>
+                        <button onclick="jumpToScreen('onboarding')" class="w-full p-4 flex items-center justify-between hover:bg-ivory text-left text-sm font-medium text-charcoal">
+                            <div class="flex items-center gap-3"><i class="fa-solid fa-sliders text-maroon"></i> Partner Preferences</div>
+                            <i class="fa-solid fa-chevron-right text-xs text-charcoal-muted"></i>
+                        </button>
+                        <button onclick="jumpToScreen('premium_benefits')" class="w-full p-4 flex items-center justify-between hover:bg-ivory text-left text-sm font-medium text-charcoal">
+                            <div class="flex items-center gap-3"><i class="fa-solid fa-crown text-gold"></i> Membership & Premium Benefits</div>
+                            <i class="fa-solid fa-chevron-right text-xs text-charcoal-muted"></i>
+                        </button>
+                        <button onclick="showToast('Notification settings updated')" class="w-full p-4 flex items-center justify-between hover:bg-ivory text-left text-sm font-medium text-charcoal">
+                            <div class="flex items-center gap-3"><i class="fa-solid fa-bell text-maroon"></i> Notification Settings</div>
+                            <i class="fa-solid fa-chevron-right text-xs text-charcoal-muted"></i>
+                        </button>
+                        <button onclick="showToast('Opening Help & FAQ center')" class="w-full p-4 flex items-center justify-between hover:bg-ivory text-left text-sm font-medium text-charcoal">
+                            <div class="flex items-center gap-3"><i class="fa-solid fa-circle-question text-maroon"></i> Help & Support</div>
+                            <i class="fa-solid fa-chevron-right text-xs text-charcoal-muted"></i>
+                        </button>
+                    </div>
+
+                    <button onclick="jumpToScreen('login')" class="w-full py-3.5 bg-red-50 text-red-600 border border-red-200 font-semibold rounded-2xl hover:bg-red-100 transition-all text-sm">
+                        <i class="fa-solid fa-right-from-bracket mr-2"></i> Logout from Account
+                    </button>
+                </div>
+            `;
+        }
+
+        function renderProfileDetailScreen() {
+            const p = profiles[0];
+            return `
+                <div class="pb-24">
+                    <!-- Header photo & back button -->
+                    <div class="relative h-80 bg-zinc-900">
+                        <img src="${p.photo}" class="w-full h-full object-cover ${currentTier==='FREE'?'blurred-photo':''}">
+                        <div class="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent"></div>
+                        
+                        <button onclick="jumpToScreen('discover')" class="absolute top-4 left-4 w-10 h-10 rounded-full bg-black/40 backdrop-blur-md text-white flex items-center justify-center hover:bg-black/60"><i class="fa-solid fa-arrow-left"></i></button>
+                        
+                        ${currentTier === 'FREE' ? `
+                            <div class="absolute inset-0 flex flex-col items-center justify-center text-center p-6 bg-black/40 backdrop-blur-sm">
+                                <div class="w-12 h-12 rounded-full bg-maroon text-white flex items-center justify-center text-xl mb-2 shadow-lg"><i class="fa-solid fa-lock"></i></div>
+                                <h3 class="font-serif font-bold text-white text-lg">Protected Profile Photo</h3>
+                                <p class="text-xs text-ivory/80 mb-3">Upgrade to Premium to view original unblurred photos and full gallery access.</p>
+                                <button onclick="jumpToScreen('premium_benefits')" class="px-4 py-2 bg-gold text-charcoal font-bold text-xs rounded-xl shadow">Explore Premium Benefits</button>
+                            </div>
+                        ` : ''}
+
+                        <div class="absolute bottom-4 left-5 right-5 text-white">
+                            <div class="flex items-center gap-2 mb-1">
+                                <span class="px-2.5 py-0.5 rounded-full bg-maroon text-[10px] font-bold">96% Match</span>
+                                <span class="px-2.5 py-0.5 rounded-full bg-amber-500 text-charcoal text-[10px] font-bold"><i class="fa-solid fa-shield-halved"></i> Verified</span>
+                            </div>
+                            <h2 class="font-serif text-2xl font-bold">${currentTier==='FREE'?'Verified Member #'+p.id.slice(-3):p.name}, ${p.age}</h2>
+                            <p class="text-xs text-ivory/80">${p.profession} • ${p.country}</p>
+                        </div>
+                    </div>
+
+                    <!-- Details Section -->
+                    <div class="p-5 space-y-5">
+                        <div class="bg-white border border-bordercolor rounded-3xl p-5 shadow-sm space-y-3">
+                            <h3 class="font-serif font-bold text-base text-charcoal border-b border-bordercolor pb-2">About ${p.name.split(' ')[0]}</h3>
+                            <p class="text-xs text-charcoal-muted leading-relaxed">${p.about}</p>
+                        </div>
+
+                        <div class="bg-white border border-bordercolor rounded-3xl p-5 shadow-sm space-y-3">
+                            <h3 class="font-serif font-bold text-base text-charcoal border-b border-bordercolor pb-2">Key Background Details</h3>
+                            <div class="grid grid-cols-2 gap-3 text-xs">
+                                <div><span class="text-charcoal-muted block">Religion & Caste</span><strong class="text-charcoal">${p.religion}, ${p.caste}</strong></div>
+                                <div><span class="text-charcoal-muted block">Education</span><strong class="text-charcoal">${p.education}</strong></div>
+                                <div><span class="text-charcoal-muted block">Height</span><strong class="text-charcoal">${p.height}</strong></div>
+                                <div><span class="text-charcoal-muted block">Native Origin</span><strong class="text-charcoal">${p.origin}</strong></div>
+                            </div>
+                        </div>
+
+                        <!-- Action Bar -->
+                        <div class="fixed bottom-0 left-0 right-0 max-w-[412px] mx-auto bg-ivory/95 backdrop-blur-md border-t border-bordercolor p-4 flex gap-3 z-50">
+                            <button onclick="showToast('Interest expression sent successfully!')" class="flex-1 py-3.5 bg-ivory-dark text-maroon font-bold rounded-2xl border border-bordercolor shadow-sm hover:bg-maroon-light transition-all flex items-center justify-center gap-2">
+                                <i class="fa-solid fa-heart"></i> Express Interest
+                            </button>
+                            <button onclick="jumpToScreen('mutual_celebration')" class="flex-1 py-3.5 bg-maroon text-ivory font-bold rounded-2xl shadow-md hover:bg-maroon-dark transition-all flex items-center justify-center gap-2">
+                                <i class="fa-solid fa-comment-dots"></i> Send Chat Request
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderMutualCelebrationModal() {
+            return `
+                <div class="flex-1 bg-gradient-to-b from-maroon-dark to-maroon p-6 flex flex-col items-center justify-center text-center text-ivory">
+                    <div class="w-24 h-24 rounded-full bg-gold/20 border-2 border-gold flex items-center justify-center text-gold text-4xl mb-6 shadow-2xl animate-bounce">
+                        <i class="fa-solid fa-heart"></i>
+                    </div>
+                    <span class="text-xs uppercase tracking-[0.25em] text-gold-light font-bold mb-2">Sacred Connection</span>
+                    <h2 class="font-serif text-3xl font-bold mb-3">It's a Mutual Match!</h2>
+                    <p class="text-xs text-ivory/80 max-w-xs mb-8">You and Ananya Sundaram have expressed mutual interest. A secure conversation channel is now open.</p>
+                    
+                    <div class="w-full space-y-3">
+                        <button onclick="jumpToScreen('chat_conversation')" class="w-full py-4 bg-gold text-charcoal font-bold rounded-2xl shadow-xl hover:bg-gold-light transition-all">Start Messaging Now</button>
+                        <button onclick="jumpToScreen('discover')" class="w-full py-3.5 bg-ivory/10 text-ivory font-semibold rounded-2xl hover:bg-ivory/20 transition-all">Continue Discovering</button>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderChatConversationScreen() {
+            return `
+                <div class="flex-1 flex flex-col bg-ivory h-[calc(847px-44px-57px)]">
+                    <!-- Chat Header -->
+                    <div class="p-3 bg-white border-b border-bordercolor flex items-center gap-3 shrink-0">
+                        <button onclick="jumpToScreen('chats')" class="text-charcoal"><i class="fa-solid fa-arrow-left text-base"></i></button>
+                        <img src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=100" class="w-10 h-10 rounded-full object-cover">
+                        <div class="flex-1 min-w-0">
+                            <h4 class="font-bold text-sm text-charcoal truncate">Ananya Sundaram</h4>
+                            <p class="text-[10px] text-emerald-600 font-semibold">Online • Verified Match</p>
+                        </div>
+                    </div>
+
+                    <!-- Messages History -->
+                    <div class="flex-1 p-4 overflow-y-auto space-y-3 bg-ivory">
+                        <div class="text-center"><span class="px-3 py-1 bg-bordercolor/60 text-charcoal-muted text-[10px] rounded-full">Secure End-to-End Encrypted Chat</span></div>
+                        
+                        <div class="flex gap-2 max-w-[80%]">
+                            <div class="w-8 h-8 rounded-full bg-maroon-light flex items-center justify-center text-maroon text-xs font-bold shrink-0">AS</div>
+                            <div class="bg-white border border-bordercolor p-3 rounded-2xl rounded-tl-sm text-xs text-charcoal shadow-sm">
+                                Namaste! Thank you for connecting. I saw we share similar values and background.
+                                <span class="block text-[9px] text-charcoal-muted mt-1 text-right">10:38 AM</span>
+                            </div>
+                        </div>
+
+                        <div class="flex gap-2 max-w-[80%] ml-auto flex-row-reverse">
+                            <div class="bg-maroon text-ivory p-3 rounded-2xl rounded-tr-sm text-xs shadow-sm">
+                                Namaste Ananya! Yes indeed. I'd love to discuss our mutual family traditions and career goals.
+                                <span class="block text-[9px] text-ivory/70 mt-1 text-left">10:41 AM</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Composer -->
+                    <div class="p-3 bg-white border-t border-bordercolor flex items-center gap-2 shrink-0">
+                        <input type="text" placeholder="Type a respectful message..." class="flex-1 bg-ivory border border-bordercolor rounded-xl px-4 py-3 text-xs text-charcoal outline-none focus:border-maroon">
+                        <button onclick="showToast('Message sent successfully')" class="w-11 h-11 bg-maroon text-ivory rounded-xl flex items-center justify-center shadow hover:bg-maroon-dark"><i class="fa-solid fa-paper-plane text-xs"></i></button>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderNotificationsScreen() {
+            return `
+                <div class="p-5 space-y-4 pb-20">
+                    <div class="flex justify-between items-center">
+                        <h2 class="font-serif text-2xl font-bold text-maroon">Notifications</h2>
+                        <button onclick="showToast('All notifications marked as read')" class="text-xs font-bold text-maroon hover:underline">Mark all read</button>
+                    </div>
+                    
+                    <div class="space-y-3">
+                        <div class="bg-white border border-bordercolor rounded-2xl p-4 flex gap-3 shadow-sm relative">
+                            <span class="absolute top-4 right-4 w-2 h-2 bg-maroon rounded-full"></span>
+                            <div class="w-10 h-10 rounded-full bg-maroon-light text-maroon flex items-center justify-center shrink-0"><i class="fa-solid fa-heart"></i></div>
+                            <div>
+                                <h4 class="font-bold text-sm text-charcoal">New Profile Like</h4>
+                                <p class="text-xs text-charcoal-muted mt-0.5">Ananya Sundaram expressed interest in your profile.</p>
+                                <span class="text-[10px] text-charcoal-muted mt-1 block">10 minutes ago</span>
+                            </div>
+                        </div>
+
+                        <div class="bg-white border border-bordercolor rounded-2xl p-4 flex gap-3 shadow-sm">
+                            <div class="w-10 h-10 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0"><i class="fa-solid fa-shield-check"></i></div>
+                            <div>
+                                <h4 class="font-bold text-sm text-charcoal">Profile Verification Approved</h4>
+                                <p class="text-xs text-charcoal-muted mt-0.5">Your Government ID credentials have been successfully authenticated.</p>
+                                <span class="text-[10px] text-charcoal-muted mt-1 block">Yesterday</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderEditProfileScreen() {
+            return `
+                <div class="p-5 space-y-4 pb-20">
+                    <h2 class="font-serif text-2xl font-bold text-maroon">Edit Profile & Gallery</h2>
+                    <p class="text-xs text-charcoal-muted">Update your personal information and manage profile photos.</p>
+                    
+                    <div class="space-y-4">
+                        <div>
+                            <label class="block text-xs font-medium text-charcoal mb-1">About Me</label>
+                            <textarea rows="3" class="w-full bg-white border border-bordercolor rounded-xl p-3 text-xs text-charcoal outline-none focus:border-maroon">Passionate professional seeking a compatible life partner with traditional values and modern mindset.</textarea>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-medium text-charcoal mb-1">Profession</label>
+                            <input type="text" value="Senior Software Engineer" class="w-full bg-white border border-bordercolor rounded-xl px-4 py-3 text-xs text-charcoal outline-none focus:border-maroon">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-medium text-charcoal mb-1">Profile Photo Management</label>
+                            <div class="grid grid-cols-3 gap-3">
+                                <div class="h-24 rounded-xl bg-zinc-200 overflow-hidden relative border-2 border-maroon">
+                                    <img src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=200" class="w-full h-full object-cover">
+                                    <span class="absolute bottom-1 right-1 bg-maroon text-white text-[9px] px-1.5 py-0.5 rounded font-bold">Primary</span>
+                                </div>
+                                <div class="h-24 rounded-xl border-2 border-dashed border-bordercolor flex flex-col items-center justify-center text-charcoal-muted cursor-pointer hover:border-maroon">
+                                    <i class="fa-solid fa-plus text-lg mb-1"></i>
+                                    <span class="text-[10px]">Add Photo</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <button onclick="showToast('Profile updated successfully!'); jumpToScreen('profile');" class="w-full py-3.5 bg-maroon text-ivory font-semibold rounded-2xl shadow-md hover:bg-maroon-dark transition-all mt-4">Save Changes</button>
+                </div>
+            `;
+        }
+
+        function renderPremiumBenefitsScreen() {
+            return `
+                <div class="p-5 space-y-5 pb-20">
+                    <div class="bg-gradient-to-r from-amber-600 to-gold text-charcoal p-5 rounded-3xl shadow-lg text-center">
+                        <div class="w-12 h-12 rounded-full bg-white/20 flex items-center justify-center mx-auto mb-3 text-xl"><i class="fa-solid fa-crown text-white"></i></div>
+                        <h2 class="font-serif text-2xl font-bold text-white mb-1">Mangaliyam Premium</h2>
+                        <p class="text-xs text-white/90">Unlock full unblurred photos, direct chat requests, and advanced caste filters.</p>
+                    </div>
+
+                    <div class="space-y-3">
+                        <div class="bg-white border border-bordercolor rounded-2xl p-4 flex items-center gap-3">
+                            <div class="w-10 h-10 rounded-xl bg-maroon-light text-maroon flex items-center justify-center font-bold"><i class="fa-solid fa-eye"></i></div>
+                            <div>
+                                <h4 class="font-bold text-sm text-charcoal">Original Unblurred Photos</h4>
+                                <p class="text-xs text-charcoal-muted">View profile photos in pristine high resolution.</p>
+                            </div>
+                        </div>
+                        <div class="bg-white border border-bordercolor rounded-2xl p-4 flex items-center gap-3">
+                            <div class="w-10 h-10 rounded-xl bg-maroon-light text-maroon flex items-center justify-center font-bold"><i class="fa-solid fa-comments"></i></div>
+                            <div>
+                                <h4 class="font-bold text-sm text-charcoal">Direct Chat Requests</h4>
+                                <p class="text-xs text-charcoal-muted">Initiate conversations with verified prospective matches.</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="bg-ivory-dark p-4 rounded-2xl text-center border border-bordercolor">
+                        <p class="text-xs text-charcoal-muted mb-2">Membership upgrades & subscription activations are securely handled via the main Mangaliyam website.</p>
+                        <button onclick="showToast('Redirecting to secure website checkout portal...')" class="px-4 py-2.5 bg-maroon text-white font-bold text-xs rounded-xl shadow">Manage Subscription on Website</button>
+                    </div>
+                </div>
+            `;
+        }
+
+        // Initialize on load
+        window.onload = function() {
+            renderScreen();
+        };
+    </script>
+</body>
+</html>

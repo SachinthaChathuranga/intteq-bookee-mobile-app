@@ -30,6 +30,7 @@ export function Stepper({ steps, currentStep }: StepperProps) {
                     borderColor:
                       isActive || isCompleted ? colors.primary : colors.border,
                   },
+                  isActive && { boxShadow: `0px 0px 0px 4px ${colors.primaryLight}` },
                 ]}
               >
                 {isCompleted ? (
@@ -106,6 +107,7 @@ const styles = StyleSheet.create({
     left: '50%',
     right: '-50%',
     height: 2,
+    borderRadius: 1,
     zIndex: 1,
   },
 });

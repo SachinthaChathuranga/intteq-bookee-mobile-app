@@ -88,7 +88,10 @@ export function SectionHeader({
             onActionPress();
           }}
           hitSlop={8}
-          style={styles.actionBtn}
+          style={({ pressed }) => [
+            styles.actionBtn,
+            { backgroundColor: colors.primaryLight, opacity: pressed ? 0.8 : 1 },
+          ]}
         >
           <AppText variant="label" style={{ color: colors.primary, fontSize: 13 }}>
             {actionLabel}
@@ -152,7 +155,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 2,
-    paddingVertical: 4,
+    paddingVertical: 5,
+    paddingLeft: spacing.md - 2,
+    paddingRight: spacing.sm,
+    borderRadius: 9999,
   },
   divider: {
     height: StyleSheet.hairlineWidth,

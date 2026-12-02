@@ -1,11 +1,20 @@
-import { Ionicons } from '@expo/vector-icons';
-import type { ReactNode } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useCallback, useEffect, useRef, type ComponentRef, type ReactNode } from 'react';
+import {
+  Keyboard,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  TextInput,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppText } from '../components/AppText';
 import { useTheme } from '../theme/ThemeProvider';
 import { IconButton } from './Button';
-import { radius, spacing } from './tokens';
+import { getShadow, radius, spacing } from './tokens';
 
 export interface BottomSheetProps {
   visible: boolean;
@@ -26,14 +35,54 @@ export function BottomSheet({
 }: BottomSheetProps) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
+  const scrollView = useRef<ComponentRef<typeof ScrollView>>(null);
+  const scrollOffset = useRef(0);
+  const viewportHeight = useRef(0);
+
+  const revealFocusedInput = useCallback(() => {
+    const scroll = scrollView.current;
+    const content = scroll?.getInnerViewRef();
+    const input = TextInput.State.currentlyFocusedInput();
+    if (!scroll || !content || !input || !viewportHeight.current) return;
+
+    // Measure within the resized scroll area, so the footer stays above the keyboard too.
+    input.measureLayout(content, (_x, y, _width, height) => {
+      if (input !== TextInput.State.currentlyFocusedInput()) return;
+      const bottom = scrollOffset.current + viewportHeight.current;
+      if (y + height + spacing.sm > bottom) {
+        scroll.scrollTo({ y: y + height + spacing.sm - viewportHeight.current, animated: true });
+      }
+    }, () => {});
+  }, []);
+
+  useEffect(() => {
+    if (!visible) {
+      scrollOffset.current = 0;
+      viewportHeight.current = 0;
+      return;
+    }
+    const listener = Keyboard.addListener('keyboardDidShow', revealFocusedInput);
+    return () => listener.remove();
+  }, [visible, revealFocusedInput]);
+
+  const dismissBackdrop = () => {
+    if (Keyboard.isVisible() || TextInput.State.currentlyFocusedInput()) {
+      Keyboard.dismiss();
+      return;
+    }
+    onClose();
+  };
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={[styles.backdrop, { backgroundColor: colors.overlay }]}>
-        <Pressable style={styles.backdropDismiss} onPress={onClose} />
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={dismissBackdrop}>
+      {/* Android's native modal already resizes its window for the keyboard. */}
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={[styles.backdrop, { backgroundColor: colors.overlay }]}>
+        <Pressable style={styles.backdropDismiss} onPress={dismissBackdrop} accessible={false} />
         <View
           style={[
             styles.sheet,
+            getShadow(colors, 'lg'),
             {
               backgroundColor: colors.surface,
               borderColor: colors.border,
@@ -54,13 +103,27 @@ export function BottomSheet({
                   </AppText>
                 ) : null}
               </View>
-              <IconButton icon="close" size="sm" variant="subtle" onPress={onClose} />
+              <IconButton icon="close" size="sm" variant="subtle" onPress={() => {
+                Keyboard.dismiss();
+                onClose();
+              }} />
             </View>
           ) : null}
           <ScrollView
+            ref={scrollView}
+            style={styles.scroll}
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.body}
             keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            scrollEventThrottle={16}
+            onScroll={(event) => { scrollOffset.current = event.nativeEvent.contentOffset.y; }}
+            onLayout={(event) => {
+              const height = event.nativeEvent.layout.height;
+              const shrank = height < viewportHeight.current;
+              viewportHeight.current = height;
+              if (shrank || Keyboard.isVisible()) revealFocusedInput();
+            }}
           >
             {children}
           </ScrollView>
@@ -68,7 +131,7 @@ export function BottomSheet({
             <View style={[styles.footer, { borderTopColor: colors.divider }]}>{footer}</View>
           ) : null}
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
@@ -79,13 +142,13 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   backdropDismiss: {
-    flex: 1,
+    ...StyleSheet.absoluteFill,
   },
   sheet: {
-    borderTopLeftRadius: radius.xxl,
-    borderTopRightRadius: radius.xxl,
+    borderTopLeftRadius: radius.xxl + 4,
+    borderTopRightRadius: radius.xxl + 4,
     borderTopWidth: 1,
-    paddingHorizontal: spacing.lg,
+    paddingHorizontal: spacing.lg + 2,
     maxHeight: '88%',
   },
   handleWrapper: {
@@ -93,20 +156,25 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm + 2,
   },
   handle: {
-    width: 40,
-    height: 4,
-    borderRadius: 2,
+    width: 44,
+    height: 5,
+    borderRadius: 3,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.md,
-    paddingBottom: spacing.md,
+    paddingTop: spacing.xs,
+    paddingBottom: spacing.lg,
   },
   body: {
     gap: spacing.md,
     paddingBottom: spacing.md,
+  },
+  scroll: {
+    flexGrow: 0,
+    flexShrink: 1,
   },
   footer: {
     paddingTop: spacing.md,

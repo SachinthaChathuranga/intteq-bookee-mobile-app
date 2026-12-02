@@ -103,4 +103,4 @@ export {
 } from './photos';
 export type { AppImageProps } from './photos';
 
-export { getShadow, radius, spacing, typography } from './tokens';
+export { getShadow, getTintedShadow, radius, spacing, typography, withAlpha } from './tokens';

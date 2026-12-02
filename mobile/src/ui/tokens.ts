@@ -34,15 +34,15 @@ export const radius = {
  */
 export const typography = {
   display: {
-    fontSize: 34,
-    lineHeight: 42,
-    fontWeight: '800',
+    fontSize: 28,
+    lineHeight: 36,
+    fontWeight: '700',
     letterSpacing: -0.6,
   } satisfies TextStyle,
   largeHeading: {
-    fontSize: 28,
-    lineHeight: 36,
-    fontWeight: '800',
+    fontSize: 24,
+    lineHeight: 32,
+    fontWeight: '700',
     letterSpacing: -0.5,
   } satisfies TextStyle,
   heading1: {
@@ -105,17 +105,17 @@ export const typography = {
     fontSize: 12,
     lineHeight: 16,
     fontWeight: '600',
-    letterSpacing: 0.4,
+    letterSpacing: 0.3,
   } satisfies TextStyle,
   button: {
     fontSize: 15,
     lineHeight: 20,
-    fontWeight: '600',
-    letterSpacing: 0.1,
+    fontWeight: '700',
+    letterSpacing: 0.15,
   } satisfies TextStyle,
   numeric: {
-    fontSize: 22,
-    lineHeight: 28,
+    fontSize: 20,
+    lineHeight: 26,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
     letterSpacing: -0.3,
@@ -123,19 +123,38 @@ export const typography = {
 } as const;
 
 export function getShadow(colors: ThemeColors, level: 'sm' | 'md' | 'lg' = 'sm'): ViewStyle {
-  if (Platform.OS === 'android') {
+  if (Platform.OS === 'android' && Platform.Version < 28) {
     const elevationMap = { sm: 2, md: 4, lg: 8 };
     return { elevation: elevationMap[level] };
   }
 
-  const iosConfig = {
-    sm: { shadowOpacity: 0.05, shadowRadius: 8, shadowOffset: { width: 0, height: 2 } },
-    md: { shadowOpacity: 0.08, shadowRadius: 14, shadowOffset: { width: 0, height: 4 } },
-    lg: { shadowOpacity: 0.14, shadowRadius: 24, shadowOffset: { width: 0, height: 8 } },
+  // Layered shadow: crisp contact edge + soft, diffuse ambient falloff.
+  const ambient = {
+    sm: '0px 4px 14px -4px',
+    md: '0px 10px 24px -8px',
+    lg: '0px 18px 40px -12px',
   }[level];
 
   return {
-    shadowColor: colors.shadow,
-    ...iosConfig,
+    boxShadow: `0px 1px 2px ${colors.shadowContact}, ${ambient} ${colors.shadowAmbient}`,
+  };
+}
+
+/** Converts a `#RRGGBB` colour to `rgba()` with the given alpha (falls back to the input). */
+export function withAlpha(color: string, alpha: number): string {
+  const match = /^#([0-9a-f]{6})$/i.exec(color);
+  if (!match) return color;
+  const n = parseInt(match[1], 16);
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+}
+
+/** Soft coloured glow for brand / status surfaces (e.g. primary buttons, selected chips). */
+export function getTintedShadow(color: string, level: 'sm' | 'md' = 'sm'): ViewStyle {
+  if (Platform.OS === 'android' && Platform.Version < 28) {
+    return { elevation: level === 'sm' ? 2 : 4 };
+  }
+  const spec = level === 'sm' ? '0px 6px 14px -6px' : '0px 12px 24px -10px';
+  return {
+    boxShadow: `0px 1px 2px ${withAlpha(color, 0.18)}, ${spec} ${withAlpha(color, 0.55)}`,
   };
 }

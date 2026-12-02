@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react';
-import { Animated, StyleSheet, View, type DimensionValue, type StyleProp, type ViewStyle } from 'react-native';
+import { useEffect, useState } from 'react';
+import { StyleSheet, View, type DimensionValue, type StyleProp, type ViewStyle } from 'react-native';
+import Animated, { Easing, cancelAnimation, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 import { useTheme } from '../theme/ThemeProvider';
 import { radius, spacing } from './tokens';
 
@@ -16,41 +17,37 @@ export function Skeleton({
   borderRadius = radius.sm,
   style,
 }: SkeletonProps) {
-  const { colors } = useTheme();
-  const opacity = useRef(new Animated.Value(0.35)).current;
+  const { colors, gradients } = useTheme();
+  const [layoutWidth, setLayoutWidth] = useState(0);
+  const progress = useSharedValue(0);
+  const reduceMotion = useReducedMotion();
+  const bandWidth = layoutWidth * 0.65;
+
+  const highlightStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: (layoutWidth + bandWidth) * progress.value - bandWidth }],
+  }));
 
   useEffect(() => {
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(opacity, {
-          toValue: 0.8,
-          duration: 750,
-          useNativeDriver: true,
-        }),
-        Animated.timing(opacity, {
-          toValue: 0.35,
-          duration: 750,
-          useNativeDriver: true,
-        }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [opacity]);
+    if (reduceMotion) return;
+    progress.value = 0;
+    progress.value = withRepeat(withTiming(1, { duration: 1450, easing: Easing.linear }), -1);
+    return () => cancelAnimation(progress);
+  }, [progress, reduceMotion]);
 
   return (
-    <Animated.View
-      style={[
-        {
-          width,
-          height,
-          borderRadius,
-          backgroundColor: colors.border,
-          opacity,
-        },
-        style,
-      ]}
-    />
+    <View
+      accessible={false}
+      importantForAccessibility="no-hide-descendants"
+      onLayout={reduceMotion ? undefined : (event) => setLayoutWidth(event.nativeEvent.layout.width)}
+      style={[{ width, height, borderRadius, backgroundColor: colors.border }, style, styles.clip]}
+    >
+      {!reduceMotion && layoutWidth > 0 ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[styles.highlight, { width: bandWidth, experimental_backgroundImage: gradients.shimmer }, highlightStyle]}
+        />
+      ) : null}
+    </View>
   );
 }
 
@@ -106,9 +103,11 @@ export function SkeletonLoader({ count = 3 }: { count?: number }) {
 }
 
 const styles = StyleSheet.create({
+  clip: { overflow: 'hidden' },
+  highlight: { position: 'absolute', top: 0, bottom: 0, left: 0 },
   card: {
     padding: spacing.lg,
-    borderRadius: radius.lg,
+    borderRadius: radius.xl,
     borderWidth: 1,
     gap: spacing.md,
   },

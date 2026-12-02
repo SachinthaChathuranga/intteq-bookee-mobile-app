@@ -1,11 +1,17 @@
 import { create } from 'zustand';
+import { amountDue, defaultBonusTiers, roundMoney, summarizeStaffDay } from '../features/salon/payroll';
+import { useBonusSettingsStore } from '../features/salon/bonusSettingsStore';
+import { summarizePettyCash } from '../features/salon/pettyCash';
+import { canAssignStaffBooking, canDeclineRequest, canManageBranch, canReviewRequest, canTakeBookings, coversBooking, getStaffWorkspaceMember, planStaffTransfer } from '../features/salon/staffScheduling';
 import { branchOpenNow } from '../utils/branchHours';
+import { normalizeDigits } from '../utils/format';
 import { getBookingIsoDate } from '../utils/reportDates';
 import {
   checkBarberIntervalFit,
   formatMinutesToTimeSlot,
   getLocalTodayIso,
   parseTimeSlotToMinutes,
+  SCHEDULE_ACTIVE_STATUSES,
 } from '../utils/bookingSlots';
 import {
   DEFAULT_SRI_LANKA_LOCATION,
@@ -37,7 +43,7 @@ export type BookingStatus =
   | 'NO_SHOW';
 export type BookingRequestTarget = 'BARBER' | 'RECEPTIONIST';
 export type PaymentMethod = 'CASH' | 'CARD' | 'TRANSFER';
-export type CommissionType = 'PERCENT' | 'FIXED';
+export type CommissionType = 'PERCENT' | 'FIXED' | 'DAILY';
 export type PayoutType = 'ADVANCE' | 'PARTIAL' | 'DAILY';
 export type ServiceTone = 'primary' | 'danger' | 'warning' | 'success' | 'purple';
 export type FixedCategoryId = 'cat-standard' | 'cat-special' | 'cat-package';
@@ -62,6 +68,7 @@ export interface RegisteredUser {
   phone: string;
   accountRole: SignupAccountRole;
   isRegistered: boolean;
+  avatarUrl?: string;
   salonName?: string;
   lat?: number;
   lng?: number;
@@ -112,6 +119,9 @@ export interface StaffMember {
   isFavorite: boolean;
   commissionType: CommissionType;
   commissionValue: number;
+  avatarUrl?: string;
+  canPerformServices?: boolean;
+  assignedServiceIds?: string[];
 }
 
 export interface BarberPayoutRecord {
@@ -121,6 +131,14 @@ export interface BarberPayoutRecord {
   amount: number;
   type: PayoutType;
   date: string;
+  settlement?: {
+    base: number;
+    bonus: number;
+    bonusRate: number;
+    income: number;
+    completed: number;
+    rule: { type: CommissionType; value: number };
+  };
 }
 export type ExpenseCategory = 'TEA' | 'UTILITIES' | 'CLEANING' | 'PRODUCTS' | 'OTHER';
 export interface DailyExpense {
@@ -140,6 +158,7 @@ export interface GalleryItem {
 
 export interface SalonBranch {
   id: string;
+  ownerId?: string;
   groupName: string;
   name: string;
   area: string;
@@ -168,6 +187,7 @@ export interface SalonBooking {
   dateLabel: string;
   timeSlot: string;
   serviceNames: string[];
+  serviceIds?: string[];
   amount: number;
   duration: number;
   status: BookingStatus;
@@ -204,13 +224,7 @@ export interface BookingFlowState {
   reschedulingBookingId?: string | null;
 }
 
-export function normalizeDigits(val: string): string {
-  const digits = val.replace(/\D/g, '');
-  if (digits.startsWith('94') && digits.length === 11) {
-    return '0' + digits.slice(2);
-  }
-  return digits;
-}
+export { normalizeDigits } from '../utils/format';
 
 export function detectIdentifierKind(raw: string): IdentifierKind {
   const trimmed = raw.trim();
@@ -286,6 +300,7 @@ interface MockAppState {
   barberPayouts: BarberPayoutRecord[];
   dailyExpenses: DailyExpense[];
   openingPettyCash: Record<string, number>;
+  closingPettyCashAdjustments: Record<string, number>;
 
   bookingFlow: BookingFlowState;
   bookingOverlayOpen: boolean;
@@ -371,7 +386,7 @@ interface MockAppState {
     newTimeSlot: string,
     assignedBarberId?: string,
     note?: string,
-  ) => void;
+  ) => boolean;
   acceptSuggestedTime: (bookingId: string) => void;
   rejectBookingRequest: (bookingId: string, reason?: string) => void;
 
@@ -387,7 +402,7 @@ interface MockAppState {
   toggleBranchOpenToday: (branchId: string) => boolean;
   setBranchOpenStatus: (branchId: string, open: boolean) => { ok: boolean; pendingCount: number };
   toggleBranchService: (branchId: string, serviceId: string) => void;
-  toggleBranchBarber: (branchId: string, barberId: string) => void;
+  toggleBranchBarber: (branchId: string, barberId: string) => boolean;
   updateBranchDetails: (
     branchId: string,
     patch: Partial<
@@ -441,6 +456,7 @@ interface MockAppState {
     hasSmartphone: boolean;
     commissionType: CommissionType;
     commissionValue: number;
+    canPerformServices?: boolean;
   }) => {
     ok: boolean;
     errorKey?: string;
@@ -455,6 +471,7 @@ interface MockAppState {
       specialty: string;
       phone: string;
       hasSmartphone: boolean;
+      canPerformServices?: boolean;
     },
   ) => void;
   updateStaffCommission: (
@@ -463,12 +480,16 @@ interface MockAppState {
     commissionValue: number,
   ) => void;
   recordBarberPayout: (input: Omit<BarberPayoutRecord, 'id'>) => void;
-  addDailyExpense: (input: Omit<DailyExpense, 'id'>) => void;
-  setOpeningPettyCash: (branchId: string, date: string, amount: number) => void;
+  addDailyExpense: (input: Omit<DailyExpense, 'id'>) => boolean;
+  updatePettyCash: (branchId: string, date: string, amounts: { opening?: number; closing?: number }) => void;
   enableOwnerBarber: (branchId: string) => void;
   removeStaffMember: (staffId: string) => void;
   simulateAcceptInvite: (staffId: string) => void;
-  assignStaffBranch: (staffId: string, branchId: string | null) => void;
+  assignStaffBranch: (staffId: string, branchId: string | null) => boolean;
+  setStaffServices: (staffId: string, serviceIds: string[]) => boolean;
+  ensureOwnerStaff: () => void;
+  openMyBarberQueue: (staffId: string) => void;
+  settleStaffDay: (staffId: string, date: string, includeBonus: boolean) => number | null;
 
   seatBooking: (bookingId: string) => string;
   toggleBookingNoShowFlag: (bookingId: string) => {
@@ -665,8 +686,8 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       inviteStatus: 'ACCEPTED',
       assignedBranchId: 'br-1',
       isFavorite: true,
-      commissionType: 'PERCENT',
-      commissionValue: 40,
+      commissionType: 'DAILY',
+      commissionValue: 1500,
     },
     {
       id: 'st-2',
@@ -731,6 +752,7 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
   branches: [
     {
       id: 'br-1',
+      ownerId: 'usr-owner-1',
       groupName: 'Velvet Blade',
       name: 'Velvet Blade — Colombo 03',
       area: 'No. 42, Galle Road, Colombo 03',
@@ -752,6 +774,7 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
     },
     {
       id: 'br-2',
+      ownerId: 'usr-owner-1',
       groupName: 'Velvet Blade',
       name: 'Velvet Blade — Kandy',
       area: 'No. 118, Peradeniya Road, Kandy',
@@ -772,6 +795,7 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
     },
     {
       id: 'br-3',
+      ownerId: 'usr-owner-1',
       groupName: 'Velvet Blade',
       name: 'Velvet Blade — Negombo',
       area: 'No. 19, Lewis Place, Negombo',
@@ -1212,6 +1236,7 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
   ],
   dailyExpenses: [],
   openingPettyCash: {},
+  closingPettyCashAdjustments: {},
 
   bookingFlow: {
     branchId: 'br-1',
@@ -1402,6 +1427,7 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       updatedBranches = [
         {
           id: newBranchId,
+          ownerId: finalUser.id,
           groupName: draft.salonName,
           name: draft.salonName,
           area: sLoc.label,
@@ -1842,7 +1868,14 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
 
   setBookingBarber: (barberId) =>
     set((s) => ({
-      bookingFlow: { ...s.bookingFlow, barberId },
+      bookingFlow: {
+        ...s.bookingFlow,
+        barberId,
+        selectedServiceIds: s.bookingFlow.selectedServiceIds.filter((id) => {
+          const services = s.staff.find((member) => member.id === barberId)?.assignedServiceIds;
+          return !services || services.includes(id);
+        }),
+      },
     })),
 
   setBookingCategory: (activeCatId) =>
@@ -1875,7 +1908,7 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
     const s = get();
     const br = s.branches.find((b) => b.id === s.bookingFlow.branchId) ?? s.branches[0]!;
     const branchBarbers = s.staff.filter(
-      (st) => st.role === 'BARBER' && st.assignedBranchId === br.id,
+      (st) => canTakeBookings(st) && st.assignedBranchId === br.id,
     );
     const chosenBarberId = s.bookingFlow.barberId;
     const chosenBarber =
@@ -1924,6 +1957,7 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
                 suggestedTimeSlot: undefined,
                 suggestedBarberId: undefined,
                 suggestedNote: undefined,
+                serviceIds: picked.length > 0 ? picked.map((service) => service.id) : b.serviceIds,
                 serviceNames:
                   picked.length > 0 ? picked.map((srv) => srv.name) : b.serviceNames,
                 amount: amount > 0 ? amount : b.amount,
@@ -1951,6 +1985,7 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       isoDate: todayIso,
       dateLabel: 'Today',
       timeSlot: slot,
+      serviceIds: picked.map((service) => service.id),
       serviceNames: picked.map((srv) => srv.name),
       amount,
       duration,
@@ -1983,9 +2018,15 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
   approveBookingRequest: (bookingId, assignedBarberId) => {
     const s = get();
     const target = s.bookings.find((b) => b.id === bookingId);
-    if (!target) return { ok: false, customerName: '' };
+    const member = getStaffWorkspaceMember(s);
+    if (!target || target.status !== 'PENDING' || !canReviewRequest(target, s.role, member)) {
+      return { ok: false, customerName: '' };
+    }
 
-    const finalBarberId = assignedBarberId || target.barberId;
+    const finalBarberId = assignedBarberId || (s.role === 'barber' ? member?.id : target.barberId);
+    if (!finalBarberId || !canAssignStaffBooking(s.role, member, target.branchId, finalBarberId)) {
+      return { ok: false, customerName: target.customerName };
+    }
     const fit = checkBarberIntervalFit({
       startMinutes: parseTimeSlotToMinutes(target.timeSlot),
       durationMinutes: target.duration,
@@ -1994,6 +2035,12 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       bookings: s.bookings,
       ignoreBookingId: target.id,
     });
+
+    const candidate = s.staff.find((item) => item.id === finalBarberId);
+    if (!candidate || !canTakeBookings(candidate) || candidate.assignedBranchId !== target.branchId ||
+      !coversBooking(candidate, target, s.masterServices) || fit.state === 'CONFLICT') {
+      return { ok: false, customerName: target.customerName };
+    }
 
     let shiftedCustomerName: string | undefined;
     let shiftMinutes: number | undefined;
@@ -2060,10 +2107,26 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
     };
   },
 
-  suggestBookingTime: (bookingId, newTimeSlot, assignedBarberId, note) =>
+  suggestBookingTime: (bookingId, newTimeSlot, assignedBarberId, note) => {
+    const state = get();
+    const target = state.bookings.find((b) => b.id === bookingId && b.status === 'PENDING');
+    const member = getStaffWorkspaceMember(state);
+    const barberId = assignedBarberId || (state.role === 'barber' ? member?.id : target?.barberId);
+    const barber = state.staff.find((item) => item.id === barberId);
+    if (!target || !barber || !canTakeBookings(barber) || barber.assignedBranchId !== target.branchId ||
+      !canReviewRequest(target, state.role, member) || !canAssignStaffBooking(state.role, member, target.branchId, barber.id) ||
+      !coversBooking(barber, target, state.masterServices)) return false;
+    const fit = checkBarberIntervalFit({
+      startMinutes: parseTimeSlotToMinutes(newTimeSlot),
+      durationMinutes: target.duration,
+      barberId: barber.id,
+      branchId: target.branchId,
+      bookings: state.bookings,
+      ignoreBookingId: target.id,
+    });
+    if (fit.state === 'CONFLICT' || fit.overlapMinutes > 0) return false;
     set((s) => {
-      const target = s.bookings.find((b) => b.id === bookingId);
-      const br = s.branches.find((b) => b.id === target?.branchId);
+      const br = s.branches.find((b) => b.id === target.branchId);
       return {
         bookings: s.bookings.map((b) =>
           b.id === bookingId
@@ -2071,7 +2134,7 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
                 ...b,
                 status: 'SUGGESTED',
                 suggestedTimeSlot: newTimeSlot,
-                suggestedBarberId: assignedBarberId || b.barberId,
+                suggestedBarberId: barber.id,
                 suggestedNote: note?.trim() || undefined,
               }
             : b,
@@ -2090,12 +2153,14 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
             ]
           : s.recentActivities,
       };
-    }),
+    });
+    return true;
+  },
 
   acceptSuggestedTime: (bookingId) =>
     set((s) => {
       const target = s.bookings.find((b) => b.id === bookingId);
-      if (!target || !target.suggestedTimeSlot) return {};
+      if (!target || target.status !== 'SUGGESTED' || !target.suggestedTimeSlot) return {};
       const br = s.branches.find((b) => b.id === target.branchId);
       return {
         bookings: s.bookings.map((b) =>
@@ -2129,7 +2194,8 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
   rejectBookingRequest: (bookingId, reason) =>
     set((s) => {
       const target = s.bookings.find((b) => b.id === bookingId);
-      const br = s.branches.find((b) => b.id === target?.branchId);
+      if (!target || target.status !== 'PENDING' || !canDeclineRequest(target, s.role, getStaffWorkspaceMember(s))) return s;
+      const br = s.branches.find((b) => b.id === target.branchId);
       return {
         bookings: s.bookings.map((b) =>
           b.id === bookingId
@@ -2230,16 +2296,10 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       }),
     })),
 
-  toggleBranchBarber: (branchId, barberId) =>
-    set((s) => ({
-      staff: s.staff.map((st) => {
-        if (st.id !== barberId) return st;
-        return {
-          ...st,
-          assignedBranchId: st.assignedBranchId === branchId ? null : branchId,
-        };
-      }),
-    })),
+  toggleBranchBarber: (branchId, barberId) => {
+    const member = get().staff.find((item) => item.id === barberId);
+    return get().assignStaffBranch(barberId, member?.assignedBranchId === branchId ? null : branchId);
+  },
 
   updateBranchDetails: (branchId, patch) =>
     set((s) => ({
@@ -2252,6 +2312,7 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
         ...s.branches,
         {
           id: `br-${Date.now()}`,
+          ownerId: s.currentUser.id,
           groupName: s.currentUser.salonName || 'Velvet Blade',
           name,
           area: area || 'Colombo',
@@ -2358,6 +2419,7 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
     hasSmartphone,
     commissionType,
     commissionValue,
+    canPerformServices,
   }) => {
     const trimmed = identifier.trim();
     if (!trimmed) {
@@ -2430,6 +2492,8 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       assignedBranchId: 'br-1',
       isFavorite: false,
       commissionType,
+      canPerformServices,
+      avatarUrl: matchedUser?.avatarUrl,
       commissionValue: Math.max(0, commissionValue),
     };
 
@@ -2458,7 +2522,7 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
     };
   },
 
-  updateStaffMember: (staffId, { name, role, specialty, phone, hasSmartphone }) =>
+  updateStaffMember: (staffId, { name, role, specialty, phone, hasSmartphone, canPerformServices }) =>
     set((s) => ({
       staff: s.staff.map((st) =>
         st.id === staffId
@@ -2469,6 +2533,7 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
               specialty: specialty.trim() || st.specialty,
               phone: phone.trim(),
               hasSmartphone,
+              canPerformServices,
               inviteStatus: !hasSmartphone
                 ? 'NO_PHONE'
                 : st.inviteStatus === 'NO_PHONE'
@@ -2499,35 +2564,87 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
         ...s.barberPayouts,
       ],
     })),
-  addDailyExpense: (input) =>
-    set((s) => ({ dailyExpenses: [{ ...input, id: `expense-${Date.now()}` }, ...s.dailyExpenses] })),
-  setOpeningPettyCash: (branchId, date, amount) =>
-    set((s) => ({ openingPettyCash: { ...s.openingPettyCash, [`${branchId}:${date}`]: amount } })),
-  enableOwnerBarber: (branchId) =>
-    set((s) => {
-      const existing = s.staff.find((member) => member.userId === s.currentUser.id && member.role === 'BARBER');
-      const barberId = existing?.id ?? `st-owner-${s.currentUser.id}`;
+  addDailyExpense: (input) => {
+    const state = get();
+    if (!canManageBranch(state.role, getStaffWorkspaceMember(state), input.branchId) ||
+      !state.branches.some((branch) => branch.id === input.branchId) ||
+      !Number.isFinite(input.amount) || input.amount <= 0) return false;
+    set({ dailyExpenses: [{ ...input, id: `expense-${Date.now()}` }, ...state.dailyExpenses] });
+    return true;
+  },
+  updatePettyCash: (branchId, date, { opening, closing }) =>
+    set((state) => {
+      if (state.role !== 'owner' || !state.branches.some((branch) => branch.id === branchId)) return state;
+      const key = `${branchId}:${date}`;
+      const openingPettyCash = opening === undefined
+        ? state.openingPettyCash
+        : { ...state.openingPettyCash, [key]: roundMoney(opening) };
+      if (closing === undefined) return { openingPettyCash };
+
+      const cash = summarizePettyCash(branchId, date, state.bookings, state.dailyExpenses,
+        openingPettyCash, state.closingPettyCashAdjustments);
       return {
-        loggedInBarberId: barberId,
-        role: 'barber',
-        staff: existing
-          ? s.staff.map((member) => member.id === barberId ? { ...member, assignedBranchId: branchId } : member)
-          : [{
-              id: barberId,
-              userId: s.currentUser.id,
-              name: s.currentUser.name,
-              phone: s.currentUser.phone,
-              role: 'BARBER',
-              specialty: '',
-              hasSmartphone: true,
-              inviteStatus: 'ACCEPTED',
-              assignedBranchId: branchId,
-              isFavorite: false,
-              commissionType: 'PERCENT',
-              commissionValue: 0,
-            }, ...s.staff],
+        openingPettyCash,
+        closingPettyCashAdjustments: {
+          ...state.closingPettyCashAdjustments,
+          [key]: roundMoney(closing - cash.opening - cash.cashIncome + cash.expenseTotal),
+        },
       };
     }),
+  ensureOwnerStaff: () => {
+    const { currentUser, staff } = get();
+    if (currentUser.accountRole !== 'OWNER' || staff.some((member) => member.userId === currentUser.id)) return;
+    set({ staff: [{
+      id: `st-owner-${currentUser.id}`,
+      userId: currentUser.id,
+      name: currentUser.name,
+      phone: currentUser.phone,
+      avatarUrl: currentUser.avatarUrl,
+      role: 'BARBER',
+      specialty: '',
+      hasSmartphone: true,
+      inviteStatus: 'ACCEPTED',
+      assignedBranchId: null,
+      isFavorite: false,
+      commissionType: 'DAILY',
+      commissionValue: 0,
+    }, ...staff] });
+  },
+  enableOwnerBarber: (branchId) => {
+    get().ensureOwnerStaff();
+    const member = get().staff.find((item) => item.userId === get().currentUser.id);
+    if (member && get().assignStaffBranch(member.id, branchId)) get().openMyBarberQueue(member.id);
+  },
+  openMyBarberQueue: (staffId) => {
+    const { staff, currentUser } = get();
+    const member = staff.find((item) => item.id === staffId && item.inviteStatus === 'ACCEPTED' &&
+      (item.userId === currentUser.id || (normalizeDigits(item.phone).length >= 9 && normalizeDigits(item.phone) === normalizeDigits(currentUser.phone))));
+    if (member && canTakeBookings(member) && member.assignedBranchId) set({ loggedInBarberId: member.id, role: 'barber' });
+  },
+  settleStaffDay: (staffId, date, includeBonus) => {
+    const state = get();
+    const member = state.staff.find((item) => item.id === staffId);
+    const today = getLocalTodayIso();
+    if (state.role !== 'owner' || !member || date > today) return null;
+    const tiers = useBonusSettingsStore.getState().tiersByOwner[state.currentUser.id] ?? defaultBonusTiers;
+    const day = summarizeStaffDay(member, date, state.bookings, state.barberPayouts, tiers, today);
+    const amount = amountDue(day, includeBonus);
+    const branchId = day.branchIds[0];
+    const alreadyCovered = day.base > 0 && day.paid >= day.base && !includeBonus;
+    if (day.paidOff || !branchId || day.pending || (!amount && !alreadyCovered)) return null;
+    state.recordBarberPayout({
+      barberId: staffId, branchId, date, amount, type: 'DAILY',
+      settlement: {
+        base: day.base,
+        bonus: includeBonus || day.hasSettlement ? day.bonus : 0,
+        bonusRate: includeBonus || day.hasSettlement ? day.bonusRate : 0,
+        income: day.income,
+        completed: day.completed,
+        rule: day.rule,
+      },
+    });
+    return amount;
+  },
 
   removeStaffMember: (staffId) =>
     set((s) => ({
@@ -2557,12 +2674,30 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       };
     }),
 
-  assignStaffBranch: (staffId, branchId) =>
-    set((s) => ({
-      staff: s.staff.map((st) =>
-        st.id === staffId ? { ...st, assignedBranchId: branchId } : st,
-      ),
-    })),
+  assignStaffBranch: (staffId, branchId) => {
+    const state = get();
+    const member = state.staff.find((item) => item.id === staffId);
+    if (!member || (branchId && !state.branches.some((branch) => branch.id === branchId))) return false;
+    if (member.assignedBranchId === branchId) return true;
+    const bookings = planStaffTransfer(member, branchId, state.bookings, state.staff, state.masterServices, getLocalTodayIso());
+    if (!bookings) return false;
+    set({ bookings, staff: state.staff.map((item) => item.id === staffId ? { ...item, assignedBranchId: branchId } : item) });
+    return true;
+  },
+  setStaffServices: (staffId, serviceIds) => {
+    const state = get();
+    const member = state.staff.find((item) => item.id === staffId);
+    if (!member) return false;
+    const updated = { ...member, assignedServiceIds: serviceIds };
+    const today = getLocalTodayIso();
+    const hasIncompatibleBooking = state.bookings.some((booking) =>
+      (booking.barberId === staffId || booking.suggestedBarberId === staffId) &&
+      SCHEDULE_ACTIVE_STATUSES.has(booking.status) && getBookingIsoDate(booking) >= today &&
+      !coversBooking(updated, booking, state.masterServices));
+    if (hasIncompatibleBooking) return false;
+    set({ staff: state.staff.map((item) => item.id === staffId ? updated : item) });
+    return true;
+  },
 
   seatBooking: (bookingId) => {
     let customerName = '';
@@ -2570,7 +2705,7 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       bookings: s.bookings.map((b) => {
         if (b.id !== bookingId) return b;
         // Strict rule: cannot start/seat an unapproved request
-        if (b.status !== 'APPROVED') return b;
+        if (b.status !== 'APPROVED' || !canAssignStaffBooking(s.role, getStaffWorkspaceMember(s), b.branchId, b.barberId)) return b;
         customerName = b.customerName;
         return { ...b, status: 'IN_CHAIR', noShowFlagged: false };
       }),
@@ -2583,7 +2718,7 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
     let flagged = false;
     set((s) => ({
       bookings: s.bookings.map((b) => {
-        if (b.id !== bookingId) return b;
+        if (b.id !== bookingId || !canAssignStaffBooking(s.role, getStaffWorkspaceMember(s), b.branchId, b.barberId)) return b;
         customerName = b.customerName;
         flagged = !b.noShowFlagged;
         return { ...b, noShowFlagged: flagged };
@@ -2594,21 +2729,24 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
 
   confirmEndOfDayNoShows: (branchId) => {
     let confirmedCount = 0;
-    set((s) => ({
-      bookings: s.bookings.map((b) => {
+    set((s) => {
+      const member = getStaffWorkspaceMember(s);
+      return { bookings: s.bookings.map((b) => {
         const matchBranch = !branchId || branchId === 'ALL' || b.branchId === branchId;
-        if (matchBranch && b.status === 'APPROVED' && b.noShowFlagged) {
+        if (matchBranch && b.status === 'APPROVED' && b.noShowFlagged &&
+          canAssignStaffBooking(s.role, member, b.branchId, b.barberId)) {
           confirmedCount += 1;
           return { ...b, status: 'NO_SHOW', noShowFlagged: false };
         }
         return b;
-      }),
-    }));
+      }) };
+    });
     return confirmedCount;
   },
 
   addWalkInBooking: ({ branchId, barberId, serviceId, serviceIds, customerName }) => {
     const s = get();
+    if (!canAssignStaffBooking(s.role, getStaffWorkspaceMember(s), branchId, barberId)) return '';
     const name = customerName.trim() || 'Walk-In Guest';
     const pickedIds =
       serviceIds && serviceIds.length > 0
@@ -2629,6 +2767,9 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
         : 30;
     const br = s.branches.find((x) => x.id === branchId);
     const bar = s.staff.find((x) => x.id === barberId);
+    if (!br || !bar || bar.assignedBranchId !== branchId || !canTakeBookings(bar) ||
+      pickedServices.some((service) => !br.assignedServiceIds.includes(service.id)) ||
+      pickedServices.some((service) => bar.assignedServiceIds && !bar.assignedServiceIds.includes(service.id))) return '';
 
     const newBooking: SalonBooking = {
       id: `bk-${Date.now()}`,
@@ -2639,6 +2780,7 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       isoDate: getLocalTodayIso(),
       dateLabel: 'Today',
       timeSlot: 'Walk-In',
+      serviceIds: pickedServices.length ? pickedServices.map((service) => service.id) : undefined,
       serviceNames:
         pickedServices.length > 0
           ? pickedServices.map((x) => x.name)
@@ -2674,6 +2816,10 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
     { customerName, barberId, serviceId, serviceIds, timeSlot },
   ) =>
     set((s) => {
+      const booking = s.bookings.find((item) => item.id === bookingId);
+      const member = getStaffWorkspaceMember(s);
+      if (!booking || !canAssignStaffBooking(s.role, member, booking.branchId, booking.barberId) ||
+        !canAssignStaffBooking(s.role, member, booking.branchId, barberId || booking.barberId)) return s;
       const pickedIds =
         serviceIds && serviceIds.length > 0
           ? serviceIds
@@ -2691,6 +2837,7 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
                 customerName: customerName.trim() || b.customerName,
                 barberId: barberId || b.barberId,
                 timeSlot: timeSlot?.trim() || b.timeSlot,
+                serviceIds: pickedServices.length ? pickedServices.map((service) => service.id) : b.serviceIds,
                 serviceNames:
                   pickedServices.length > 0
                     ? pickedServices.map((x) => x.name)
@@ -2710,15 +2857,18 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
     }),
 
   removeQueueBooking: (bookingId) =>
-    set((s) => ({
-      bookings: s.bookings.filter((b) => b.id !== bookingId),
-    })),
+    set((s) => {
+      const booking = s.bookings.find((item) => item.id === bookingId);
+      if (!booking || !canAssignStaffBooking(s.role, getStaffWorkspaceMember(s), booking.branchId, booking.barberId)) return s;
+      return { bookings: s.bookings.filter((b) => b.id !== bookingId) };
+    }),
 
   completeBookingWork: ({ bookingId, amount, paymentMethod }) =>
     set((s) => {
       const target = s.bookings.find((b) => b.id === bookingId);
       // Strict rule: booking MUST be approved (or seated) before it can be completed
-      if (!target || (target.status !== 'APPROVED' && target.status !== 'IN_CHAIR')) {
+      if (!target || (target.status !== 'APPROVED' && target.status !== 'IN_CHAIR') ||
+        !canAssignStaffBooking(s.role, getStaffWorkspaceMember(s), target.branchId, target.barberId)) {
         return {};
       }
       const br = s.branches.find((b) => b.id === target.branchId);

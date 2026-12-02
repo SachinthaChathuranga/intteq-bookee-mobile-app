@@ -107,19 +107,24 @@ export function checkBarberIntervalFit(options: {
   } = options;
 
   const endMinutes = startMinutes + Math.max(15, durationMinutes);
+  const today = getLocalTodayIso();
   const barberBookings = bookings
     .filter(
       (b) =>
         b.id !== ignoreBookingId &&
         b.branchId === branchId &&
-        b.barberId === barberId &&
-        b.dateKey === 'TODAY' &&
+        (b.barberId === barberId || (b.status === 'SUGGESTED' && b.suggestedBarberId === barberId)) &&
+        (b.isoDate ? b.isoDate === today : b.dateKey === 'TODAY') &&
         SCHEDULE_ACTIVE_STATUSES.has(b.status),
     )
-    .map((b) => {
-      const bStart = parseTimeSlotToMinutes(b.timeSlot);
-      const bEnd = bStart + Math.max(15, b.duration || 30);
-      return { booking: b, bStart, bEnd };
+    .flatMap((b) => {
+      const slots: string[] = [];
+      if (b.barberId === barberId) slots.push(b.timeSlot);
+      if (b.status === 'SUGGESTED' && b.suggestedBarberId === barberId && b.suggestedTimeSlot) slots.push(b.suggestedTimeSlot);
+      return [...new Set(slots)].map((slot) => {
+        const bStart = parseTimeSlotToMinutes(slot);
+        return { booking: b, bStart, bEnd: bStart + Math.max(15, b.duration || 30) };
+      });
     })
     .sort((a, b) => a.bStart - b.bStart);
 
@@ -208,7 +213,7 @@ export function evaluateTodayCustomerSlots(options: {
   const allSlots = generateDaySlotMinutes(9 * 60, 21 * 60, 30);
   const eligibleBarbers =
     barberId === 'ANY'
-      ? barbers.filter((b) => b.role === 'BARBER' && b.assignedBranchId === branchId)
+      ? barbers.filter((b) => (b.role === 'BARBER' || b.canPerformServices) && b.assignedBranchId === branchId)
       : barbers.filter((b) => b.id === barberId);
 
   const effectiveDuration = Math.max(15, durationMinutes || 30);

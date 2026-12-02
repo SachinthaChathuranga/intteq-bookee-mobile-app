@@ -66,6 +66,7 @@ export const palette = {
   // Light Slate surfaces
   porcelain0: '#FFFFFF',
   porcelain50: '#F8FAFC',
+  porcelain75: '#F3F6FA',
   porcelain100: '#F1F5F9',
   porcelain150: '#E9EEF5',
   porcelain200: '#E2E8F0',
@@ -129,6 +130,11 @@ export const palette = {
 
   // Alpha tints & overlays
   inkAlpha0: 'rgba(2, 6, 23, 0)',
+  slateAlpha05: 'rgba(15, 23, 42, 0.05)',
+  slateAlpha09: 'rgba(15, 23, 42, 0.09)',
+  slateAlpha12: 'rgba(30, 41, 82, 0.12)',
+  blackAlpha20: 'rgba(0, 0, 0, 0.20)',
+  blackAlpha32: 'rgba(0, 0, 0, 0.32)',
   porcelainAlpha0: 'rgba(248, 250, 252, 0)',
   inkAlpha20: 'rgba(2, 6, 23, 0.20)',
   inkAlpha45: 'rgba(2, 6, 23, 0.50)',
@@ -139,6 +145,7 @@ export const palette = {
   whiteAlpha08: 'rgba(255, 255, 255, 0.10)',
   whiteAlpha14: 'rgba(255, 255, 255, 0.15)',
   whiteAlpha22: 'rgba(255, 255, 255, 0.22)',
+  whiteAlpha42: 'rgba(255, 255, 255, 0.42)',
   whiteAlpha72: 'rgba(255, 255, 255, 0.72)',
   whiteAlpha86: 'rgba(255, 255, 255, 0.90)',
   azureAlpha10: 'rgba(37, 99, 235, 0.10)',

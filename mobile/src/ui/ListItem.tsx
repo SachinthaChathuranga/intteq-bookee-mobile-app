@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import type { ReactNode } from 'react';
 import {
   Pressable,
@@ -58,7 +59,7 @@ export function ListItem({
       </View>
       {trailNode ? <View style={styles.trailing}>{trailNode}</View> : null}
       {hasChevron ? (
-        <Text style={[styles.chevron, { color: colors.textMuted }]}>›</Text>
+        <Ionicons name="chevron-forward" size={18} color={colors.textMuted} style={styles.chevron} />
       ) : null}
     </View>
   );
@@ -71,8 +72,7 @@ export function ListItem({
         style={({ pressed }) => [
           styles.pressable,
           {
-            backgroundColor: pressed ? colors.surface : 'transparent',
-            opacity: pressed ? 0.75 : 1,
+            backgroundColor: pressed ? colors.surfaceMuted : 'transparent',
           },
         ]}
       >
@@ -86,7 +86,7 @@ export function ListItem({
 
 const styles = StyleSheet.create({
   pressable: {
-    borderRadius: 8,
+    borderRadius: 12,
   },
   inner: {
     minHeight: 52,
@@ -109,8 +109,6 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
   },
   chevron: {
-    fontSize: 22,
-    fontWeight: '600',
     marginLeft: spacing.xs,
   },
 });

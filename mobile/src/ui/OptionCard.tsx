@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { AppText } from '../components/AppText';
 import { useTheme } from '../theme/ThemeProvider';
 import { lightImpact } from './haptics';
-import { radius, spacing } from './tokens';
+import { getTintedShadow, radius, spacing } from './tokens';
 
 export interface OptionCardProps {
   icon?: ReactNode;
@@ -49,8 +49,10 @@ export function OptionCard({
           backgroundColor: selected ? colors.primaryLight : colors.surface,
           borderColor: selected ? colors.primary : colors.border,
           borderWidth: selected ? 1.5 : 1,
-          opacity: pressed ? 0.88 : 1,
+          opacity: pressed ? 0.92 : 1,
+          transform: [{ scale: pressed ? 0.985 : 1 }],
         },
+        selected && getTintedShadow(colors.primary, 'sm'),
       ]}
     >
       {resolvedLeft ? (
@@ -83,9 +85,9 @@ export function OptionCard({
             lightImpact();
             onActionPress?.();
           }}
-          style={[styles.actionPill, { backgroundColor: colors.inputBackground }]}
+          style={[styles.actionPill, { backgroundColor: colors.primaryLight, borderColor: colors.primaryBorder }]}
         >
-          <AppText variant="label" style={{ color: colors.text }}>
+          <AppText variant="label" style={{ color: colors.primary }}>
             {actionText}
           </AppText>
         </Pressable>
@@ -102,7 +104,7 @@ const styles = StyleSheet.create({
   container: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: spacing.md,
+    padding: spacing.md + 2,
     borderRadius: radius.lg,
     gap: spacing.md,
   },
@@ -118,6 +120,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: 6,
     borderRadius: radius.full,
+    borderWidth: 1,
   },
   checkCircle: {
     width: 24,

@@ -98,7 +98,7 @@ const styles = StyleSheet.create({
   container: {
     flexDirection: 'row',
     padding: 4,
-    borderRadius: radius.md,
+    borderRadius: radius.lg,
     borderWidth: 1,
     gap: 4,
   },
@@ -110,12 +110,14 @@ const styles = StyleSheet.create({
     gap: 6,
     paddingVertical: spacing.sm + 2,
     paddingHorizontal: spacing.sm,
-    borderRadius: radius.sm,
+    borderRadius: radius.md,
   },
   activeTab: {
     borderWidth: StyleSheet.hairlineWidth,
   },
   countPill: {
+    minWidth: 20,
+    alignItems: 'center',
     paddingHorizontal: 6,
     paddingVertical: 1,
     borderRadius: radius.full,

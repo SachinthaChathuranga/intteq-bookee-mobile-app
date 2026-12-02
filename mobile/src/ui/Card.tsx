@@ -8,7 +8,7 @@ import {
 import { useTheme } from '../theme/ThemeProvider';
 import { lightImpact } from './haptics';
 import { PressableScale } from './motion';
-import { getShadow, radius, spacing } from './tokens';
+import { getShadow, getTintedShadow, radius, spacing } from './tokens';
 
 export type CardVariant = 'elevated' | 'outlined' | 'subtle' | 'selected' | 'ink';
 
@@ -29,7 +29,7 @@ export function Card({
   disabled = false,
   style,
 }: CardProps) {
-  const { colors, gradients, scheme } = useTheme();
+  const { colors, gradients } = useTheme();
 
   const padValue =
     padding === 'none' ? 0 : typeof padding === 'number' ? padding : spacing[padding];
@@ -43,33 +43,30 @@ export function Card({
   };
 
   const borderMap: Record<CardVariant, string> = {
-    elevated: scheme === 'dark' ? colors.border : 'transparent',
+    elevated: colors.border,
     outlined: colors.border,
-    subtle: 'transparent',
+    subtle: colors.transparent,
     selected: colors.primary,
     ink: colors.inkBorder,
   };
-
-  const borderWidth =
-    variant === 'subtle'
-      ? 0
-      : variant === 'selected'
-        ? 1.5
-        : variant === 'elevated' && scheme === 'light'
-          ? StyleSheet.hairlineWidth
-          : 1;
 
   const cardStyle: StyleProp<ViewStyle> = [
     styles.base,
     {
       backgroundColor: bgMap[variant],
-      borderColor: variant === 'elevated' && scheme === 'light' ? colors.divider : borderMap[variant],
-      borderWidth,
+      borderColor: borderMap[variant],
+      borderWidth: variant === 'subtle' ? 0 : variant === 'selected' ? 1.5 : 1,
       padding: padValue,
     },
-    variant === 'ink' && { experimental_backgroundImage: gradients.ink },
-    variant === 'elevated' ? getShadow(colors, 'sm') : undefined,
-    variant === 'ink' ? getShadow(colors, 'md') : undefined,
+    variant === 'elevated' && [
+      { experimental_backgroundImage: gradients.card },
+      getShadow(colors, 'sm'),
+    ],
+    variant === 'selected' && getTintedShadow(colors.primary, 'sm'),
+    variant === 'ink' && [
+      { experimental_backgroundImage: gradients.ink },
+      getShadow(colors, 'md'),
+    ],
     disabled && { opacity: 0.55 },
     style,
   ];

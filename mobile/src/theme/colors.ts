@@ -71,7 +71,10 @@ export interface ThemeColors {
   disabled: string;
   overlay: string;
   star: string;
-  shadow: string;
+  transparent: string;
+  shadowContact: string;
+  shadowAmbient: string;
+  highlightBorder: string;
 }
 
 /** CSS gradient strings for the native `experimental_backgroundImage` style prop. */
@@ -86,6 +89,8 @@ export interface ThemeGradients {
   fadeToBackground: string;
   /** Ink + Deep Blue KPI hero panel (`from-slate-900 to-blue-950`). */
   ink: string;
+  /** Subtle surface finish for raised cards. */
+  card: string;
   /** Brand Blue panel (`from-blue-600 to-blue-700`). */
   brand: string;
   /** Favorites Rose-to-Pink banner (`from-rose-500 to-pink-600`). */
@@ -105,12 +110,12 @@ export const lightColors: ThemeColors = {
   accent: palette.brass500,
   accentLight: palette.brass50,
 
-  background: palette.porcelain50,
+  background: palette.porcelain75,
   surface: palette.porcelain0,
   elevatedSurface: palette.porcelain0,
   card: palette.porcelain0,
   surfaceMuted: palette.porcelain100,
-  inputBackground: palette.porcelain50,
+  inputBackground: palette.porcelain0,
   tabBar: palette.porcelain0,
   navigationBackground: palette.porcelain0,
 
@@ -130,7 +135,7 @@ export const lightColors: ThemeColors = {
   text: palette.ink900,
   textSecondary: palette.ink600,
   textMuted: palette.ink500,
-  placeholder: palette.ink400,
+  placeholder: palette.ink500,
 
   border: palette.porcelain200,
   divider: palette.porcelain100,
@@ -155,12 +160,15 @@ export const lightColors: ThemeColors = {
   disabled: palette.porcelain200,
   overlay: palette.inkAlpha45,
   star: palette.brass400,
-  shadow: palette.ink900,
+  transparent: palette.transparent,
+  shadowContact: palette.slateAlpha05,
+  shadowAmbient: palette.slateAlpha12,
+  highlightBorder: palette.whiteAlpha22,
 };
 
 export const darkColors: ThemeColors = {
   primary: palette.blue400,
-  onPrimary: palette.white,
+  onPrimary: palette.ink950,
   primaryPressed: palette.blue500,
   primaryLight: palette.azureAlpha16,
   primaryBorder: palette.azureAlpha30,
@@ -172,7 +180,7 @@ export const darkColors: ThemeColors = {
   background: palette.ink950,
   surface: palette.ink900,
   elevatedSurface: palette.ink800,
-  card: palette.ink900,
+  card: palette.ink850,
   surfaceMuted: palette.ink800,
   inputBackground: palette.ink850,
   tabBar: palette.ink900,
@@ -194,10 +202,10 @@ export const darkColors: ThemeColors = {
   text: palette.ink100,
   textSecondary: palette.ink300,
   textMuted: palette.ink400,
-  placeholder: palette.ink500,
+  placeholder: palette.ink400,
 
-  border: palette.whiteAlpha08,
-  divider: palette.whiteAlpha05,
+  border: palette.ink800,
+  divider: palette.ink850,
 
   success: palette.emerald400,
   successLight: palette.emeraldAlpha16,
@@ -219,7 +227,10 @@ export const darkColors: ThemeColors = {
   disabled: palette.ink700,
   overlay: palette.inkAlpha72,
   star: palette.brass300,
-  shadow: palette.black,
+  transparent: palette.transparent,
+  shadowContact: palette.blackAlpha20,
+  shadowAmbient: palette.blackAlpha32,
+  highlightBorder: palette.whiteAlpha22,
 };
 
 const scrims = {
@@ -230,18 +241,20 @@ const scrims = {
 
 export const lightGradients: ThemeGradients = {
   ...scrims,
-  fadeToBackground: `linear-gradient(180deg, ${palette.porcelainAlpha0} 0%, ${palette.porcelain50} 100%)`,
-  ink: `linear-gradient(135deg, ${palette.ink900} 0%, ${palette.blue950} 100%)`,
-  brand: `linear-gradient(135deg, ${palette.blue600} 0%, ${palette.blue700} 100%)`,
-  favorites: `linear-gradient(90deg, ${palette.rose500} 0%, ${palette.pink600} 100%)`,
-  shimmer: `linear-gradient(90deg, ${palette.porcelainAlpha0} 0%, ${palette.whiteAlpha72} 50%, ${palette.porcelainAlpha0} 100%)`,
+  fadeToBackground: `linear-gradient(180deg, ${palette.porcelainAlpha0} 0%, ${palette.porcelain75} 100%)`,
+  ink: `linear-gradient(155deg, ${palette.blue900} 0%, ${palette.blue950} 40%, ${palette.ink900} 100%)`,
+  card: `linear-gradient(175deg, ${palette.porcelain0} 44%, ${palette.porcelain50} 100%)`,
+  brand: `linear-gradient(175deg, ${palette.blue600} 15%, ${palette.blue700} 100%)`,
+  favorites: `linear-gradient(90deg, ${palette.blue600} 0%, ${palette.blue700} 100%)`,
+  shimmer: `linear-gradient(90deg, ${palette.transparent} 0%, ${palette.whiteAlpha42} 50%, ${palette.transparent} 100%)`,
 };
 
 export const darkGradients: ThemeGradients = {
   ...scrims,
   fadeToBackground: `linear-gradient(180deg, ${palette.inkAlpha0} 0%, ${palette.ink950} 100%)`,
-  ink: `linear-gradient(135deg, ${palette.ink800} 0%, ${palette.blue950} 100%)`,
-  brand: `linear-gradient(135deg, ${palette.blue500} 0%, ${palette.blue800} 100%)`,
-  favorites: `linear-gradient(90deg, ${palette.rose600} 0%, ${palette.pink800} 100%)`,
-  shimmer: `linear-gradient(90deg, ${palette.inkAlpha0} 0%, ${palette.whiteAlpha08} 50%, ${palette.inkAlpha0} 100%)`,
+  ink: `linear-gradient(155deg, ${palette.blue900} 0%, ${palette.blue950} 40%, ${palette.ink900} 100%)`,
+  card: `linear-gradient(175deg, ${palette.ink850} 44%, ${palette.ink900} 100%)`,
+  brand: `linear-gradient(175deg, ${palette.blue400} 15%, ${palette.blue500} 100%)`,
+  favorites: `linear-gradient(90deg, ${palette.blue600} 0%, ${palette.blue800} 100%)`,
+  shimmer: `linear-gradient(90deg, ${palette.transparent} 0%, ${palette.whiteAlpha14} 50%, ${palette.transparent} 100%)`,
 };

@@ -25,8 +25,8 @@ export function formatIsoDateShort(iso: string): string {
 }
 
 export function getBookingIsoDate(booking: SalonBooking): string {
-  if (booking.dateKey === 'TODAY') return getLocalTodayIso();
   if (booking.isoDate) return booking.isoDate;
+  if (booking.dateKey === 'TODAY') return getLocalTodayIso();
   if (booking.dateKey === 'YESTERDAY') return '2026-11-22';
   if (booking.dateKey === 'WEEK') return '2026-11-19';
   return '2026-11-12';

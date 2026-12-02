@@ -46,6 +46,15 @@ export function Badge({
     info: colors.info,
   };
 
+  const borderMap: Record<BadgeTone, string> = {
+    primary: colors.primaryBorder,
+    neutral: colors.border,
+    success: colors.successBorder,
+    warning: colors.warningBorder,
+    danger: colors.dangerBorder,
+    info: colors.infoBorder,
+  };
+
   const fg = fgMap[resolvedTone];
 
   return (
@@ -53,7 +62,7 @@ export function Badge({
       style={[
         styles.badge,
         size === 'sm' ? styles.sm : styles.md,
-        { backgroundColor: bgMap[resolvedTone] },
+        { backgroundColor: bgMap[resolvedTone], borderColor: borderMap[resolvedTone] },
         style,
       ]}
     >
@@ -83,6 +92,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     alignSelf: 'flex-start',
     borderRadius: radius.full,
+    borderWidth: StyleSheet.hairlineWidth,
     gap: 5,
   },
   sm: {

@@ -1,5 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { AppState, Pressable, StyleSheet, View } from 'react-native';
+import { useEffect } from 'react';
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import type { InteractiveStackParams } from '../../navigation/InteractiveNavigator';
+import { canReviewRequest, getStaffWorkspaceMember } from '../../features/salon/staffScheduling';
+import { getBookingIsoDate } from '../../utils/reportDates';
+import { getLocalTodayIso } from '../../utils/bookingSlots';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppText } from '../../components/AppText';
 import { appConfig } from '../../config/app';
@@ -7,14 +14,45 @@ import { SUPPORTED_LANGUAGES, useT } from '../../i18n';
 import { normalizeDigits, useMockAppStore, type AppRole } from '../../store/mockAppStore';
 import { useSettingsStore } from '../../store/settingsStore';
 import { useTheme } from '../../theme/ThemeProvider';
-import { haptics, radius, spacing } from '../../ui';
+import { getTintedShadow, haptics, radius, spacing } from '../../ui';
 import { AuthFlowView } from './AuthFlowView';
 import { CustomerModeView } from './CustomerModeView';
 import { StaffWorkspacesView } from './StaffWorkspacesView';
 
 export function InteractiveAppShell() {
+  const navigation = useNavigation<NativeStackNavigationProp<InteractiveStackParams>>();
+  useEffect(() => {
+    let pendingId: string | undefined;
+    const openRequest = () => {
+      if (!pendingId || AppState.currentState !== 'active') return;
+      const state = useMockAppStore.getState();
+      const booking = state.bookings.find((item) => item.id === pendingId && item.status === 'PENDING');
+      pendingId = undefined;
+      if (state.authStage === 'signedIn' && booking &&
+        canReviewRequest(booking, state.role, getStaffWorkspaceMember(state))) {
+        navigation.navigate('Requests', { branchId: booking.branchId });
+      }
+    };
+    const unsubscribe = useMockAppStore.subscribe((next, previous) => {
+      if (next.bookings === previous.bookings || next.authStage !== 'signedIn') return;
+      const today = getLocalTodayIso();
+      const member = getStaffWorkspaceMember(next);
+      const booking = next.bookings.find((item) => item.status === 'PENDING' && getBookingIsoDate(item) === today &&
+        canReviewRequest(item, next.role, member) &&
+        previous.bookings.find((old) => old.id === item.id)?.status !== 'PENDING');
+      if (!booking) return;
+      pendingId = booking.id;
+      openRequest();
+    });
+    const subscription = AppState.addEventListener('change', openRequest);
+    return () => {
+      unsubscribe();
+      subscription.remove();
+    };
+  }, [navigation]);
+
   const t = useT();
-  const { colors, scheme, setPreference } = useTheme();
+  const { colors, gradients, scheme, setPreference } = useTheme();
   const insets = useSafeAreaInsets();
 
   const authStage = useMockAppStore((s) => s.authStage);
@@ -25,8 +63,7 @@ export function InteractiveAppShell() {
   const signOutToAuth = useMockAppStore((s) => s.signOutToAuth);
   const branches = useMockAppStore((s) => s.branches);
   const staff = useMockAppStore((s) => s.staff);
-  const receptionistBranchId = useMockAppStore((s) => s.receptionistBranchId);
-  const loggedInBarberId = useMockAppStore((s) => s.loggedInBarberId);
+  const activeStaff = useMockAppStore(getStaffWorkspaceMember);
 
   const language = useSettingsStore((s) => s.language) ?? 'en';
   const setLanguage = useSettingsStore((s) => s.setLanguage);
@@ -70,10 +107,7 @@ export function InteractiveAppShell() {
           : 'receptionist'
         : null;
 
-  const recBranch =
-    branches.find((b) => b.id === receptionistBranchId) ?? branches[0]!;
-  const barber = staff.find((s) => s.id === loggedInBarberId);
-  const barberBranch = branches.find((b) => b.id === barber?.assignedBranchId);
+  const staffBranch = branches.find((b) => b.id === activeStaff?.assignedBranchId);
 
   let headerTitle: string = appConfig.name;
   let headerBadge: string = t('ui.role.customer');
@@ -88,13 +122,11 @@ export function InteractiveAppShell() {
   } else if (role === 'receptionist') {
     headerTitle = t('ui.header.receptionTitle');
     headerBadge = t('ui.role.receptionist');
-    headerSubtitle = recBranch.name;
+    headerSubtitle = staffBranch?.name ?? t('ui.header.unassigned');
   } else if (role === 'barber') {
-    headerTitle = barber ? barber.name : currentUser.name;
+    headerTitle = activeStaff?.name ?? currentUser.name;
     headerBadge = t('ui.role.barber');
-    headerSubtitle = barberBranch
-      ? barberBranch.name
-      : t('ui.header.unassigned');
+    headerSubtitle = staffBranch?.name ?? t('ui.header.unassigned');
   }
 
   // In Owner mode, only show this top identity header on the Dashboard tab
@@ -126,7 +158,11 @@ export function InteractiveAppShell() {
         >
           <View style={[styles.headerLeft, styles.flex]}>
             <View
-              style={[styles.brandMark, { backgroundColor: colors.primary }]}
+              style={[
+                styles.brandMark,
+                getTintedShadow(colors.primary, 'sm'),
+                { backgroundColor: colors.primary, experimental_backgroundImage: gradients.brand },
+              ]}
             >
               <AppText
                 variant="heading3"
