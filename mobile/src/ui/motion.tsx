@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   Pressable,
   StyleSheet,
@@ -23,6 +23,7 @@ import Animated, {
   interpolate,
   useAnimatedScrollHandler,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
   withDelay,
   withRepeat,
@@ -186,24 +187,78 @@ export function PressableScale({
 /* Ambient / status motion                                                    */
 /* -------------------------------------------------------------------------- */
 
+/** Sweeps a decorative highlight across a surface that clips its children. */
+export function ShimmerOverlay({ gradient, enabled = true, duration = 1450, pause = 0 }: {
+  gradient: string;
+  enabled?: boolean;
+  duration?: number;
+  pause?: number;
+}) {
+  const [width, setWidth] = useState(0);
+  const progress = useSharedValue(0);
+  const reduceMotion = useReducedMotion();
+  const visible = enabled && !reduceMotion;
+  const running = visible && width > 0;
+  const bandWidth = width * 0.65;
+
+  useEffect(() => {
+    if (!running) return;
+    progress.value = 0;
+    const sweep = withTiming(1, { duration, easing: Easing.linear });
+    progress.value = withRepeat(pause > 0
+      ? withSequence(sweep, withDelay(pause, withTiming(0, { duration: 0 })))
+      : sweep, -1);
+    return () => cancelAnimation(progress);
+  }, [duration, pause, progress, running]);
+
+  const highlightStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: (width + bandWidth) * progress.value - bandWidth }],
+  }));
+
+  if (!visible) return null;
+  return (
+    <View
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
+      style={StyleSheet.absoluteFill}
+    >
+      {running && (
+        <Animated.View
+          style={[
+            { position: 'absolute', top: 0, bottom: 0, left: 0, width: bandWidth, experimental_backgroundImage: gradient },
+            highlightStyle,
+          ]}
+        />
+      )}
+    </View>
+  );
+}
+
 export interface PulseDotProps {
   color: string;
   size?: number;
+  enabled?: boolean;
   style?: StyleProp<ViewStyle>;
 }
 
 /** Live indicator: a solid dot with an expanding, fading halo. */
-export function PulseDot({ color, size = 8, style }: PulseDotProps) {
+export function PulseDot({ color, size = 8, enabled = true, style }: PulseDotProps) {
   const progress = useSharedValue(0);
+  const reduceMotion = useReducedMotion();
+  const animate = enabled && !reduceMotion;
 
   useEffect(() => {
+    if (!animate) return;
+    progress.value = 0;
     progress.value = withRepeat(
       withTiming(1, { duration: 1600, easing: Easing.out(Easing.quad) }),
       -1,
       false,
     );
     return () => cancelAnimation(progress);
-  }, [progress]);
+  }, [animate, progress]);
 
   const haloStyle = useAnimatedStyle(() => ({
     opacity: interpolate(progress.value, [0, 1], [0.55, 0]),
@@ -211,14 +266,16 @@ export function PulseDot({ color, size = 8, style }: PulseDotProps) {
   }));
 
   return (
-    <View style={[{ width: size, height: size }, style]}>
-      <Animated.View
-        style={[
-          StyleSheet.absoluteFill,
-          { borderRadius: size / 2, backgroundColor: color },
-          haloStyle,
-        ]}
-      />
+    <View pointerEvents="none" accessible={false} style={[{ width: size, height: size }, style]}>
+      {animate && (
+        <Animated.View
+          style={[
+            StyleSheet.absoluteFill,
+            { borderRadius: size / 2, backgroundColor: color },
+            haloStyle,
+          ]}
+        />
+      )}
       <View style={[StyleSheet.absoluteFill, { borderRadius: size / 2, backgroundColor: color }]} />
     </View>
   );

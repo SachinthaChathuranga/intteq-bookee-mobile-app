@@ -37,6 +37,7 @@ import {
   fetchCurrentGpsLocation,
   type GeoLocation,
 } from '../../utils/location';
+import { SalonLocationFields, useSalonLocations } from './SalonLocationFields';
 
 export function BrandedSplashScreen() {
   const t = useT();
@@ -172,14 +173,9 @@ export function AuthFlowView() {
   const [signupPhone, setSignupPhone] = useState('');
   const [signupLocation, setSignupLocation] = useState<GeoLocation | null>(null);
   const [signupSalonName, setSignupSalonName] = useState('');
-  const [signupSalonLocation, setSignupSalonLocation] =
-    useState<GeoLocation | null>(null);
-  const [mapPickerTarget, setMapPickerTarget] = useState<
-    'USER' | 'SALON' | null
-  >(null);
-  const [locatingTarget, setLocatingTarget] = useState<'USER' | 'SALON' | null>(
-    null,
-  );
+  const salon = useSalonLocations();
+  const [mapPickerOpen, setMapPickerOpen] = useState(false);
+  const [locating, setLocating] = useState(false);
 
   // OTP input
   const [otpCode, setOtpCode] = useState('123456');
@@ -189,17 +185,13 @@ export function AuthFlowView() {
   const [customGmail, setCustomGmail] = useState('');
   const [customGmailName, setCustomGmailName] = useState('');
 
-  const handleFetchGpsForSignup = async (target: 'USER' | 'SALON') => {
+  const handleFetchGpsForSignup = async () => {
     haptics.light();
-    setLocatingTarget(target);
+    setLocating(true);
     const res = await fetchCurrentGpsLocation();
-    setLocatingTarget(null);
+    setLocating(false);
     if (res.ok && res.location) {
-      if (target === 'USER') {
-        setSignupLocation(res.location);
-      } else {
-        setSignupSalonLocation(res.location);
-      }
+      setSignupLocation(res.location);
       showToast({
         title: t('ui.location.gpsUpdatedToast', { area: res.location.label }),
         tone: 'success',
@@ -258,12 +250,28 @@ export function AuthFlowView() {
       accentBg: colors.infoLight,
     },
     {
+      key: 'superAdmin',
+      label: t('ui.role.superAdmin'),
+      sub: 'Anjali Perera',
+      icon: 'shield-checkmark-outline',
+      accentColor: colors.primary,
+      accentBg: colors.primaryLight,
+    },
+    {
       key: 'receptionist',
       label: t('ui.role.receptionist'),
       sub: 'Samanthi De Silva',
       icon: 'desktop-outline',
       accentColor: colors.purple,
       accentBg: colors.purpleLight,
+    },
+    {
+      key: 'manager',
+      label: t('ui.role.manager'),
+      sub: registeredUsers.find((user) => user.id === 'usr-manager-1')?.name ?? '',
+      icon: 'briefcase-outline',
+      accentColor: colors.info,
+      accentBg: colors.infoLight,
     },
     {
       key: 'barber',
@@ -1394,8 +1402,8 @@ export function AuthFlowView() {
                     </View>
                     <View style={styles.locationBtnRow}>
                       <Pressable
-                        onPress={() => handleFetchGpsForSignup('USER')}
-                        disabled={locatingTarget === 'USER'}
+                        onPress={() => handleFetchGpsForSignup}
+                        disabled={locating}
                         style={[
                           styles.locationActionBtn,
                           {
@@ -1404,7 +1412,7 @@ export function AuthFlowView() {
                           },
                         ]}
                       >
-                        {locatingTarget === 'USER' ? (
+                        {locating ? (
                           <ActivityIndicator
                             size="small"
                             color={colors.primary}
@@ -1426,7 +1434,7 @@ export function AuthFlowView() {
                       <Pressable
                         onPress={() => {
                           haptics.light();
-                          setMapPickerTarget('USER');
+                          setMapPickerOpen(true);
                         }}
                         style={[
                           styles.locationActionBtn,
@@ -1509,126 +1517,8 @@ export function AuthFlowView() {
                   </View>
 
                   {/* Exact Salon Location Picker (Required for Salon Owner Registration) */}
-                  <View style={{ gap: 6 }}>
-                    <AppText
-                      variant="label"
-                      style={{ color: colors.textSecondary, fontSize: 11 }}
-                    >
-                      {t('ui.location.salonExactLocationLabel')}
-                    </AppText>
-                    <View
-                      style={[
-                        styles.locationBox,
-                        {
-                          backgroundColor: colors.inputBackground,
-                          borderColor: signupSalonLocation
-                            ? colors.primaryBorder
-                            : colors.border,
-                        },
-                      ]}
-                    >
-                      <View style={styles.locationTopRow}>
-                        <View
-                          style={[
-                            styles.inputLeadingIconBox,
-                            {
-                              backgroundColor: signupSalonLocation
-                                ? colors.primaryLight
-                                : colors.surface,
-                            },
-                          ]}
-                        >
-                          <Ionicons
-                            name="pin-outline"
-                            size={16}
-                            color={
-                              signupSalonLocation
-                                ? colors.primary
-                                : colors.textSecondary
-                            }
-                          />
-                        </View>
-                        <View style={styles.flex}>
-                          <AppText
-                            variant="bodyBold"
-                            style={{
-                              fontSize: 12,
-                              color: signupSalonLocation
-                                ? colors.text
-                                : colors.placeholder,
-                            }}
-                            numberOfLines={1}
-                          >
-                            {signupSalonLocation
-                              ? signupSalonLocation.label
-                              : t('ui.location.tapToPinSalon')}
-                          </AppText>
-                          <AppText variant="caption" style={{ fontSize: 10 }}>
-                            {signupSalonLocation
-                              ? `${signupSalonLocation.lat.toFixed(5)}, ${signupSalonLocation.lng.toFixed(5)}`
-                              : t('ui.location.salonExactHint')}
-                          </AppText>
-                        </View>
-                      </View>
-                      <View style={styles.locationBtnRow}>
-                        <Pressable
-                          onPress={() => handleFetchGpsForSignup('SALON')}
-                          disabled={locatingTarget === 'SALON'}
-                          style={[
-                            styles.locationActionBtn,
-                            {
-                              backgroundColor: colors.primaryLight,
-                              borderColor: colors.primaryBorder,
-                            },
-                          ]}
-                        >
-                          {locatingTarget === 'SALON' ? (
-                            <ActivityIndicator
-                              size="small"
-                              color={colors.primary}
-                            />
-                          ) : (
-                            <Ionicons
-                              name="locate"
-                              size={14}
-                              color={colors.primary}
-                            />
-                          )}
-                          <AppText
-                            variant="label"
-                            style={{ color: colors.primary, fontSize: 11 }}
-                          >
-                            {t('ui.location.useCurrentGps')}
-                          </AppText>
-                        </Pressable>
-                        <Pressable
-                          onPress={() => {
-                            haptics.light();
-                            setMapPickerTarget('SALON');
-                          }}
-                          style={[
-                            styles.locationActionBtn,
-                            {
-                              backgroundColor: colors.surface,
-                              borderColor: colors.border,
-                            },
-                          ]}
-                        >
-                          <Ionicons
-                            name="map-outline"
-                            size={14}
-                            color={colors.text}
-                          />
-                          <AppText
-                            variant="label"
-                            style={{ color: colors.text, fontSize: 11 }}
-                          >
-                            {t('ui.location.pickOnMapBtn')}
-                          </AppText>
-                        </Pressable>
-                      </View>
-                    </View>
-                  </View>
+                  <SalonLocationFields model={salon} />
+                  <AppText variant="caption">{t('ui.salon.signupReviewHint')}</AppText>
                 </>
               ) : null}
 
@@ -1641,7 +1531,7 @@ export function AuthFlowView() {
                     accountRole: signupRole,
                     location: signupLocation ?? undefined,
                     salonName: signupSalonName,
-                    salonLocation: signupSalonLocation ?? undefined,
+                    salonLocations: salon.locations,
                   });
                   if (!res.ok && res.errorKey) {
                     showToast({
@@ -1678,66 +1568,68 @@ export function AuthFlowView() {
                 </View>
               </Pressable>
 
-              <View style={styles.orRow}>
-                <View
-                  style={[styles.orLine, { backgroundColor: colors.divider }]}
-                />
-                <View
+              {signupRole === 'CUSTOMER' && <>
+                <View style={styles.orRow}>
+                  <View
+                    style={[styles.orLine, { backgroundColor: colors.divider }]}
+                  />
+                  <View
+                    style={[
+                      styles.orPill,
+                      {
+                        backgroundColor: colors.inputBackground,
+                        borderColor: colors.border,
+                      },
+                    ]}
+                  >
+                    <AppText
+                      variant="label"
+                      style={{ color: colors.textMuted, fontSize: 10 }}
+                    >
+                      {t('ui.auth.orDivider')}
+                    </AppText>
+                  </View>
+                  <View
+                    style={[styles.orLine, { backgroundColor: colors.divider }]}
+                  />
+                </View>
+
+                <Pressable
+                  onPress={() => {
+                    haptics.light();
+                    setGoogleSheetOpen(true);
+                  }}
                   style={[
-                    styles.orPill,
+                    styles.modernGoogleBtn,
                     {
                       backgroundColor: colors.inputBackground,
                       borderColor: colors.border,
                     },
                   ]}
                 >
-                  <AppText
-                    variant="label"
-                    style={{ color: colors.textMuted, fontSize: 10 }}
+                  <View
+                    style={[
+                      styles.googleLogoCircle,
+                      {
+                        backgroundColor: colors.surface,
+                        borderColor: colors.border,
+                      },
+                    ]}
                   >
-                    {t('ui.auth.orDivider')}
-                  </AppText>
-                </View>
-                <View
-                  style={[styles.orLine, { backgroundColor: colors.divider }]}
-                />
-              </View>
-
-              <Pressable
-                onPress={() => {
-                  haptics.light();
-                  setGoogleSheetOpen(true);
-                }}
-                style={[
-                  styles.modernGoogleBtn,
-                  {
-                    backgroundColor: colors.inputBackground,
-                    borderColor: colors.border,
-                  },
-                ]}
-              >
-                <View
-                  style={[
-                    styles.googleLogoCircle,
-                    {
-                      backgroundColor: colors.surface,
-                      borderColor: colors.border,
-                    },
-                  ]}
-                >
-                  <Ionicons
-                    name="logo-google"
-                    size={16}
-                    color={colors.primary}
-                  />
-                </View>
-                  <AppText
-                    variant="bodyBold"
-                    style={{ color: colors.text, fontSize: 13 }}
-                  >
-                    {t('ui.auth.googleBtn')}
-                  </AppText>
-                </Pressable>
+                    <Ionicons
+                      name="logo-google"
+                      size={16}
+                      color={colors.primary}
+                    />
+                  </View>
+                    <AppText
+                      variant="bodyBold"
+                      style={{ color: colors.text, fontSize: 13 }}
+                    >
+                      {t('ui.auth.googleBtn')}
+                    </AppText>
+                  </Pressable>
+              </>}
               </View>
             )}
           </View>
@@ -1748,28 +1640,14 @@ export function AuthFlowView() {
       {/* INTERACTIVE OPENSTREETMAP LOCATION PICKER MODAL                     */}
       {/* =================================================================== */}
       <LocationMapPicker
-        visible={mapPickerTarget !== null}
-        initialLocation={
-          mapPickerTarget === 'SALON' ? signupSalonLocation : signupLocation
-        }
-        title={
-          mapPickerTarget === 'SALON'
-            ? t('ui.location.salonExactLocationLabel')
-            : t('ui.location.yourLocationLabel')
-        }
-        subtitle={
-          mapPickerTarget === 'SALON'
-            ? t('ui.location.salonExactHint')
-            : t('ui.location.nearbySalonsHint')
-        }
-        onClose={() => setMapPickerTarget(null)}
+        visible={mapPickerOpen}
+        initialLocation={signupLocation}
+        title={t('ui.location.yourLocationLabel')}
+        subtitle={t('ui.location.nearbySalonsHint')}
+        onClose={() => setMapPickerOpen(false)}
         onConfirm={(loc) => {
-          if (mapPickerTarget === 'SALON') {
-            setSignupSalonLocation(loc);
-          } else {
-            setSignupLocation(loc);
-          }
-          setMapPickerTarget(null);
+          setSignupLocation(loc);
+          setMapPickerOpen(false);
         }}
       />
 
@@ -1793,7 +1671,6 @@ export function AuthFlowView() {
                 signInWithGoogle({
                   email: u.email,
                   name: u.name,
-                  accountRole: u.accountRole,
                 });
               }}
               style={[
@@ -1913,7 +1790,6 @@ export function AuthFlowView() {
               signInWithGoogle({
                 email,
                 name: customGmailName.trim() || (email.split('@')[0] ?? 'User'),
-                accountRole: authTab === 'SIGNUP' ? signupRole : 'CUSTOMER',
               });
             }}
             style={[
@@ -2092,11 +1968,12 @@ const styles = StyleSheet.create({
     borderRadius: radius.full,
   },
   modernInputRow: {
+    minHeight: 52,
     flexDirection: 'row',
     alignItems: 'center',
     borderRadius: radius.lg,
-    paddingHorizontal: 8,
-    paddingVertical: 6,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
     gap: spacing.sm,
   },
   inputLeadingIconBox: {
@@ -2108,8 +1985,12 @@ const styles = StyleSheet.create({
   },
   modernTextInput: {
     flex: 1,
+    minWidth: 0,
+    minHeight: 42,
     fontSize: 13,
-    paddingVertical: 6,
+    paddingHorizontal: 0,
+    paddingVertical: spacing.sm,
+    textAlignVertical: 'center',
   },
   matchedUserCard: {
     flexDirection: 'row',
@@ -2127,6 +2008,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   gradientCtaBtn: {
+    minHeight: 50,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',

@@ -37,25 +37,13 @@ export function DashboardSkeleton() {
           <Skeleton width="65%" height={15} style={{ backgroundColor: colors.inkBorder }} />
         </View>
       </View>
-      <View style={styles.rowBetween}>
-        <View style={styles.stack}>
-          <Skeleton width={190} height={20} />
-          <Skeleton width={250} height={11} />
-        </View>
-      </View>
+      <Skeleton width={190} height={20} style={{ marginVertical: spacing.sm }} />
       {[0, 1, 2].map((key) => (
         <View key={key} style={[styles.box, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <View style={styles.rowBetween}>
-            <View style={styles.row}>
-              <Skeleton width={42} height={42} borderRadius={radius.md} />
-              <View style={{ gap: 7 }}>
-                <Skeleton width={130} height={15} />
-                <Skeleton width={100} height={10} />
-              </View>
-            </View>
-            <Skeleton width={18} height={18} />
+            <Skeleton width="55%" height={24} />
+            <Skeleton width={66} height={18} borderRadius={radius.full} />
           </View>
-          <Skeleton width={66} height={18} borderRadius={radius.full} />
           <View style={styles.grid2}>
             {[0, 1, 2].map((metric) => <Skeleton key={metric} style={styles.flex} height={58} borderRadius={radius.md} />)}
           </View>

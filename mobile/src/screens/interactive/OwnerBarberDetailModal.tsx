@@ -2,20 +2,21 @@ import { Ionicons } from '@expo/vector-icons';
 import { useIsFocused } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useState, type ReactNode } from 'react';
-import { Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppText } from '../../components/AppText';
-import { amountDue, defaultBonusTiers, summarizeStaffDay, validateBonusTiers } from '../../features/salon/payroll';
-import { useBonusSettingsStore, useOwnerBonusTiers } from '../../features/salon/bonusSettingsStore';
-import { getStaffWorkspaceMember } from '../../features/salon/staffScheduling';
+import { useBonusSettingsStore } from '../../features/salon/bonusSettingsStore';
+import { canSettleStaffBalance, formatWorkDuration, getStaffAdvances, getStaffPayBalances, payWorkdayKey, planStaffPayments, roundMoney, summarizeStaffWorkdays, type StaffPayBalance } from '../../features/salon/payroll';
+import { parseCashAmount } from '../../features/salon/pettyCash';
+import { canPayStaffAtBranch, getStaffWorkspaceMember } from '../../features/salon/staffScheduling';
 import { useT } from '../../i18n';
 import type { InteractiveStackParams } from '../../navigation/InteractiveNavigator';
-import { useMockAppStore, type StaffMember } from '../../store/mockAppStore';
+import { useMockAppStore, type BarberPayoutRecord, type StaffMember } from '../../store/mockAppStore';
 import { useTheme } from '../../theme/ThemeProvider';
-import { Avatar, BottomSheet, Button, Card, StatusDotLabel, radius, spacing, useToast } from '../../ui';
+import { Avatar, BottomSheet, Button, Card, ConfirmationDialog, IconButton, Input, SegmentedControl, StatusDotLabel, radius, spacing, useToast } from '../../ui';
 import { getLocalTodayIso } from '../../utils/bookingSlots';
 import { formatCurrency } from '../../utils/format';
-import { formatIsoDateReadable, getBookingIsoDate } from '../../utils/reportDates';
+import { formatIsoDateReadable, formatIsoDateShort, shiftIsoDate } from '../../utils/reportDates';
 
 export function WorkspacePage({ title, onBack, children, action }: {
   title: string;
@@ -39,307 +40,472 @@ export function WorkspacePage({ title, onBack, children, action }: {
   );
 }
 
-export function StaffIdentity({ member, owner = false }: { member: StaffMember; owner?: boolean }) {
+export function StaffIdentity({ member, owner = false, former = false, roleLabel, paymentStatus }: {
+  member: StaffMember;
+  owner?: boolean;
+  former?: boolean;
+  roleLabel?: string;
+  paymentStatus?: 'paid' | 'unpaid';
+}) {
   const t = useT();
   const photo = useMockAppStore((s) => s.registeredUsers.find((user) => user.id === member.userId)?.avatarUrl);
+  const name = former ? t('ui.team.formerMemberName', { name: member.name })
+    : owner ? t('ui.payroll.ownerYou', { name: member.name }) : member.name;
   return (
     <View style={styles.identity}>
       <Avatar name={member.name} uri={member.avatarUrl ?? photo} size="sm" />
       <View style={styles.flex}>
-        <AppText variant="bodyBold" numberOfLines={2}>{owner ? t('ui.payroll.ownerYou', { name: member.name }) : member.name}</AppText>
-        <AppText variant="caption">{member.phone || t('ui.payroll.noPhone')}</AppText>
+        <AppText variant="bodyBold" numberOfLines={2}>{name}</AppText>
+        {paymentStatus
+          ? <StatusDotLabel size="xs" tone={paymentStatus === 'paid' ? 'success' : 'warning'}
+              label={t(paymentStatus === 'paid' ? 'ui.payroll.salaryPaid' : 'ui.payroll.salaryUnpaid')} />
+          : !former && <AppText variant="caption">{roleLabel ?? (member.phone || t('ui.payroll.noPhone'))}</AppText>}
       </View>
     </View>
   );
 }
 
-function usePayroll(member: StaffMember | undefined) {
-  const staffId = member?.id;
-  const bookings = useMockAppStore((s) => s.bookings);
-  const payouts = useMockAppStore((s) => s.barberPayouts);
-  const currentOwnerId = useMockAppStore((s) => s.role === 'owner' ? s.currentUser.id : undefined);
-  const tiersByOwner = useBonusSettingsStore((s) => s.tiersByOwner);
-  const branches = useMockAppStore((s) => s.branches);
-  const today = getLocalTodayIso();
-  const dayFor = (date: string) => {
-    if (!member) return null;
-    const branchId = payouts.find((item) => item.barberId === staffId && item.date === date)?.branchId ??
-      bookings.find((item) => item.barberId === staffId && item.status === 'COMPLETED' && getBookingIsoDate(item) === date)?.branchId ??
-      member.assignedBranchId;
-    const ownerId = currentOwnerId ?? branches.find((branch) => branch.id === branchId)?.ownerId;
-    const tiers = ownerId ? tiersByOwner[ownerId] ?? defaultBonusTiers : defaultBonusTiers;
-    return summarizeStaffDay(member, date, bookings, payouts, tiers, today);
-  };
-  const dates = [...new Set([
-    ...bookings.filter((b) => b.barberId === staffId && b.status === 'COMPLETED').map(getBookingIsoDate),
-    ...payouts.filter((p) => p.barberId === staffId).map((p) => p.date),
-  ])].filter((date) => date < today).sort((a, b) => b.localeCompare(a));
-  return { dayFor, dates, today, branches };
+type Day = StaffPayBalance;
+type Advance = ReturnType<typeof getStaffAdvances>[number];
+type HistoryPeriod = 'ALL' | 'WEEK' | 'MONTH';
+
+function usePaymentStaff(staffId?: string, branchId?: string) {
+  return useMockAppStore((state) => {
+    if (!staffId) return undefined;
+    const member = state.staff.find((item) => item.id === staffId) ??
+      (state.role === 'owner' ? state.formerStaff[staffId] : undefined);
+    if (!member) return undefined;
+    if (state.role === 'owner') return !member.ownerId || member.ownerId === state.currentUser.id ? member : undefined;
+    const branch = state.branches.find((item) => item.id === branchId);
+    if (!branch || !canPayStaffAtBranch(state.role, getStaffWorkspaceMember(state), state.currentUser.id, member, branch)) return undefined;
+    return member.assignedBranchId === branchId ||
+      state.bookings.some((booking) => booking.branchId === branchId && booking.barberId === member.id) ||
+      state.barberPayouts.some((payout) => payout.branchId === branchId && payout.barberId === member.id)
+      ? member : undefined;
+  });
 }
-type Day = ReturnType<typeof summarizeStaffDay>;
+
+function usePayroll(member: StaffMember | undefined, branchId?: string) {
+  const bookings = useMockAppStore((state) => state.bookings);
+  const payouts = useMockAppStore((state) => state.barberPayouts);
+  const ownerId = useMockAppStore((state) => state.role === 'owner' ? state.currentUser.id : member?.ownerId);
+  const tiersByOwner = useBonusSettingsStore((state) => state.tiersByOwner);
+  const workdays = useMockAppStore((state) => state.staffWorkdays);
+  const branches = useMockAppStore((state) => state.branches);
+  const today = getLocalTodayIso();
+  const relatedBranchId = member?.assignedBranchId ??
+    payouts.find((payout) => payout.barberId === member?.id)?.branchId ??
+    bookings.find((booking) => booking.barberId === member?.id)?.branchId;
+  const payrollOwner = ownerId ?? branches.find((branch) => branch.id === (branchId ?? relatedBranchId))?.ownerId;
+  const tiers = (payrollOwner && tiersByOwner[payrollOwner]) || [];
+  const advances = member ? getStaffAdvances(member.id, payouts, today) : [];
+  const balances = member ? getStaffPayBalances(summarizeStaffWorkdays(member, bookings, payouts, tiers, today, workdays), advances)
+    .filter((day) => !branchId || (day.branchIds.length === 1 && day.branchIds[0] === branchId)) : [];
+  const previousDays = balances.filter((day) => day.date < today).reverse();
+  const branchNames = (ids: string[]) => branches.filter((branch) => ids.includes(branch.id)).map((branch) => branch.name).join(' · ');
+  return { today, todayDays: balances.filter((day) => day.date === today), previousDays, advances: branchId ? advances.filter((advance) => advance.branchId === branchId) : advances, branchNames, balances };
+}
 
 function DayMetrics({ day, branchNames }: { day: Day; branchNames: string }) {
   const t = useT();
   const { colors } = useTheme();
   const metrics = [
-    { label: t('ui.owner.incomeShort'), value: formatCurrency(day.income) },
-    { label: t('ui.owner.bookingsShort'), value: String(day.bookingCount) },
-    { label: t('ui.payroll.workDuration'), value: t('ui.booking.mins', { mins: day.minutes }) },
-  ];
+    { label: t('ui.owner.incomeShort'), value: formatCurrency(day.income), tone: 'success' },
+    { label: t('ui.owner.bookingsShort'), value: String(day.bookingCount), tone: 'default' },
+    { label: t('ui.payroll.workDuration'), value: formatWorkDuration(day.workDuration, t, { showRecordedLabel: false }), tone: 'default' },
+  ] as const;
   return (
     <>
-      <View style={styles.metrics}>
-        {metrics.map(({ label, value }) => (
+      <View style={styles.row}>
+        {metrics.map(({ label, value, tone }) => (
           <View key={label} style={[styles.flex, styles.metric, { backgroundColor: colors.surfaceMuted }]}>
-            <AppText variant="caption" tone="secondary" style={styles.metricLabel}>{label}</AppText>
-            <AppText variant="bodyBold" style={styles.amount}>{value}</AppText>
+            <AppText variant="caption" tone="secondary">{label}</AppText>
+            <AppText variant="bodyBold" tone={tone}>{value}</AppText>
           </View>
         ))}
       </View>
-      {branchNames ? (
-        <View style={styles.workLocation}>
-          <Ionicons name="location-outline" size={16} color={colors.primary} />
-          <AppText variant="caption" style={styles.flex}>{branchNames}</AppText>
-        </View>
-      ) : null}
-      {day.pending > 0 ? <StatusDotLabel tone="warning" label={t('ui.payroll.pendingCount', { count: day.pending })} /> : null}
+      {!!branchNames && <AppText variant="caption">{branchNames}</AppText>}
+      {day.pending > 0 && <StatusDotLabel tone="warning" label={t('ui.payroll.pendingCount', { count: day.pending })} />}
     </>
   );
 }
 
-function PayDay({ staffId, day, canSettle }: { staffId: string; day: Day; canSettle: boolean }) {
+function PayoutCorrection({ payout }: { payout: BarberPayoutRecord }) {
+  const t = useT();
+  const { showToast } = useToast();
+  const voidPayout = useMockAppStore((state) => state.voidPayout);
+  const owner = useMockAppStore((state) => state.role === 'owner');
+  const closed = useMockAppStore((state) => Boolean(state.cashierVerifications[`${payout.branchId}:${payout.paidOn ?? payout.date}`]));
+  const allocated = useMockAppStore((state) => payout.type === 'ADVANCE' && state.barberPayouts.some((record) =>
+    !record.voidedBy && record.advanceAllocations?.some((allocation) => allocation.advanceId === payout.id)));
+  if (payout.voidedBy) return <AppText variant="caption" tone="muted">{t('ui.audit.voided', { name: payout.voidedBy.name })}</AppText>;
+  if (!owner || closed) return null;
+  const label = t(payout.type === 'ADVANCE' ? 'ui.audit.voidAdvance' : 'ui.audit.voidPayout');
+  return <IconButton icon="close-circle-outline" variant="subtle" accessibilityLabel={label} onPress={() => {
+    if (allocated) {
+      showToast({ title: t('ui.audit.advanceAllocated'), tone: 'warning' });
+      return;
+    }
+    Alert.alert(label, t('ui.audit.voidConfirm'), [
+      { text: t('common.cancel'), style: 'cancel' },
+      { text: label, style: 'destructive', onPress: () => {
+        const saved = voidPayout(payout.id);
+        showToast({ title: t(saved ? 'ui.audit.entryVoided' : 'ui.audit.changeUnavailable'), tone: saved ? 'success' : 'warning' });
+      } },
+    ]);
+  }} />;
+}
+
+function PayDay({ day, onPay }: { day: Day; onPay?: (days: Day[]) => void }) {
   const t = useT();
   const { colors } = useTheme();
-  const { showToast } = useToast();
-  const settle = useMockAppStore((s) => s.settleStaffDay);
-  const [includeBonus, setIncludeBonus] = useState(true);
-  const due = amountDue(day, includeBonus);
-  const baseLabel = day.rule.type === 'DAILY' ? 'ui.payroll.fixedSalary'
-    : day.rule.type === 'PERCENT' ? 'ui.payroll.commissionPay' : 'ui.payroll.perServicePay';
-  const baseBasis = day.rule.type === 'PERCENT'
-    ? t('ui.payroll.commissionBasis', { rate: day.rule.value, income: formatCurrency(day.income) })
-    : day.rule.type === 'FIXED'
-      ? t('ui.payroll.perServiceBasis', { count: day.completed, rate: formatCurrency(day.rule.value) })
-      : undefined;
+  const closed = useMockAppStore((state) => Boolean(state.cashierVerifications[`${day.branchIds[0]}:${getLocalTodayIso()}`]));
   return (
-    <View style={[styles.stack, styles.total, { borderColor: colors.border }]}>
+    <View style={[styles.stack, styles.payDetail, { borderColor: colors.border }]}>
       <View style={styles.row}>
-        <View style={styles.flex}>
-          <AppText variant="bodyBold">{t(baseLabel)}</AppText>
-          {baseBasis && <AppText variant="caption">{baseBasis}</AppText>}
-        </View>
+        <AppText variant="bodyBold" style={styles.flex}>{t('ui.payroll.salary')}</AppText>
         <AppText variant="bodyBold">{formatCurrency(day.base)}</AppText>
       </View>
-      {day.paid > 0 && (
-        <View style={styles.row}>
-          <AppText variant="caption" tone="secondary" style={styles.flex}>{t('ui.payroll.alreadyPaid')}</AppText>
-          <AppText variant="bodyBold" tone="secondary">−{formatCurrency(day.paid)}</AppText>
-        </View>
-      )}
-      {canSettle && !day.paidOff && !day.hasSettlement && (
-        <View style={styles.row}>
-          <View style={styles.flex}>
-            <AppText variant="bodyBold">{t(day.bonus > 0 ? 'ui.payroll.bonusInclude' : 'ui.payroll.bonus')}</AppText>
-            <AppText variant="caption">
-              {day.bonus > 0
-                ? t('ui.payroll.bonusLine', { rate: day.bonusRate, amount: formatCurrency(day.bonus) })
-                : day.rule.type === 'DAILY'
-                  ? t('ui.payroll.noMatchingBonus', { income: formatCurrency(day.income) })
-                  : t('ui.payroll.bonusFixedDailyOnly')}
-            </AppText>
-          </View>
-          {day.bonus > 0 ? (
-            <Switch accessibilityLabel={t('ui.payroll.bonusInclude')}
-              trackColor={{ false: colors.border, true: colors.primary }}
-              value={includeBonus} onValueChange={setIncludeBonus} />
-          ) : <AppText variant="bodyBold" tone="secondary">{formatCurrency(0)}</AppText>}
-        </View>
-      )}
-      {(!canSettle || day.hasSettlement || day.paidOff) && day.bonus > 0 && <View style={styles.row}>
-        <AppText variant="caption">{t('ui.payroll.bonus')}</AppText>
-        <AppText variant="caption">{t('ui.payroll.bonusLine', { rate: day.bonusRate, amount: formatCurrency(day.bonus) })}</AppText>
+      {day.bonusRate > 0 && <View style={styles.row}>
+        <AppText variant="caption" style={styles.flex}>{t('ui.payroll.bonusWithRate', { rate: day.bonusRate })}</AppText>
+        <AppText variant="bodyBold">{formatCurrency(day.bonus)}</AppText>
       </View>}
-      <View style={[styles.row, styles.balance, { backgroundColor: colors.primaryLight, borderColor: colors.primaryBorder }]}>
+      {day.alreadyPaid > 0 && <View style={styles.row}>
+        <AppText variant="caption" style={styles.flex}>{t('ui.payroll.alreadyPaid')}</AppText>
+        <AppText variant="bodyBold">{formatCurrency(day.alreadyPaid)}</AppText>
+      </View>}
+      {day.paymentRecords.filter((payment) => payment.amount > 0 || payment.paidBy).map((payment) => (
+        <View key={payment.id} style={styles.row}>
+          <AppText variant="caption" tone="muted" style={styles.flex}>{payment.paidBy
+            ? t('ui.payroll.paidBy', { name: payment.paidBy.name })
+            : t('ui.payroll.payerUnknown')}</AppText>
+          {payment.amount > 0 && <AppText variant="caption">{formatCurrency(payment.amount)}</AppText>}
+          <PayoutCorrection payout={payment} />
+        </View>
+      ))}
+      {day.earlierAdvance > 0 && <View style={styles.row}>
+        <AppText variant="caption" style={styles.flex}>{t('ui.payroll.earlierAdvance')}</AppText>
+        <AppText variant="bodyBold">{formatCurrency(day.earlierAdvance)}</AppText>
+      </View>}
+      {day.carriedAdvance > 0 && <View style={styles.row}>
+        <AppText variant="caption" style={styles.flex}>{t('ui.payroll.advanceCarry')}</AppText>
+        <AppText variant="bodyBold" tone="warning">{formatCurrency(-day.carriedAdvance)}</AppText>
+      </View>}
+      <View style={[styles.row, styles.balance, { backgroundColor: colors.surfaceMuted }]}>
         <AppText variant="bodyBold" style={styles.flex}>{t('ui.owner.remainingPayment')}</AppText>
-        <AppText variant="numeric" tone="primary" style={styles.balanceValue}>{formatCurrency(due)}</AppText>
+        <AppText variant="bodyBold" tone={day.cashDue > 0 ? 'warning' : 'default'}>{formatCurrency(day.cashDue)}</AppText>
       </View>
-      {day.paidOff ? <StatusDotLabel tone="success" label={t('ui.payroll.salaryPaid')} /> : (
-        <>
-          {canSettle && day.pending > 0 && <AppText variant="caption">{t('ui.payroll.payAfterBookings')}</AppText>}
-          {canSettle && (due > 0 || (!includeBonus && day.base > 0 && day.paid >= day.base)) && (
-            <Button disabled={day.pending > 0} leftIcon="checkmark-circle-outline"
-              label={due > 0 ? t('ui.owner.markPaid', { amount: formatCurrency(due) }) : t('ui.payroll.finishPayment')}
-              onPress={() => {
-                const amount = settle(staffId, day.date, includeBonus);
-                if (amount !== null) showToast({
-                  title: amount > 0 ? t('ui.owner.payoutRecorded', { amount: formatCurrency(amount) }) : t('ui.payroll.salaryPaid'),
-                  tone: 'success',
-                });
-              }} />
-          )}
-        </>
-      )}
+      {day.paidOff && <StatusDotLabel tone="success" label={t('ui.payroll.salaryPaid')} />}
+      {onPay && day.pending > 0 && day.cashDue > 0 && <AppText variant="caption">{t('ui.payroll.payAfterBookings')}</AppText>}
+      {onPay && canSettleStaffBalance(day) &&
+        <Button label={day.cashDue > 0 ? t('ui.owner.markPaid', { amount: formatCurrency(day.cashDue) }) : t('ui.payroll.finishPayment')}
+          leftIcon="checkmark-circle-outline" disabled={closed} onPress={() => onPay([day])} />}
+      {onPay && closed && canSettleStaffBalance(day) && <AppText variant="caption">{t('ui.audit.drawerClosed')}</AppText>}
     </View>
   );
 }
 
+function usePayConfirmation(member: StaffMember | undefined, balances: Day[], branchId?: string) {
+  const t = useT();
+  const { showToast } = useToast();
+  const settle = useMockAppStore((state) => state.settleStaffDays);
+  const [selection, setSelection] = useState<null | { dates: string[]; amount: number; credit: number }>(null);
+  const confirm = (days: Day[]) => {
+    const dates = days.map(payWorkdayKey);
+    const plan = planStaffPayments(balances, dates);
+    if (!plan.length) return;
+    const verifications = useMockAppStore.getState().cashierVerifications;
+    const today = getLocalTodayIso();
+    if (plan.some((day) => verifications[`${day.branchIds[0]}:${today}`])) {
+      showToast({ title: t('ui.audit.drawerClosed'), tone: 'warning' });
+      return;
+    }
+    const amount = roundMoney(plan.reduce((sum, day) => sum + day.cashDue, 0));
+    const credit = roundMoney(plan.reduce((sum, day) => sum + day.advanceCredit, 0));
+    setSelection({ dates: plan.map(payWorkdayKey), amount, credit });
+  };
+  const cancel = () => setSelection(null);
+  const save = () => {
+    if (!member || !selection) return;
+    const result = settle(member.id, selection.dates, selection.amount, branchId);
+    cancel();
+    showToast({
+      title: result === null ? t('ui.payroll.paymentUnavailable')
+        : result > 0 ? t('ui.owner.payoutRecorded', { amount: formatCurrency(result) }) : t('ui.payroll.salaryPaid'),
+      tone: result === null ? 'warning' : 'success',
+    });
+  };
+  const description = selection ? [
+    t('ui.payroll.paymentSummary', { count: selection.dates.length, amount: formatCurrency(selection.amount) }),
+    selection.credit > 0 ? t('ui.payroll.advanceWillDeduct', { amount: formatCurrency(selection.credit) }) : '',
+  ].filter(Boolean).join('\n') : undefined;
+  return {
+    confirm,
+    cancel,
+    save,
+    description,
+    dialog: <ConfirmationDialog visible={selection !== null}
+      title={t('ui.payroll.confirmPayment')} cancelLabel={t('common.cancel')} confirmLabel={t('common.confirm')}
+      description={description} onCancel={cancel} onConfirm={save} />,
+  };
+}
+
+function PayOutstanding({ days, onPay }: { days: Day[]; onPay: (days: Day[]) => void }) {
+  const t = useT();
+  const eligible = days.filter(canSettleStaffBalance);
+  if (!eligible.length) return null;
+  const outstanding = roundMoney(eligible.reduce((sum, day) => sum + day.cashDue, 0));
+  return (
+    <Card style={styles.stack}>
+      <View style={styles.row}>
+        <AppText variant="bodyBold" style={styles.flex}>{t('ui.payroll.pastBalance')}</AppText>
+        <AppText variant="bodyBold" tone="warning">{formatCurrency(outstanding)}</AppText>
+      </View>
+      <Button label={t(outstanding > 0 ? 'ui.payroll.payAll' : 'ui.payroll.settleCoveredDays')}
+        leftIcon="wallet-outline" onPress={() => onPay(eligible)} />
+    </Card>
+  );
+}
+
+function AdvanceSheet({ member, canPay, advances, branchId, visible, onClose }: {
+  member: StaffMember;
+  canPay: boolean;
+  advances: Advance[];
+  branchId?: string;
+  visible: boolean;
+  onClose: () => void;
+}) {
+  const t = useT();
+  const { showToast } = useToast();
+  const record = useMockAppStore((state) => state.recordStaffAdvance);
+  const closed = useMockAppStore((state) => Boolean(state.cashierVerifications[`${branchId ?? member.assignedBranchId}:${getLocalTodayIso()}`]));
+  const [draft, setDraft] = useState('');
+  const amount = parseCashAmount(draft);
+  const valid = amount !== null && amount > 0;
+  const balance = roundMoney(advances.reduce((total, advance) => total + advance.remaining, 0));
+  return (
+    <BottomSheet visible={visible} onClose={() => { setDraft(''); onClose(); }} title={t('ui.payroll.advances')}
+      footer={canPay && !closed ? <Button disabled={!valid} label={t('ui.payroll.recordAdvance')} onPress={() => {
+        if (!valid || !record(member.id, amount, branchId)) {
+          showToast({ title: t('ui.payroll.advanceUnavailable'), tone: 'warning' });
+          return;
+        }
+        setDraft('');
+        showToast({ title: t('ui.payroll.advanceSaved'), tone: 'success' });
+      }} /> : undefined}>
+      <View style={styles.row}>
+        <AppText variant="bodyBold" style={styles.flex}>{t('ui.payroll.advanceBalance')}</AppText>
+        <AppText variant="bodyBold" tone={balance > 0 ? 'warning' : 'default'}>{formatCurrency(balance)}</AppText>
+      </View>
+      {canPay && closed && <AppText variant="caption">{t('ui.audit.drawerClosed')}</AppText>}
+      {canPay && !closed && <Input label={t('ui.expenses.amount')} accessibilityLabel={t('ui.expenses.amount')}
+        value={draft} onChangeText={setDraft} keyboardType="decimal-pad" helperText={t('ui.payroll.advanceHint')}
+        error={draft && !valid ? t('ui.expenses.invalidAmount') : undefined} />}
+      {[...advances].reverse().map((advance) => <Card key={advance.id} padding="sm" style={styles.stack}>
+        <View style={styles.row}>
+          <AppText variant="caption" style={styles.flex}>{formatIsoDateReadable(advance.date)}</AppText>
+          <AppText variant="bodyBold">{formatCurrency(advance.amount)}</AppText>
+          <PayoutCorrection payout={advance} />
+        </View>
+        <AppText variant="caption" tone="muted">{advance.paidBy
+          ? t('ui.payroll.paidBy', { name: advance.paidBy.name })
+          : t('ui.payroll.payerUnknown')}</AppText>
+        {advance.deductions.map((deduction, index) => <View key={`${deduction.date}:${index}`} style={styles.row}>
+          <AppText variant="caption" style={styles.flex}>{t('ui.payroll.advanceTakenOn', { date: formatIsoDateReadable(deduction.date) })}</AppText>
+          <AppText variant="caption">{formatCurrency(deduction.amount)}</AppText>
+        </View>)}
+        {!advance.voidedBy && <AppText variant="caption" tone={advance.remaining > 0 ? 'warning' : 'success'}>
+          {advance.remaining > 0 ? t('ui.payroll.advanceRemaining', { amount: formatCurrency(advance.remaining) }) : t('ui.payroll.advanceCleared')}
+        </AppText>}
+      </Card>)}
+      {!advances.length && <AppText variant="caption">{t('ui.payroll.noAdvances')}</AppText>}
+    </BottomSheet>
+  );
+}
+
 export function OwnerBarberHistoryScreen({ route, navigation }: NativeStackScreenProps<InteractiveStackParams, 'StaffHistory'>) {
-  const member = useMockAppStore((s) => s.role === 'owner' ? s.staff.find((item) => item.id === route.params.staffId) : undefined);
-  return <StaffPayHistory member={member} onBack={navigation.goBack} onBonusSettings={() => navigation.push('BonusSettings')} />;
+  const { staffId, branchId } = route.params;
+  const member = usePaymentStaff(staffId, branchId);
+  const former = useMockAppStore((state) => Boolean(state.formerStaff[staffId]));
+  return <StaffPayHome member={member} former={former} branchId={branchId} onBack={navigation.goBack} canPay
+    openHistory={() => navigation.push('PastStaffPay', { staffId, branchId })} />;
 }
 
 export function StaffEarningsScreen({ navigation }: NativeStackScreenProps<InteractiveStackParams, 'MyEarnings'>) {
   const member = useMockAppStore(getStaffWorkspaceMember);
-  return <StaffPayHistory member={member} onBack={navigation.goBack} />;
+  return <StaffPayHome member={member} onBack={navigation.goBack}
+    openHistory={() => navigation.push('PastStaffPay', {})} />;
 }
 
-function StaffPayHistory({ member, onBack, onBonusSettings }: {
+function StaffPayHome({ member, onBack, canPay = false, former = false, branchId, openHistory }: {
   member?: StaffMember;
   onBack: () => void;
-  onBonusSettings?: () => void;
+  canPay?: boolean;
+  former?: boolean;
+  branchId?: string;
+  openHistory: () => void;
 }) {
   const t = useT();
-  const { colors } = useTheme();
-  const canSettle = Boolean(onBonusSettings);
   const isFocused = useIsFocused();
-  const [selectedDate, setSelectedDate] = useState<string | null>(null);
-  const { dayFor, dates, today, branches } = usePayroll(member);
-  const day = dayFor(today);
-  const pastDay = selectedDate ? dayFor(selectedDate) : null;
-  const branchNames = (ids: string[]) => branches.filter((b) => ids.includes(b.id)).map((b) => b.name).join(' · ');
+  const [advancesOpen, setAdvancesOpen] = useState(false);
+  const { todayDays, previousDays, advances, branchNames, balances } = usePayroll(member, branchId);
+  const { confirm, dialog } = usePayConfirmation(member, balances, branchId);
   return (
-    <WorkspacePage title={t(canSettle ? 'ui.owner.barberHistory' : 'ui.payroll.myEarnings')} onBack={onBack}>
-      {member && day && <ScrollView contentContainerStyle={styles.content}>
-        <Card><StaffIdentity member={member} /></Card>
-        <Card style={styles.stack}>
-          <View style={styles.row}>
-            <AppText variant="heading3" style={styles.flex}>{t('ui.owner.todayEarnings')}</AppText>
-            {onBonusSettings && <Pressable accessibilityRole="button" onPress={onBonusSettings} style={styles.bonusLink}>
-              <AppText variant="label" tone="primary" style={styles.bonusLinkLabel}>{t('ui.payroll.bonusSettings')}</AppText>
-              <Ionicons name="chevron-forward" size={14} color={colors.primary} />
-            </Pressable>}
-          </View>
-          <DayMetrics day={day} branchNames={branchNames(day.branchIds)} />
-          <PayDay key={day.date} staffId={member.id} day={day} canSettle={canSettle} />
-        </Card>
-        {dates.map((date) => {
-          const past = dayFor(date)!;
-          return (
-            <Card key={date} style={styles.stack} onPress={() => setSelectedDate(date)}>
-              <View style={styles.row}>
-                <AppText variant="bodyBold">{formatIsoDateReadable(date)}</AppText>
-                {past.paidOff && <StatusDotLabel tone="success" label={t('ui.payroll.salaryPaid')} />}
-                <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
-              </View>
-              <View style={styles.row}>
-                <AppText variant="bodyBold">{formatCurrency(past.income)}</AppText>
-                <AppText variant="caption">{t('ui.owner.bookingsValue', { count: past.bookingCount })}</AppText>
-              </View>
-              <AppText variant="caption">{branchNames(past.branchIds)}</AppText>
-            </Card>
-          );
-        })}
-      </ScrollView>}
-      <BottomSheet
-        visible={isFocused && pastDay !== null}
-        onClose={() => setSelectedDate(null)}
-        title={t('ui.payroll.workday')}
-        subtitle={pastDay ? formatIsoDateReadable(pastDay.date) : undefined}
-      >
-        {member && pastDay && (
-          <>
-            <DayMetrics day={pastDay} branchNames={branchNames(pastDay.branchIds)} />
-            <PayDay key={pastDay.date} staffId={member.id} day={pastDay} canSettle={canSettle} />
-          </>
-        )}
-      </BottomSheet>
+    <WorkspacePage title={t(canPay ? 'ui.owner.barberHistory' : 'ui.payroll.myEarnings')} onBack={onBack}>
+      {member && <>
+        <ScrollView contentContainerStyle={styles.content}>
+          <Card><StaffIdentity member={member} former={former} /></Card>
+          {todayDays.map((day) => <Card key={payWorkdayKey(day)} style={styles.stack}>
+            <AppText variant="heading3">{t('ui.owner.todayEarnings')}</AppText>
+            <DayMetrics day={day} branchNames={branchNames(day.branchIds)} />
+            <PayDay day={day} onPay={canPay ? confirm : undefined} />
+          </Card>)}
+          {canPay && <PayOutstanding days={previousDays} onPay={confirm} />}
+          <Button label={t('ui.payroll.pastWork')} variant="secondary" leftIcon="calendar-outline"
+            rightIcon="chevron-forward" onPress={openHistory} />
+          <Button label={t('ui.payroll.advances')} variant="secondary" leftIcon="cash-outline"
+            rightIcon="chevron-forward" onPress={() => setAdvancesOpen(true)} />
+        </ScrollView>
+        <AdvanceSheet member={member} canPay={canPay && !former && (!branchId || member.assignedBranchId === branchId)} advances={advances} branchId={branchId}
+          visible={isFocused && advancesOpen} onClose={() => setAdvancesOpen(false)} />
+      </>}
+      {dialog}
     </WorkspacePage>
   );
 }
 
-export function OwnerBonusScreen({ navigation }: NativeStackScreenProps<InteractiveStackParams, 'BonusSettings'>) {
+function getPeriodRange(today: string, period: Exclude<HistoryPeriod, 'ALL'>, offset: number) {
+  const date = new Date(today);
+  if (period === 'WEEK') {
+    const start = shiftIsoDate(today, -((date.getUTCDay() + 6) % 7) - offset * 7);
+    return { start, end: shiftIsoDate(start, 6) };
+  }
+  const month = date.getUTCMonth() - offset;
+  const year = date.getUTCFullYear();
+  return {
+    start: new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 10),
+    end: new Date(Date.UTC(year, month + 1, 0)).toISOString().slice(0, 10),
+  };
+}
+
+export function PastStaffPayScreen({ route, navigation }: NativeStackScreenProps<InteractiveStackParams, 'PastStaffPay'>) {
   const t = useT();
   const { colors } = useTheme();
-  const { showToast } = useToast();
-  const ownerId = useMockAppStore((s) => s.currentUser.id);
-  const tiers = useOwnerBonusTiers(ownerId);
-  const setTiers = useBonusSettingsStore((s) => s.setTiers);
-  const [draft, setDraft] = useState(() => tiers.map((tier, id) => ({
-    id, min: String(tier.min), max: tier.max === null ? '' : String(tier.max), rate: String(tier.rate),
-  })));
-  const [nextId, setNextId] = useState(tiers.length);
-  const [saveAttempted, setSaveAttempted] = useState(false);
-  const fields = [['min', 'ui.payroll.bonusMin'], ['max', 'ui.payroll.bonusMax'], ['rate', 'ui.payroll.bonusRate']] as const;
-  const values = draft.map(({ min, max, rate }) => ({
-    min: min.trim() ? Number(min) : NaN,
-    max: max.trim() ? Number(max) : null,
-    rate: rate.trim() ? Number(rate) : NaN,
-  }));
-  const issues = validateBonusTiers(values);
-  const save = () => {
-    if (!setTiers(ownerId, values)) {
-      setSaveAttempted(true);
-      showToast({
-        title: t(issues.includes('overlap') ? 'ui.payroll.bonusOverlap' : 'ui.payroll.bonusInvalid'),
-        tone: 'warning',
-      });
-      return;
-    }
-    navigation.goBack();
-  };
+  const isFocused = useIsFocused();
+  const { staffId, branchId } = route.params;
+  const paymentMember = usePaymentStaff(staffId, branchId);
+  const former = useMockAppStore((state) => !!staffId && Boolean(state.formerStaff[staffId]));
+  const staff = useMockAppStore(getStaffWorkspaceMember);
+  const member = staffId ? paymentMember : staff;
+  const canPay = !!paymentMember;
+  const { previousDays, balances, today, branchNames } = usePayroll(member, branchId);
+  const payment = usePayConfirmation(member, balances, branchId);
+  const [period, setPeriod] = useState<HistoryPeriod>('ALL');
+  const [offset, setOffset] = useState(0);
+  const [layout, setLayout] = useState<'CARDS' | 'TABLE'>('CARDS');
+  const [selected, setSelected] = useState<string | null>(null);
+  const day = previousDays.find((item) => payWorkdayKey(item) === selected);
+  const range = period === 'ALL' ? null : getPeriodRange(today, period, offset);
+  const days = range ? previousDays.filter((item) => item.date >= range.start && item.date <= range.end) : previousDays;
+  const openDay = (item: Day) => setSelected(payWorkdayKey(item));
   return (
-    <WorkspacePage title={t('ui.payroll.bonusSettings')} onBack={navigation.goBack}>
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <AppText variant="caption">{t('ui.payroll.bonusHint')}</AppText>
-        <AppText variant="caption">{t('ui.payroll.bonusRangeHint')}</AppText>
-        {draft.map((row, index) => {
-          const tier = values[index]!;
-          const issue = issues[index];
-          const showIssue = issue === 'overlap' || (saveAttempted && issue === 'invalid');
-          const rangeLabel = Number.isFinite(tier.min) && tier.min >= 0
-            ? tier.max === null
-              ? t('ui.payroll.bonusOpenRange', { amount: formatCurrency(tier.min) })
-              : Number.isFinite(tier.max) && tier.max > tier.min
-                ? t('ui.payroll.bonusClosedRange', { from: formatCurrency(tier.min), to: formatCurrency(tier.max) })
-                : null
-            : null;
-          return (
-            <Card key={row.id} style={styles.stack}>
+    <WorkspacePage title={t('ui.payroll.pastWork')} onBack={navigation.goBack} action={member && (
+      <View style={[styles.layoutSwitch, { backgroundColor: colors.surfaceMuted }]}>
+        {(['CARDS', 'TABLE'] as const).map((option) => {
+          const active = layout === option;
+          return <Pressable key={option} accessibilityRole="radio" accessibilityState={{ checked: active }}
+            accessibilityLabel={t(option === 'CARDS' ? 'ui.payroll.cards' : 'ui.payroll.table')}
+            onPress={() => setLayout(option)} style={[styles.layoutOption, active && { backgroundColor: colors.primaryLight }]}>
+            <Ionicons name={option === 'CARDS' ? 'grid-outline' : 'list-outline'} size={19}
+              color={active ? colors.primary : colors.textSecondary} />
+          </Pressable>;
+        })}
+      </View>
+    )}>
+      {member && <ScrollView contentContainerStyle={styles.content}>
+        {former && <Card><StaffIdentity member={member} former /></Card>}
+        <SegmentedControl options={[
+          { key: 'ALL', label: t('ui.payroll.allDates') },
+          { key: 'WEEK', label: t('ui.payroll.weekly') },
+          { key: 'MONTH', label: t('ui.payroll.monthly') },
+        ]} value={period} onChange={(value) => { setPeriod(value); setOffset(0); }} />
+        {range && <View style={styles.row}>
+          <Pressable style={styles.back} accessibilityRole="button" accessibilityLabel={t('ui.payroll.previousPeriod')}
+            disabled={!previousDays.some((item) => item.date < range.start)} onPress={() => setOffset(offset + 1)}>
+            <Ionicons name="chevron-back" size={21} color={previousDays.some((item) => item.date < range.start) ? colors.text : colors.textMuted} />
+          </Pressable>
+          <AppText variant="bodyBold" style={styles.center}>{formatIsoDateShort(range.start)} – {formatIsoDateReadable(range.end)}</AppText>
+          <Pressable style={styles.back} accessibilityRole="button" accessibilityLabel={t('ui.payroll.nextPeriod')}
+            disabled={offset === 0} onPress={() => setOffset(offset - 1)}>
+            <Ionicons name="chevron-forward" size={21} color={offset === 0 ? colors.textMuted : colors.text} />
+          </Pressable>
+        </View>}
+        {canPay && <PayOutstanding days={days} onPay={payment.confirm} />}
+        {!days.length ? <Card><AppText variant="caption">{t('ui.owner.noWorkHistory')}</AppText></Card> :
+          layout === 'CARDS' ? days.map((item) => (
+            <Card key={payWorkdayKey(item)} style={styles.stack} onPress={() => openDay(item)}>
               <View style={styles.row}>
-                <AppText variant="bodyBold" style={styles.flex}>{rangeLabel ?? t('ui.payroll.bonus')}</AppText>
-                <Pressable accessibilityRole="button" accessibilityLabel={t('ui.payroll.bonusRemove')}
-                  style={styles.back} onPress={() => setDraft((items) => items.filter((item) => item.id !== row.id))}>
-                  <Ionicons name="trash-outline" size={18} color={colors.danger} />
-                </Pressable>
+                <AppText variant="bodyBold" style={styles.flex}>{formatIsoDateReadable(item.date)}</AppText>
+                {item.paidOff && <StatusDotLabel tone="success" label={t('ui.payroll.salaryPaid')} />}
+                <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
               </View>
-              <View style={styles.metrics}>
-                {fields.map(([field, label]) => (
-                  <View key={field} style={styles.flex}>
-                    <AppText variant="caption">{t(label)}</AppText>
-                    <TextInput accessibilityLabel={t(label)} value={row[field]} keyboardType="decimal-pad"
-                      placeholder={field === 'max' ? t('ui.payroll.bonusNoLimit') : undefined}
-                      placeholderTextColor={colors.textMuted}
-                      onChangeText={(value) => setDraft((items) => items.map((item) => item.id === row.id ? { ...item, [field]: value } : item))}
-                      style={[styles.field, {
-                        color: colors.text,
-                        borderColor: showIssue && field !== 'rate' ? colors.danger : colors.border,
-                        backgroundColor: colors.inputBackground,
-                      }]} />
-                  </View>
-                ))}
+              <View style={styles.row}>
+                <AppText variant="bodyBold" tone="success">{formatCurrency(item.income)}</AppText>
+                <AppText variant="caption">{t('ui.owner.bookingsValue', { count: item.bookingCount })}</AppText>
               </View>
-              {showIssue && <AppText variant="caption" tone="danger">
-                {t(issue === 'overlap' ? 'ui.payroll.bonusOverlap' : 'ui.payroll.bonusInvalid')}
+              {!!branchNames(item.branchIds) && <AppText variant="caption">{branchNames(item.branchIds)}</AppText>}
+              {item.cashDue > 0 && <AppText variant="caption" tone="warning">
+                {t('ui.payroll.balanceAmount', { amount: formatCurrency(item.cashDue) })}
+              </AppText>}
+              {item.earlierAdvance > 0 && <AppText variant="caption">
+                {t('ui.payroll.earlierAdvanceAmount', { amount: formatCurrency(item.earlierAdvance) })}
+              </AppText>}
+              {item.carriedAdvance > 0 && <AppText variant="caption" tone="warning">
+                {t('ui.payroll.advanceCarryAmount', { amount: formatCurrency(-item.carriedAdvance) })}
               </AppText>}
             </Card>
-          );
-        })}
-        <Button label={t('ui.payroll.bonusAdd')} variant="secondary" leftIcon="add" onPress={() => {
-          setDraft((items) => [...items, { id: nextId, min: '', max: '', rate: '' }]);
-          setNextId(nextId + 1);
-        }} />
-        <Button label={t('common.save')} onPress={save} />
-      </ScrollView>
+          )) : <Card padding="sm">
+            <View style={styles.tableRow}>
+              <AppText variant="label" style={styles.flex}>{t('ui.payroll.date')}</AppText>
+              <AppText variant="label" style={styles.tableValue}>{t('ui.owner.bookingsShort')}</AppText>
+              <AppText variant="label" style={styles.tableValue}>{t('ui.expenses.amount')}</AppText>
+            </View>
+            {days.map((item) => {
+              const balance = item.cashDue || -item.carriedAdvance;
+              const amount = balance || roundMoney(item.base + item.bonus);
+              return <Pressable key={payWorkdayKey(item)} accessibilityRole="button" onPress={() => openDay(item)}
+                accessibilityHint={balance > 0 ? t('ui.payroll.salaryUnpaid') : item.paidOff ? t('ui.payroll.salaryPaid') : undefined}
+                style={[styles.tableRow, {
+                  borderTopWidth: 1, borderTopColor: colors.divider,
+                  backgroundColor: balance > 0 ? colors.warningLight : colors.transparent,
+                }]}>
+                <View style={styles.flex}>
+                  <AppText variant="caption">{formatIsoDateReadable(item.date)}</AppText>
+                  {!branchId && days.some((other) => other !== item && other.date === item.date) &&
+                    <AppText variant="caption" tone="muted">{branchNames(item.branchIds)}</AppText>}
+                </View>
+                <AppText variant="caption" style={styles.tableValue}>{item.bookingCount}</AppText>
+                <AppText variant="caption" style={styles.tableValue}
+                  tone={balance < 0 ? 'danger' : balance > 0 ? 'warning' : 'default'}>
+                  {formatCurrency(amount)}
+                </AppText>
+              </Pressable>;
+            })}
+          </Card>}
+      </ScrollView>}
+      <BottomSheet visible={isFocused && !!day} onClose={() => { payment.cancel(); setSelected(null); }}
+        title={t(payment.description ? 'ui.payroll.confirmPayment' : 'ui.payroll.workday')}
+        subtitle={day ? formatIsoDateReadable(day.date) : undefined}
+        footer={payment.description ? <Button label={t('common.confirm')} onPress={payment.save} /> : undefined}>
+        {day && (payment.description ? <>
+          <AppText variant="body">{payment.description}</AppText>
+          <Button variant="secondary" label={t('common.cancel')} onPress={payment.cancel} />
+        </> : <>
+          <DayMetrics day={day} branchNames={branchNames(day.branchIds)} />
+          <PayDay day={day} onPay={canPay ? payment.confirm : undefined} />
+        </>)}
+      </BottomSheet>
+      {day ? null : payment.dialog}
     </WorkspacePage>
   );
 }
@@ -351,17 +517,14 @@ const styles = StyleSheet.create({
   back: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   content: { padding: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.md },
   stack: { gap: spacing.sm },
-  bonusLink: { minHeight: 44, maxWidth: '55%', flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  bonusLinkLabel: { flexShrink: 1, textAlign: 'right' },
-  identity: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, flex: 1 },
+  identity: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, flex: 1, minWidth: 0 },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
-  metrics: { flexDirection: 'row', gap: spacing.sm },
-  metric: { padding: spacing.sm, borderRadius: radius.md, justifyContent: 'space-between', gap: spacing.xs },
-  metricLabel: { fontSize: 12, lineHeight: 17 },
-  amount: { fontVariant: ['tabular-nums'] },
-  workLocation: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  balance: { borderRadius: radius.md, borderWidth: 1, padding: spacing.md },
-  balanceValue: { flexShrink: 1, textAlign: 'right' },
-  total: { borderTopWidth: 1, paddingTop: spacing.sm },
-  field: { minHeight: 44, marginTop: spacing.xs, paddingHorizontal: spacing.sm, borderWidth: 1, borderRadius: radius.md },
+  metric: { padding: spacing.sm, borderRadius: radius.md, gap: spacing.xs },
+  payDetail: { paddingTop: spacing.md, borderTopWidth: 1 },
+  balance: { borderRadius: radius.md, padding: spacing.md },
+  center: { textAlign: 'center', flex: 1 },
+  tableRow: { flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: spacing.sm, paddingVertical: spacing.sm },
+  tableValue: { flex: 1, textAlign: 'right', fontVariant: ['tabular-nums'] },
+  layoutSwitch: { flexDirection: 'row', borderRadius: radius.md, padding: 2 },
+  layoutOption: { width: 38, height: 40, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
 });

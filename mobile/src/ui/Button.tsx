@@ -77,9 +77,9 @@ export function Button({
   };
 
   const sizeStyles: Record<ButtonSize, ViewStyle> = {
-    sm: { minHeight: 38, paddingVertical: spacing.xs + 2, paddingHorizontal: spacing.md + 2, borderRadius: radius.md },
-    md: { minHeight: 50, paddingVertical: spacing.md, paddingHorizontal: spacing.lg + 2, borderRadius: radius.lg - 2 },
-    lg: { minHeight: 56, paddingVertical: spacing.md + 2, paddingHorizontal: spacing.xl, borderRadius: radius.lg },
+    sm: { minHeight: 44, paddingVertical: spacing.sm, paddingHorizontal: spacing.md, borderRadius: radius.md },
+    md: { minHeight: 50, paddingVertical: spacing.sm + 2, paddingHorizontal: spacing.lg, borderRadius: radius.lg - 2 },
+    lg: { minHeight: 56, paddingVertical: spacing.md, paddingHorizontal: spacing.xl, borderRadius: radius.lg },
   };
 
   const iconSize = size === 'sm' ? 16 : size === 'lg' ? 20 : 18;
@@ -137,11 +137,12 @@ export function Button({
           <AppText
             variant="button"
             style={[
+              styles.buttonLabel,
               { color: textColor },
               size === 'sm' && { fontSize: 13, lineHeight: 18 },
               size === 'lg' && { fontSize: 16, lineHeight: 22 },
             ]}
-            numberOfLines={1}
+            numberOfLines={2}
           >
             {label}
           </AppText>
@@ -302,12 +303,19 @@ const styles = StyleSheet.create({
     width: '100%',
   },
   content: {
+    minWidth: 0,
+    flexShrink: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing.sm,
   },
+  buttonLabel: {
+    flexShrink: 1,
+    textAlign: 'center',
+  },
   iconSlot: {
+    flexShrink: 0,
     alignItems: 'center',
     justifyContent: 'center',
   },

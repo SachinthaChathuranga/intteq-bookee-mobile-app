@@ -2,21 +2,25 @@ import { useIsFocused } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { useMemo, useState } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useMinuteClock } from '../../hooks/useMinuteClock';
 import { AppText } from '../../components/AppText';
 import { useT } from '../../i18n';
 import { useMockAppStore, type DateFilterKey } from '../../store/mockAppStore';
 import { useTheme } from '../../theme/ThemeProvider';
-import { BottomSheet, Card, StatusDotLabel, haptics, radius, spacing, useToast } from '../../ui';
+import { BottomSheet, Button, Card, Input, StatusDotLabel, haptics, radius, spacing, useToast } from '../../ui';
 import { getLocalTodayIso } from '../../utils/bookingSlots';
 import { formatCurrency } from '../../utils/format';
-import { bookingMatchesDateFilter, getBookingIsoDate, getDateFilterMeta } from '../../utils/reportDates';
+import { getDateFilterMeta, isIsoDate } from '../../utils/reportDates';
 import { StaffIdentity, WorkspacePage } from './OwnerBarberDetailModal';
-import { OwnerPettyCashCards } from './OwnerPettyCashCards';
+import { OnlineBookingsButton } from './OwnerDashboardCards';
 import type { InteractiveStackParams } from '../../navigation/InteractiveNavigator';
-import { summarizeStaffDay } from '../../features/salon/payroll';
+import { roundMoney, summarizeStaffWorkdays } from '../../features/salon/payroll';
+import { getBranchReportBookings } from '../../features/salon/branchReports';
 import { useOwnerBonusTiers } from '../../features/salon/bonusSettingsStore';
-import { canTakeBookings } from '../../features/salon/staffScheduling';
+import { canTakeBookings, countBranchBookingsBlockingClose, isOwnedBranch } from '../../features/salon/staffScheduling';
+import { summarizePettyCash } from '../../features/salon/pettyCash';
+import { branchOpenNow } from '../../utils/branchHours';
 
 export function OwnerBranchAnalyticsScreen({ route, navigation }: NativeStackScreenProps<InteractiveStackParams, 'BranchAnalytics'>) {
   const { branchId } = route.params;
@@ -24,34 +28,81 @@ export function OwnerBranchAnalyticsScreen({ route, navigation }: NativeStackScr
   const t = useT();
   const { colors } = useTheme();
   const { showToast } = useToast();
-  const branch = useMockAppStore((s) => s.branches.find((item) => item.id === branchId));
+  const branch = useMockAppStore((s) => s.role === 'owner'
+    ? s.branches.find((item) => item.id === branchId && isOwnedBranch(item, s.currentUser.id))
+    : undefined);
   const staff = useMockAppStore((s) => s.staff);
+  const formerStaff = useMockAppStore((s) => s.formerStaff);
   const bookings = useMockAppStore((s) => s.bookings);
   const payouts = useMockAppStore((s) => s.barberPayouts);
+  const workdays = useMockAppStore((s) => s.staffWorkdays);
   const [dateKey, setDateKey] = useState<DateFilterKey>('TODAY');
   const [customDate, setCustomDate] = useState(getLocalTodayIso());
+  const [customEndDate, setCustomEndDate] = useState('');
   const [dateSheetOpen, setDateSheetOpen] = useState(false);
   const [assignOpen, setAssignOpen] = useState(false);
+  const [closeAttempted, setCloseAttempted] = useState(false);
+  const now = useMinuteClock();
   const toggleBarber = useMockAppStore((s) => s.toggleBranchBarber);
+  const setBranchOpenStatus = useMockAppStore((s) => s.setBranchOpenStatus);
   const expenses = useMockAppStore((s) => s.dailyExpenses);
+  const openings = useMockAppStore((s) => s.openingPettyCash);
+  const adjustments = useMockAppStore((s) => s.closingPettyCashAdjustments);
   const ownerId = useMockAppStore((s) => s.currentUser.id);
   const tiers = useOwnerBonusTiers(ownerId);
-  const today = getLocalTodayIso();
+  const today = getLocalTodayIso(now);
   const meta = getDateFilterMeta(dateKey, t);
-  const branchBookings = useMemo(() => bookings.filter(
-    (booking) => booking.branchId === branchId && !['CANCELLED', 'REJECTED'].includes(booking.status) && bookingMatchesDateFilter(booking, dateKey, t),
-  ), [bookings, branchId, dateKey, t]);
+  const { startIso, endIso } = meta;
+  const drawerClosed = useMockAppStore((s) => Boolean(s.cashierVerifications[`${branchId}:${endIso}`]));
+  const yesterday = getDateFilterMeta('YESTERDAY', t).startIso;
+  const isSingleDay = meta.startIso === meta.endIso;
+  const isToday = isSingleDay && startIso === today && !branch?.archived;
+  const showDailyExpenses = isSingleDay && meta.startIso <= today;
+  const branchBookings = useMemo(() => getBranchReportBookings(bookings, { branchId, startIso, endIso }),
+    [bookings, branchId, startIso, endIso]);
   const completed = branchBookings.filter((booking) => booking.status === 'COMPLETED');
   const income = completed.reduce((sum, booking) => sum + booking.amount, 0);
-  const barbers = staff.filter((member) => (member.assignedBranchId === branchId && canTakeBookings(member)) ||
-    branchBookings.some((booking) => booking.barberId === member.id));
-  const expenseTotal = expenses.filter((item) => item.branchId === branchId && item.date >= meta.startIso && item.date <= meta.endIso)
+  const workStaffIds = new Set(branchBookings.map((booking) => booking.barberId));
+  const pastPaymentStaffIds = new Set(payouts.filter((payment) => payment.branchId === branchId &&
+    payment.date >= startIso && payment.date <= endIso).map((payment) => payment.barberId));
+  const barbers = [
+    ...staff.filter((member) => (member.assignedBranchId === branchId && canTakeBookings(member)) || workStaffIds.has(member.id)),
+    ...Object.values(formerStaff).filter((member) => member.ownerId === ownerId &&
+      (workStaffIds.has(member.id) || pastPaymentStaffIds.has(member.id))),
+  ];
+  const expenseTotal = expenses.filter((item) => !item.voidedBy && item.branchId === branchId && item.date >= meta.startIso && item.date <= meta.endIso)
     .reduce((sum, item) => sum + item.amount, 0);
+  const cash = useMemo(() => summarizePettyCash(branchId, endIso, bookings, expenses, openings, adjustments, payouts),
+    [branchId, endIso, bookings, expenses, openings, adjustments, payouts]);
   if (!branch) return <WorkspacePage title={t('ui.owner.salonBranches')} onBack={navigation.goBack}>{null}</WorkspacePage>;
+  const open = branchOpenNow(branch, now);
+  const pendingCloseCount = closeAttempted && isToday && open ? countBranchBookingsBlockingClose(bookings, branchId, today) : 0;
+  const openDateSheet = () => setDateSheetOpen(true);
+
+  const toggleBranch = () => {
+    if (startIso !== getLocalTodayIso()) return;
+    const currentBranch = useMockAppStore.getState().branches.find((item) => item.id === branchId);
+    if (!currentBranch) return;
+    const wasOpen = branchOpenNow(currentBranch);
+    const result = setBranchOpenStatus(branchId, !wasOpen);
+    setCloseAttempted(!result.ok && result.pendingCount > 0);
+    if (result.ok) showToast({ title: t(wasOpen ? 'ui.owner.manuallyClosed' : 'ui.owner.manuallyOpened'), tone: 'success' });
+  };
+
+  const applyCustomDate = () => {
+    const start = customDate.trim();
+    const end = customEndDate.trim();
+    if (!isIsoDate(start) || (end && !isIsoDate(end))) {
+      showToast({ title: t('ui.owner.invalidDate'), tone: 'warning' });
+      return;
+    }
+    setDateKey(end && end !== start ? `RANGE:${start}:${end}` : start);
+    setDateSheetOpen(false);
+  };
 
   return (
     <WorkspacePage title={branch.name} onBack={navigation.goBack} action={
-      <Pressable accessibilityRole="button" accessibilityLabel={t('ui.owner.selectDateTitle')} onPress={() => setDateSheetOpen(true)}
+      <Pressable accessibilityRole="button" accessibilityLabel={t('ui.owner.selectDateTitle')} onPress={openDateSheet}
         style={[styles.datePicker, { backgroundColor: colors.primaryLight }]}>
         <Ionicons name="calendar-outline" size={19} color={colors.primary} />
       </Pressable>
@@ -60,10 +111,21 @@ export function OwnerBranchAnalyticsScreen({ route, navigation }: NativeStackScr
           <Card variant="ink" style={styles.summary}>
             <View style={styles.headingRow}>
               <AppText variant="caption" style={[styles.flex, { color: colors.onInkMuted }]}>{t('ui.owner.branchIncome')}</AppText>
-              <View style={[styles.period, { backgroundColor: colors.inkSubtle, borderColor: colors.highlightBorder }]}>
-                <Ionicons name="calendar-outline" size={14} color={colors.onInkMuted} />
-                <AppText variant="caption" style={{ color: colors.onInk }}>{meta.rangeLabel}</AppText>
-              </View>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t('ui.owner.selectDateTitle')}
+                accessibilityValue={{ text: meta.rangeLabel }}
+                hitSlop={6}
+                onPress={openDateSheet}
+                style={({ pressed }) => [
+                  styles.period,
+                  { backgroundColor: pressed ? colors.inkRaised : colors.inkSubtle, borderColor: colors.highlightBorder },
+                ]}
+              >
+                <Ionicons name="calendar-outline" size={14} color={colors.onInkMuted} accessible={false} />
+                <AppText variant="caption" style={[styles.periodLabel, { color: colors.onInk }]}>{meta.rangeLabel}</AppText>
+                <Ionicons name="chevron-down" size={13} color={colors.onInkMuted} accessible={false} />
+              </Pressable>
             </View>
             <AppText variant="heading1" style={{ color: colors.onInk, fontVariant: ['tabular-nums'], fontSize: 28 }}>{formatCurrency(income)}</AppText>
             <View style={[styles.metrics, { borderTopColor: colors.inkBorder }]}>
@@ -72,60 +134,90 @@ export function OwnerBranchAnalyticsScreen({ route, navigation }: NativeStackScr
               <Metric label={t('ui.owner.activeBarbers')} value={String(barbers.length)} onDark />
             </View>
           </Card>
-          <OwnerPettyCashCards key={meta.endIso} branchId={branchId} date={meta.endIso} />
-          <Card onPress={() => navigation.push('Expenses', { branchId })} padding="md" style={styles.action}>
-            <View style={[styles.expenseIcon, { backgroundColor: colors.primaryLight }]}>
-              <Ionicons name="receipt-outline" size={18} color={colors.primary} />
+          <Card padding="none" style={styles.cashCard}>
+            <View style={styles.cashHeading}>
+              <View style={[styles.cashIcon, { backgroundColor: colors.primaryLight }]}>
+                <Ionicons name="wallet-outline" size={20} color={colors.primary} />
+              </View>
+              <View style={styles.flex}>
+                <AppText variant="caption" tone="secondary">{t('ui.expenses.cashInDrawer')}</AppText>
+                <AppText variant="heading2" tone={cash.closing < 0 ? 'danger' : 'default'}>{formatCurrency(cash.closing)}</AppText>
+              </View>
             </View>
-            <View style={styles.flex}>
-              <AppText variant="bodyBold">{t('ui.expenses.title')}</AppText>
-              <AppText variant="caption">{t('ui.payroll.expensesForPeriod')}</AppText>
-            </View>
-            <AppText variant="bodyBold">{formatCurrency(expenseTotal)}</AppText>
-            <Ionicons name="chevron-forward" size={17} color={colors.textMuted} />
-          </Card>
-          <View style={styles.section}>
-            <AppText variant="heading3">{t('ui.owner.barberPerformance')}</AppText>
-            <AppText variant="caption">{t('ui.owner.barberPerformanceSub')}</AppText>
-            <Pressable onPress={() => setAssignOpen(true)} style={[styles.assign, { borderColor: colors.border, backgroundColor: colors.surface }]}>
-              <Ionicons name="person-add-outline" size={17} color={colors.text} />
-              <AppText variant="bodyBold">{t('ui.owner.assignBarbersShort')}</AppText>
+            <Pressable accessibilityRole="button" onPress={() => navigation.push('BranchSummary', { branchId, startIso, endIso })}
+              style={({ pressed }) => [styles.summaryLink, {
+                borderColor: colors.divider,
+                backgroundColor: pressed ? colors.primaryLight : colors.surfaceMuted,
+              }]}>
+              <AppText variant="bodyBold" tone="primary" style={styles.flex}>{t('ui.owner.viewBranchSummary')}</AppText>
+              <Ionicons name="arrow-forward" size={18} color={colors.primary} />
             </Pressable>
+          </Card>
+          {showDailyExpenses && (
+            <Card onPress={() => navigation.push('Expenses', { branchId, date: meta.startIso })} padding="md" style={styles.action}>
+              <View style={[styles.expenseIcon, { backgroundColor: colors.primaryLight }]}>
+                <Ionicons name="receipt-outline" size={18} color={colors.primary} />
+              </View>
+              <View style={styles.flex}>
+                <AppText variant="bodyBold">{t('ui.expenses.title')}</AppText>
+                <AppText variant="caption">{t(meta.startIso < yesterday || drawerClosed || branch.archived ? 'ui.expenses.entries' : 'ui.expenses.add')}</AppText>
+              </View>
+              <AppText variant="bodyBold">{formatCurrency(expenseTotal)}</AppText>
+              <Ionicons name="chevron-forward" size={17} color={colors.textMuted} />
+            </Card>
+          )}
+          <View style={styles.section}>
+            <View style={styles.headingRow}>
+              <AppText variant="heading3" style={styles.flex}>{t('ui.owner.barberPerformance')}</AppText>
+              <Button size="sm" fullWidth={false} variant="subtle"
+                label={t('ui.owner.serviceLog')} rightIcon="chevron-forward"
+                onPress={() => navigation.push('BranchServiceLog', { branchId, startIso, endIso })} />
+            </View>
+            {isToday && (
+              <Pressable accessibilityRole="button" onPress={() => setAssignOpen(true)} style={[styles.assign, { borderColor: colors.border, backgroundColor: colors.surface }]}>
+                <Ionicons name="person-add-outline" size={17} color={colors.text} />
+                <AppText variant="bodyBold">{t('ui.owner.assignBarbersShort')}</AppText>
+              </Pressable>
+            )}
           </View>
           {barbers.map((barber) => {
-            const work = branchBookings.filter((booking) => booking.barberId === barber.id);
-            const completed = work.filter((booking) => booking.status === 'COMPLETED');
-            const days = [...new Set([
-              ...work.map(getBookingIsoDate),
-              ...payouts.filter((p) => p.barberId === barber.id && p.branchId === branch.id && p.date >= meta.startIso && p.date <= meta.endIso).map((p) => p.date),
-              ...(meta.startIso === meta.endIso ? [meta.startIso] : []),
-            ])].map((date) => summarizeStaffDay(barber, date, bookings, payouts, tiers, today));
-            const paid = days.some((day) => day.paidOff) && days.every((day) => day.paidOff || !day.base);
-            const base = days.reduce((sum, day) => sum + day.base, 0);
-            const bonus = days.reduce((sum, day) => sum + (day.paidOff ? 0 : day.bonus), 0);
-            const earnings = completed.reduce((sum, booking) => sum + booking.amount, 0);
-            const duration = completed.reduce((sum, booking) => sum + booking.duration, 0);
+            const days = summarizeStaffWorkdays(barber, bookings, payouts, tiers, today, workdays)
+              .filter((day) => day.branchIds[0] === branchId && day.date >= startIso && day.date <= endIso);
+            const totalPay = roundMoney(days.reduce((sum, day) => sum + day.base + day.bonus, 0));
+            const paid = totalPay > 0 && days.every((day) => day.paidOff || day.base + day.bonus === 0);
             return (
-              <Card key={barber.id} onPress={() => navigation.push('StaffHistory', { staffId: barber.id })} style={styles.barber}>
+              <Card key={barber.id} padding="md" onPress={() => navigation.push('StaffHistory', { staffId: barber.id, branchId })}>
                 <View style={styles.person}>
-                  <StaffIdentity member={barber} />
-                  {base > 0 && <StatusDotLabel label={t(paid ? 'ui.payroll.salaryPaid' : 'ui.payroll.salaryUnpaid')} tone={paid ? 'success' : 'warning'} size="xs" />}
+                  <StaffIdentity member={barber} former={Boolean(formerStaff[barber.id])} paymentStatus={paid ? 'paid' : 'unpaid'} />
+                  <AppText variant="bodyBold" style={styles.payAmount}>{formatCurrency(totalPay)}</AppText>
                   <Ionicons name="chevron-forward" size={17} color={colors.textSecondary} />
-                </View>
-                <View style={[styles.metrics, { borderTopColor: colors.divider }]}>
-                  <Metric label={t('ui.owner.incomeShort')} value={formatCurrency(earnings)} />
-                  <Metric label={t('ui.owner.bookingsShort')} value={String(work.length)} />
-                  <Metric label={t('ui.payroll.workDuration')} value={t('ui.booking.mins', { mins: duration })} />
-                </View>
-                <View style={styles.headingRow}>
-                  <AppText variant="caption">{t('ui.payroll.salary')}</AppText>
-                  <AppText variant="bodyBold">{bonus > 0
-                    ? t('ui.payroll.withBonus', { salary: formatCurrency(base), bonus: formatCurrency(bonus) })
-                    : formatCurrency(base)}</AppText>
                 </View>
               </Card>
             );
           })}
+          {isToday && (
+            <Card style={styles.branchControls}>
+              <View style={styles.headingRow}>
+                <AppText variant="bodyBold" style={styles.flex}>{t('ui.owner.branchControls')}</AppText>
+                <StatusDotLabel label={t(open ? 'ui.status.openToday' : 'ui.status.closedToday')} tone={open ? 'success' : 'muted'} />
+              </View>
+              <View style={styles.headingRow}>
+                <OnlineBookingsButton branch={branch} />
+              </View>
+              <Button variant={open ? 'danger' : 'secondary'}
+                leftIcon={open ? 'lock-closed-outline' : 'lock-open-outline'}
+                label={t(open ? 'ui.owner.closeBranch' : 'ui.owner.openBranchNow')}
+                onPress={toggleBranch} />
+              {pendingCloseCount > 0 && (
+                <View style={styles.closeWarning}>
+                  <Ionicons name="information-circle-outline" size={16} color={colors.warning} accessible={false} />
+                  <AppText accessibilityRole="alert" accessibilityLiveRegion="polite" variant="caption" tone="warning" style={styles.flex}>
+                    {t('ui.owner.activeBookingNotice', { count: pendingCloseCount })}
+                  </AppText>
+                </View>
+              )}
+            </Card>
+          )}
         </ScrollView>
         <BottomSheet visible={isFocused && dateSheetOpen} onClose={() => setDateSheetOpen(false)} title={t('ui.owner.selectDateTitle')} subtitle={t('ui.owner.selectDateSub')}>
           <View style={styles.options}>
@@ -133,19 +225,15 @@ export function OwnerBranchAnalyticsScreen({ route, navigation }: NativeStackScr
               <View><AppText variant="bodyBold">{getDateFilterMeta(key, t).titleLabel}</AppText><AppText variant="caption">{getDateFilterMeta(key, t).rangeLabel}</AppText></View>
               {dateKey === key ? <Ionicons name="checkmark" size={19} color={colors.primary} /> : null}
             </Pressable>)}
-            <AppText variant="label">{t('ui.owner.customDate')}</AppText>
-            <View style={styles.customRow}>
-              <TextInput value={customDate} onChangeText={setCustomDate} placeholder={t('ui.owner.datePlaceholder')} placeholderTextColor={colors.placeholder} style={[styles.input, { backgroundColor: colors.inputBackground, borderColor: colors.border, color: colors.text }]} />
-              <Pressable onPress={() => {
-                const valid = /^\d{4}-\d{2}-\d{2}$/.test(customDate) && !Number.isNaN(Date.parse(customDate)) && new Date(customDate).toISOString().slice(0, 10) === customDate;
-                if (!valid) { showToast({ title: t('ui.owner.invalidDate'), tone: 'warning' }); return; }
-                setDateKey(customDate); setDateSheetOpen(false);
-              }} style={[styles.apply, { backgroundColor: colors.primary }]}><AppText variant="label" style={{ color: colors.onPrimary }}>{t('common.apply')}</AppText></Pressable>
-            </View>
+            <Input label={t('ui.owner.customDate')} accessibilityLabel={t('ui.owner.customDate')} maxLength={10}
+              value={customDate} onChangeText={setCustomDate} placeholder={t('ui.owner.datePlaceholder')} />
+            <Input label={t('ui.owner.customEndDate')} accessibilityLabel={t('ui.owner.customEndDate')} maxLength={10}
+              value={customEndDate} onChangeText={setCustomEndDate} placeholder={t('ui.owner.datePlaceholder')} />
+            <Button label={t('common.apply')} onPress={applyCustomDate} />
           </View>
         </BottomSheet>
-        <BottomSheet visible={isFocused && assignOpen} onClose={() => setAssignOpen(false)} title={t('ui.owner.assignBarbersShort')}>
-          {staff.filter(canTakeBookings).map((member) => (
+        <BottomSheet visible={isFocused && isToday && assignOpen} onClose={() => setAssignOpen(false)} title={t('ui.owner.assignBarbersShort')}>
+          {staff.filter((member) => member.ownerId === ownerId && member.role !== 'MANAGER' && canTakeBookings(member)).map((member) => (
             <Pressable key={member.id} style={[styles.option, { backgroundColor: colors.surface, borderColor: colors.border }]}
               onPress={() => {
                 if (!toggleBarber(branch.id, member.id)) showToast({ title: t('ui.payroll.moveBlocked'), tone: 'warning' });
@@ -161,7 +249,7 @@ export function OwnerBranchAnalyticsScreen({ route, navigation }: NativeStackScr
 
 function Metric({ label, value, onDark = false }: { label: string; value: string; onDark?: boolean }) {
   const { colors } = useTheme();
-  return <View style={styles.metric}><AppText variant="caption" style={{ color: onDark ? colors.onInkMuted : colors.textMuted, fontSize: 10 }} numberOfLines={2}>{label}</AppText><AppText variant="bodyBold" style={{ color: onDark ? colors.onInk : colors.text, fontVariant: ['tabular-nums'] }} numberOfLines={1}>{value}</AppText></View>;
+  return <View style={styles.metric}><AppText variant="caption" style={{ color: onDark ? colors.onInkMuted : colors.textMuted, fontSize: 10 }} numberOfLines={2}>{label}</AppText><AppText variant="bodyBold" style={{ color: onDark ? colors.onInk : colors.text, fontVariant: ['tabular-nums'] }} numberOfLines={2}>{value}</AppText></View>;
 }
 
 const styles = StyleSheet.create({
@@ -170,11 +258,19 @@ const styles = StyleSheet.create({
   datePicker: { width: 44, height: 44, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
   headingRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm },
   summary: { borderRadius: radius.xxl, gap: spacing.sm },
-  period: { flexDirection: 'row', alignItems: 'center', flexShrink: 1, gap: 6, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderWidth: 1, borderRadius: radius.md },
+  cashCard: { overflow: 'hidden' },
+  cashHeading: { padding: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  cashIcon: { width: 44, height: 44, borderRadius: radius.lg, alignItems: 'center', justifyContent: 'center' },
+  summaryLink: { minHeight: 44, borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  period: { flexDirection: 'row', alignItems: 'center', flexShrink: 1, minHeight: 32, gap: 6, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderWidth: 1, borderRadius: radius.md },
+  periodLabel: { flexShrink: 1 },
   metrics: { flexDirection: 'row', borderTopWidth: 1, paddingTop: spacing.md, gap: spacing.sm }, metric: { flex: 1, gap: 4 },
   action: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   expenseIcon: { width: 36, height: 36, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
   section: { gap: 4, marginTop: spacing.sm }, assign: { minHeight: 46, borderWidth: 1, borderRadius: radius.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, marginTop: spacing.sm },
-  barber: { gap: spacing.md }, person: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  options: { gap: spacing.sm }, option: { minHeight: 54, borderRadius: radius.md, borderWidth: 1, padding: spacing.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, customRow: { flexDirection: 'row', gap: spacing.sm }, input: { flex: 1, minHeight: 44, borderRadius: radius.md, borderWidth: 1, paddingHorizontal: spacing.md }, apply: { minWidth: 76, minHeight: 44, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
+  person: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  payAmount: { flexShrink: 1, textAlign: 'right', fontVariant: ['tabular-nums'] },
+  branchControls: { gap: spacing.sm },
+  closeWarning: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+  options: { gap: spacing.sm }, option: { minHeight: 54, borderRadius: radius.md, borderWidth: 1, padding: spacing.md, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
 });

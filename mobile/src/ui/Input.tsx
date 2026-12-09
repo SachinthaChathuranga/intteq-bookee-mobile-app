@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { forwardRef, useState, type ReactNode } from 'react';
+import { forwardRef, useState, type ComponentRef, type ReactNode } from 'react';
 import {
   Pressable,
   StyleSheet,
@@ -10,6 +10,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { AppText } from '../components/AppText';
+import { useT } from '../i18n';
 import { useTheme } from '../theme/ThemeProvider';
 import { radius, spacing, typography } from './tokens';
 
@@ -23,11 +24,12 @@ export interface InputProps extends TextInputProps {
   containerStyle?: StyleProp<ViewStyle>;
 }
 
-export const Input = forwardRef<TextInput, InputProps>(function Input(
-  { label, error, helperText, leftIcon, rightIcon, onClear, containerStyle, style, onFocus, onBlur, value, ...rest },
+export const Input = forwardRef<ComponentRef<typeof TextInput>, InputProps>(function Input(
+  { label, error, helperText, leftIcon, rightIcon, onClear, containerStyle, style, onFocus, onBlur, value, multiline, accessibilityLabel, ...rest },
   ref,
 ) {
   const { colors } = useTheme();
+  const t = useT();
   const [focused, setFocused] = useState(false);
 
   const borderColor = error
@@ -75,8 +77,10 @@ export const Input = forwardRef<TextInput, InputProps>(function Input(
       >
         {leftIcon ? <View style={styles.iconLeft}>{renderIcon(leftIcon)}</View> : null}
         <TextInput
-          ref={ref as any}
+          ref={ref}
           value={value}
+          accessibilityLabel={accessibilityLabel ?? label}
+          multiline={multiline}
           placeholderTextColor={colors.placeholder}
           onFocus={(e) => {
             setFocused(true);
@@ -88,6 +92,7 @@ export const Input = forwardRef<TextInput, InputProps>(function Input(
           }}
           style={[
             styles.input,
+            multiline ? styles.multiline : styles.singleLine,
             {
               color: colors.text,
             },
@@ -101,7 +106,7 @@ export const Input = forwardRef<TextInput, InputProps>(function Input(
             hitSlop={10}
             style={styles.iconRight}
             accessibilityRole="button"
-            accessibilityLabel="Clear input"
+            accessibilityLabel={t('common.clear')}
           >
             <Ionicons name="close-circle" size={18} color={colors.textMuted} />
           </Pressable>
@@ -148,10 +153,10 @@ export function SearchInput({ value, onClear, ...rest }: SearchInputProps) {
 
 const styles = StyleSheet.create({
   container: {
-    gap: spacing.xs + 2,
+    minWidth: 0,
+    gap: spacing.xs,
   },
   label: {
-    marginLeft: 2,
     fontSize: 13,
   },
   inputWrapper: {
@@ -159,7 +164,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     minHeight: 52,
     borderRadius: radius.lg - 2,
-    paddingHorizontal: spacing.md + 2,
+    paddingHorizontal: spacing.md,
   },
   iconLeft: {
     marginRight: spacing.sm,
@@ -169,8 +174,18 @@ const styles = StyleSheet.create({
   },
   input: {
     flex: 1,
+    minWidth: 0,
     ...typography.body,
-    paddingVertical: spacing.sm + 2,
+    paddingHorizontal: 0,
+  },
+  singleLine: {
+    minHeight: 48,
+    paddingVertical: spacing.sm,
+    textAlignVertical: 'center',
+  },
+  multiline: {
+    paddingVertical: spacing.md,
+    textAlignVertical: 'top',
   },
   feedbackRow: {
     flexDirection: 'row',

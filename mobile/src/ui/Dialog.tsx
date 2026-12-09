@@ -3,6 +3,7 @@ import { Modal, Pressable, StyleSheet, View } from 'react-native';
 import { AppText } from '../components/AppText';
 import { useTheme } from '../theme/ThemeProvider';
 import { Button } from './Button';
+import { ModalToastViewport } from './Toast';
 import { getShadow, radius, spacing } from './tokens';
 
 export interface ConfirmationDialogProps {
@@ -98,6 +99,7 @@ export function ConfirmationDialog({
             />
           </View>
         </View>
+        <ModalToastViewport visible={visible} />
       </View>
     </Modal>
   );

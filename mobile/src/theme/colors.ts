@@ -97,6 +97,10 @@ export interface ThemeGradients {
   favorites: string;
   /** Moving highlight band for skeleton shimmer. */
   shimmer: string;
+  /** Blue sweep over an active service panel. */
+  servingSheen: string;
+  /** Shine over the owner take-home total. */
+  takeHomeSheen: string;
 }
 
 export const lightColors: ThemeColors = {
@@ -247,6 +251,8 @@ export const lightGradients: ThemeGradients = {
   brand: `linear-gradient(175deg, ${palette.blue600} 15%, ${palette.blue700} 100%)`,
   favorites: `linear-gradient(90deg, ${palette.blue600} 0%, ${palette.blue700} 100%)`,
   shimmer: `linear-gradient(90deg, ${palette.transparent} 0%, ${palette.whiteAlpha42} 50%, ${palette.transparent} 100%)`,
+  servingSheen: `linear-gradient(90deg, ${palette.transparent} 0%, ${palette.azureAlpha10} 50%, ${palette.transparent} 100%)`,
+  takeHomeSheen: `linear-gradient(115deg, ${palette.transparent} 12%, ${palette.azureAlpha16} 40%, ${palette.whiteAlpha86} 55%, ${palette.transparent} 86%)`,
 };
 
 export const darkGradients: ThemeGradients = {
@@ -257,4 +263,6 @@ export const darkGradients: ThemeGradients = {
   brand: `linear-gradient(175deg, ${palette.blue400} 15%, ${palette.blue500} 100%)`,
   favorites: `linear-gradient(90deg, ${palette.blue600} 0%, ${palette.blue800} 100%)`,
   shimmer: `linear-gradient(90deg, ${palette.transparent} 0%, ${palette.whiteAlpha14} 50%, ${palette.transparent} 100%)`,
+  servingSheen: `linear-gradient(90deg, ${palette.transparent} 0%, ${palette.azureAlpha16} 50%, ${palette.transparent} 100%)`,
+  takeHomeSheen: `linear-gradient(115deg, ${palette.transparent} 12%, ${palette.azureAlpha30} 40%, ${palette.whiteAlpha22} 55%, ${palette.transparent} 86%)`,
 };

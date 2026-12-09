@@ -1,4 +1,4 @@
-import { forwardRef, type ReactNode } from 'react';
+import { forwardRef, type ComponentRef, type ReactNode } from 'react';
 import type { TextInput, TextInputProps } from 'react-native';
 import { Input } from '../ui/Input';
 
@@ -9,7 +9,7 @@ interface Props extends TextInputProps {
   rightIcon?: ReactNode;
 }
 
-export const TextField = forwardRef<TextInput, Props>(function TextField(
+export const TextField = forwardRef<ComponentRef<typeof TextInput>, Props>(function TextField(
   { label, error, leftIcon, rightIcon, ...rest },
   ref,
 ) {

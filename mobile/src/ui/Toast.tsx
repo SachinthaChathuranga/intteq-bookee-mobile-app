@@ -3,6 +3,9 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -27,66 +30,89 @@ interface ToastContextValue {
   showToast: (options: ToastOptions) => void;
 }
 
-const ToastContext = createContext<ToastContextValue>({
-  showToast: () => {},
-});
+const ToastContext = createContext<ToastContextValue>({ showToast: () => {} });
+
+interface ToastDisplay {
+  toast: ToastOptions | null;
+  translateY: Animated.Value;
+  opacity: Animated.Value;
+  hideToast: () => void;
+  layerId?: string;
+  registerLayer: (id: string) => () => void;
+}
+
+const ToastDisplayContext = createContext<ToastDisplay | null>(null);
 
 export function ToastProvider({ children }: { children: ReactNode }) {
-  const { colors } = useTheme();
-  const insets = useSafeAreaInsets();
   const [toast, setToast] = useState<ToastOptions | null>(null);
+  const [layers, setLayers] = useState<string[]>([]);
   const translateY = useRef(new Animated.Value(-120)).current;
   const opacity = useRef(new Animated.Value(0)).current;
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  useEffect(() => () => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+  }, []);
+
+  const registerLayer = useCallback((id: string) => {
+    setLayers((previous) => [...previous, id]);
+    return () => setLayers((previous) => previous.filter((item) => item !== id));
+  }, []);
+
   const hideToast = useCallback(() => {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
     Animated.parallel([
-      Animated.timing(translateY, {
-        toValue: -120,
-        duration: 220,
-        useNativeDriver: true,
-      }),
-      Animated.timing(opacity, {
-        toValue: 0,
-        duration: 200,
-        useNativeDriver: true,
-      }),
-    ]).start(() => setToast(null));
+      Animated.timing(translateY, { toValue: -120, duration: 220, useNativeDriver: true }),
+      Animated.timing(opacity, { toValue: 0, duration: 200, useNativeDriver: true }),
+    ]).start(({ finished }) => { if (finished) setToast(null); });
   }, [opacity, translateY]);
 
-  const showToast = useCallback(
-    (options: ToastOptions) => {
-      if (timerRef.current) clearTimeout(timerRef.current);
-      setToast(options);
-      if (options.tone === 'success') {
-        successNotification();
-      } else {
-        lightImpact();
-      }
-      translateY.setValue(-100);
-      opacity.setValue(0);
+  const showToast = useCallback((options: ToastOptions) => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    translateY.stopAnimation();
+    opacity.stopAnimation();
+    setToast(options);
+    if (options.tone === 'success') successNotification();
+    else lightImpact();
+    translateY.setValue(-100);
+    opacity.setValue(0);
+    Animated.parallel([
+      Animated.spring(translateY, { toValue: 0, useNativeDriver: true, speed: 22, bounciness: 6 }),
+      Animated.timing(opacity, { toValue: 1, duration: 180, useNativeDriver: true }),
+    ]).start();
+    timerRef.current = setTimeout(hideToast, options.durationMs ?? 3200);
+  }, [hideToast, opacity, translateY]);
 
-      Animated.parallel([
-        Animated.spring(translateY, {
-          toValue: 0,
-          useNativeDriver: true,
-          speed: 22,
-          bounciness: 6,
-        }),
-        Animated.timing(opacity, {
-          toValue: 1,
-          duration: 180,
-          useNativeDriver: true,
-        }),
-      ]).start();
-
-      timerRef.current = setTimeout(() => {
-        hideToast();
-      }, options.durationMs ?? 3200);
-    },
-    [hideToast, opacity, translateY],
+  const layerId = layers[layers.length - 1];
+  return (
+    <ToastContext.Provider value={{ showToast }}>
+      <ToastDisplayContext.Provider value={{ toast, translateY, opacity, hideToast, layerId, registerLayer }}>
+        {children}
+        {!layerId && <ToastCard />}
+      </ToastDisplayContext.Provider>
+    </ToastContext.Provider>
   );
+}
 
+export function ModalToastViewport({ visible }: { visible: boolean }) {
+  const id = useId();
+  const display = useContext(ToastDisplayContext);
+  const registerLayer = display?.registerLayer;
+  useLayoutEffect(() => {
+    if (visible) return registerLayer?.(id);
+  }, [id, visible, registerLayer]);
+  return visible && display?.layerId === id ? <ToastCard /> : null;
+}
+
+function ToastCard() {
+  const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
+  const display = useContext(ToastDisplayContext);
+  if (!display?.toast) return null;
+  const { toast, translateY, opacity, hideToast } = display;
   const tone = toast?.tone ?? 'info';
   const iconMap: Record<ToastTone, keyof typeof Ionicons.glyphMap> = {
     success: 'checkmark-circle',
@@ -117,50 +143,26 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <ToastContext.Provider value={{ showToast }}>
-      {children}
-      {toast ? (
-        <Animated.View
-          pointerEvents="box-none"
-          style={[
-            styles.wrapper,
-            {
-              top: Math.max(insets.top + spacing.sm, spacing.lg),
-              opacity,
-              transform: [{ translateY }],
-            },
-          ]}
-        >
-          <Pressable
-            onPress={hideToast}
-            style={[
-              styles.toastCard,
-              getShadow(colors, 'lg'),
-              {
-                backgroundColor: colors.elevatedSurface,
-                borderColor: borderMap[tone],
-              },
-            ]}
-          >
-            <View style={[styles.accentBar, { backgroundColor: colorMap[tone] }]} />
-            <View style={[styles.iconBadge, { backgroundColor: bgMap[tone] }]}>
-              <Ionicons name={iconMap[tone]} size={20} color={colorMap[tone]} />
-            </View>
-            <View style={styles.textCol}>
-              <AppText variant="bodyBold" numberOfLines={1}>
-                {toast.title}
-              </AppText>
-              {toast.message ? (
-                <AppText variant="caption" style={{ color: colors.textSecondary }} numberOfLines={2}>
-                  {toast.message}
-                </AppText>
-              ) : null}
-            </View>
-            <Ionicons name="close" size={18} color={colors.textMuted} />
-          </Pressable>
-        </Animated.View>
-      ) : null}
-    </ToastContext.Provider>
+    <Animated.View pointerEvents="box-none" style={[
+      styles.wrapper,
+      { top: Math.max(insets.top + spacing.sm, spacing.lg), opacity, transform: [{ translateY }] },
+    ]}>
+      <Pressable accessibilityLiveRegion="polite" onPress={hideToast} style={[
+        styles.toastCard,
+        getShadow(colors, 'lg'),
+        { backgroundColor: colors.elevatedSurface, borderColor: borderMap[tone] },
+      ]}>
+        <View style={[styles.accentBar, { backgroundColor: colorMap[tone] }]} />
+        <View style={[styles.iconBadge, { backgroundColor: bgMap[tone] }]}>
+          <Ionicons name={iconMap[tone]} size={20} color={colorMap[tone]} />
+        </View>
+        <View style={styles.textCol}>
+          <AppText variant="bodyBold" numberOfLines={2}>{toast.title}</AppText>
+          {!!toast.message && <AppText variant="caption" tone="secondary" numberOfLines={2}>{toast.message}</AppText>}
+        </View>
+        <Ionicons name="close" size={18} color={colors.textMuted} />
+      </Pressable>
+    </Animated.View>
   );
 }
 

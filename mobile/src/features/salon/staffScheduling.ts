@@ -1,10 +1,50 @@
-import type { AppRole, MasterService, RegisteredUser, SalonBooking, StaffMember } from '../../store/mockAppStore';
-import { parseTimeSlotToMinutes, SCHEDULE_ACTIVE_STATUSES } from '../../utils/bookingSlots';
+import type { AppRole, MasterService, RegisteredUser, SalonBooking, SalonBranch, StaffMember, StaffMemberRole } from '../../store/mockAppStore';
+import { SCHEDULE_ACTIVE_STATUSES } from '../../utils/bookingSlots';
 import { normalizeDigits } from '../../utils/format';
+import { normalizeSlMobile } from '../../utils/phone';
 import { getBookingIsoDate } from '../../utils/reportDates';
 
+export const ANY_WALK_IN_BARBER = 'ANY';
+
+export const staffWorkspaceRoles = { BARBER: 'barber', RECEPTIONIST: 'receptionist', MANAGER: 'manager' } satisfies Record<StaffMemberRole, AppRole>;
+
+export function getManagedBranchIds(member: StaffMember | undefined) {
+  if (member?.role !== 'MANAGER') return [];
+  return member.managedBranchIds ?? (member.assignedBranchId ? [member.assignedBranchId] : []);
+}
+
+export function findWalkInCustomer(users: RegisteredUser[], phone: string) {
+  if (!phone) return undefined;
+  const matches = users.filter((user) => normalizeSlMobile(user.phone) === phone);
+  return matches.find((user) => user.isRegistered) ?? matches[0];
+}
+
+export function canTakeWalkInServices(member: StaffMember, serviceIds: string[]) {
+  const allowed = member.assignedServiceIds;
+  return canTakeBookings(member) && (!allowed || serviceIds.every((id) => allowed.includes(id)));
+}
+
+export function isWaitingGeneralWalkIn(booking: SalonBooking) {
+  return booking.isWalkIn && booking.barberId === ANY_WALK_IN_BARBER && booking.status === 'APPROVED';
+}
+
+export function getNextWalkInForChair(
+  bookings: SalonBooking[],
+  barber: StaffMember,
+  services: MasterService[],
+) {
+  // Live walk-ins are appended in join order. Timed appointments keep their own seating controls.
+  return bookings.find((booking) =>
+    booking.branchId === barber.assignedBranchId && booking.isWalkIn && booking.joinedAt !== undefined &&
+    booking.status === 'APPROVED' && !booking.noShowFlagged &&
+    (booking.barberId === barber.id || isWaitingGeneralWalkIn(booking)) &&
+    coversBooking(barber, booking, services),
+  );
+}
+
 export function canTakeBookings(member: StaffMember) {
-  return member.role === 'BARBER' || member.canPerformServices === true;
+  return member.role === 'BARBER' ||
+    (member.assignedServiceIds ? member.assignedServiceIds.length > 0 : member.canPerformServices === true);
 }
 
 export function coversBooking(member: StaffMember, booking: SalonBooking, services: MasterService[]) {
@@ -16,70 +56,59 @@ export function coversBooking(member: StaffMember, booking: SalonBooking, servic
   ));
 }
 
-function intervals(booking: SalonBooking) {
-  const slots = [booking.timeSlot];
-  if (booking.status === 'SUGGESTED' && booking.suggestedTimeSlot) slots.push(booking.suggestedTimeSlot);
-  return slots.map((slot) => {
-    const start = parseTimeSlotToMinutes(slot);
-    return { start, end: start + Math.max(15, booking.duration) };
-  });
+export function bookingServiceIds(booking: SalonBooking, services: MasterService[]) {
+  if (booking.serviceIds?.length) {
+    return booking.serviceIds.every((id) => services.some((service) => service.id === id)) ? booking.serviceIds : [];
+  }
+  const selected = booking.serviceNames.map((name) => services.filter((service) => service.name === name));
+  return selected.every((matches) => matches.length === 1) ? selected.map((matches) => matches[0]!.id) : [];
 }
 
-export function planStaffTransfer(
+function isActiveBooking(booking: SalonBooking, today: string) {
+  return SCHEDULE_ACTIVE_STATUSES.has(booking.status) &&
+    (booking.status === 'IN_CHAIR' || getBookingIsoDate(booking) >= today);
+}
+
+export function hasCurrentStaffBookings(staffId: string, bookings: SalonBooking[], today: string) {
+  return bookings.some((booking) => isActiveBooking(booking, today) && (
+    booking.barberId === staffId ||
+    (booking.status === 'PENDING' && booking.requestedBarberId === staffId) ||
+    (booking.status === 'SUGGESTED' && booking.suggestedBarberId === staffId)
+  ));
+}
+
+export function hasIncompatibleStaffBooking(
+  member: StaffMember, bookings: SalonBooking[], services: MasterService[], today: string,
+) {
+  return bookings.some((booking) =>
+    (booking.barberId === member.id || booking.suggestedBarberId === member.id) &&
+    isActiveBooking(booking, today) &&
+    (!canTakeBookings(member) || !coversBooking(member, booking, services)));
+}
+
+export function hasStaffBookingsOutsideBranch(
   member: StaffMember,
   branchId: string | null,
   bookings: SalonBooking[],
   staff: StaffMember[],
-  services: MasterService[],
   today: string,
-): SalonBooking[] | null {
-  const active = bookings.filter((b) => SCHEDULE_ACTIVE_STATUSES.has(b.status) && getBookingIsoDate(b) >= today);
-  const affected = active.filter((b) =>
-    b.branchId !== branchId && (b.barberId === member.id || b.suggestedBarberId === member.id),
-  );
-  if (!affected.length) return bookings;
-  if (affected.some((b) => b.status === 'IN_CHAIR' || b.isWalkIn)) return null;
-
-  const replacements = new Map<string, string>();
-  const options = affected.map((booking) => ({
-    booking,
-    candidates: staff.filter((candidate) => candidate.id !== member.id && canTakeBookings(candidate) &&
-      candidate.assignedBranchId === booking.branchId && coversBooking(candidate, booking, services)),
-  })).sort((a, b) => a.candidates.length - b.candidates.length);
-  const affectedIds = new Set(affected.map((b) => b.id));
-  const conflicts = (a: SalonBooking, b: SalonBooking) =>
-    getBookingIsoDate(a) === getBookingIsoDate(b) &&
-    (b.isWalkIn || intervals(a).some((slot) => intervals(b).some((other) => slot.start < other.end && other.start < slot.end)));
-
-  const allocate = (index: number): boolean => {
-    const option = options[index];
-    if (!option) return true;
-    for (const candidate of option.candidates) {
-      const busy = active.some((booking) => (
-        (!affectedIds.has(booking.id) && [booking.barberId, booking.suggestedBarberId].includes(candidate.id)) ||
-        replacements.get(booking.id) === candidate.id
-      ) && conflicts(option.booking, booking));
-      if (busy) continue;
-      replacements.set(option.booking.id, candidate.id);
-      if (allocate(index + 1)) return true;
-      replacements.delete(option.booking.id);
+) {
+  const staffIds = new Set([member.id]);
+  if (canTakeBookings(member)) {
+    const phone = normalizeDigits(member.phone);
+    const email = member.email?.trim().toLowerCase();
+    for (const candidate of staff) {
+      if ((member.userId && candidate.userId === member.userId) ||
+        (phone.length >= 9 && normalizeDigits(candidate.phone) === phone) ||
+        (email && candidate.email?.trim().toLowerCase() === email)) {
+        staffIds.add(candidate.id);
+      }
     }
-    return false;
-  };
-
-  if (!allocate(0)) return null;
-  return bookings.map((booking) => {
-    const replacement = replacements.get(booking.id);
-    if (!replacement) return booking;
-    const assigned = staff.find((candidate) => candidate.id === replacement)!;
-    return {
-      ...booking,
-      barberId: replacement,
-      requestedTarget: booking.requestedBarberId !== 'ANY' && assigned.hasSmartphone && assigned.inviteStatus === 'ACCEPTED' ? 'BARBER' : 'RECEPTIONIST',
-      requestedBarberId: booking.requestedBarberId === member.id ? replacement : booking.requestedBarberId,
-      suggestedBarberId: booking.suggestedBarberId ? replacement : undefined,
-    };
-  });
+  }
+  return bookings.some((booking) =>
+    booking.branchId !== branchId && isActiveBooking(booking, today) &&
+    (staffIds.has(booking.barberId) || (booking.suggestedBarberId !== undefined && staffIds.has(booking.suggestedBarberId))),
+  );
 }
 
 export function getStaffWorkspaceMember({ role, staff, currentUser, loggedInBarberId }: {
@@ -88,19 +117,52 @@ export function getStaffWorkspaceMember({ role, staff, currentUser, loggedInBarb
   currentUser: RegisteredUser;
   loggedInBarberId: string;
 }) {
-  if (role !== 'barber' && role !== 'receptionist') return undefined;
+  if (role === 'owner' || role === 'customer') return undefined;
   const phone = normalizeDigits(currentUser.phone);
   const owned = staff.filter((member) => member.inviteStatus === 'ACCEPTED' && (
     member.userId === currentUser.id ||
     (!member.userId && phone.length >= 9 && phone === normalizeDigits(member.phone))
   ));
-  if (role === 'receptionist') return owned.find((member) => member.role === 'RECEPTIONIST');
+  if (role !== 'barber') return owned.find((member) => staffWorkspaceRoles[member.role] === role);
   return owned.find((member) => member.id === loggedInBarberId && canTakeBookings(member)) ??
     owned.find((member) => member.role === 'BARBER');
 }
 
+export function getStaffWorkspaceBranch(state: Parameters<typeof getStaffWorkspaceMember>[0] & {
+  branches: SalonBranch[];
+  managerBranchId: string | null;
+}) {
+  const member = getStaffWorkspaceMember(state);
+  if (state.role !== 'manager') return state.branches.find((branch) => !branch.archived && branch.id === member?.assignedBranchId);
+  const assigned = getManagedBranchIds(member);
+  return state.branches.find((branch) => !branch.archived && branch.id === state.managerBranchId && assigned.includes(branch.id)) ??
+    state.branches.find((branch) => !branch.archived && assigned.includes(branch.id));
+}
+
 export function canManageBranch(role: AppRole, member: StaffMember | undefined, branchId: string) {
-  return role === 'owner' || (role !== 'customer' && member?.assignedBranchId === branchId);
+  if (role === 'manager') return getManagedBranchIds(member).includes(branchId);
+  return role === 'owner' || ((role === 'barber' || role === 'receptionist') && member?.assignedBranchId === branchId);
+}
+
+export function canAccessCashier(role: AppRole, member: StaffMember | undefined, branch: SalonBranch, userId: string) {
+  return role === 'owner' ? isOwnedBranch(branch, userId) : !branch.archived && role === 'manager' && canManageBranch(role, member, branch.id);
+}
+
+export function canPayStaffAtBranch(
+  role: AppRole, actor: StaffMember | undefined, userId: string, member: StaffMember, branch: SalonBranch,
+) {
+  if (role === 'owner') return isOwnedBranch(branch, userId) && (!member.ownerId || member.ownerId === userId);
+  return !branch.archived && role === 'manager' && member.role === 'BARBER' &&
+    (!member.ownerId || member.ownerId === (branch.ownerId ?? actor?.ownerId)) &&
+    canManageBranch(role, actor, branch.id);
+}
+
+export function isOwnedBranch(branch: SalonBranch, ownerId: string) {
+  return branch.ownerId === ownerId;
+}
+
+export function countBranchBookingsBlockingClose(bookings: SalonBooking[], branchId: string, today: string) {
+  return bookings.filter((booking) => booking.branchId === branchId && isActiveBooking(booking, today)).length;
 }
 
 export function canAssignStaffBooking(role: AppRole, member: StaffMember | undefined, branchId: string, barberId: string) {
@@ -118,4 +180,27 @@ export function canReviewRequest(booking: SalonBooking, role: AppRole, member: S
 
 export function canDeclineRequest(booking: SalonBooking, role: AppRole, member: StaffMember | undefined) {
   return canReviewRequest(booking, role, member) && (role !== 'barber' || booking.requestedBarberId !== 'ANY');
+}
+
+export function getBranchBookingRequests(
+  bookings: SalonBooking[],
+  branchId: string,
+  today: string,
+  role: AppRole,
+  member: StaffMember | undefined,
+) {
+  return bookings.filter((booking) =>
+    booking.branchId === branchId && getBookingIsoDate(booking) === today &&
+    (booking.status === 'PENDING' || booking.status === 'SUGGESTED') &&
+    canReviewRequest(booking, role, member),
+  );
+}
+
+export function getNewFloorRequests(
+  bookings: SalonBooking[], previousBookings: SalonBooking[], branchId: string, today: string,
+  role: AppRole, member: StaffMember | undefined,
+) {
+  const pendingIds = new Set(previousBookings.filter((booking) => booking.status === 'PENDING').map((booking) => booking.id));
+  return getBranchBookingRequests(bookings, branchId, today, role, member)
+    .filter((booking) => booking.status === 'PENDING' && !pendingIds.has(booking.id));
 }

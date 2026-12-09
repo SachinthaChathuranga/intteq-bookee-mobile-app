@@ -1,7 +1,6 @@
-import { useEffect, useState } from 'react';
 import { StyleSheet, View, type DimensionValue, type StyleProp, type ViewStyle } from 'react-native';
-import Animated, { Easing, cancelAnimation, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
 import { useTheme } from '../theme/ThemeProvider';
+import { ShimmerOverlay } from './motion';
 import { radius, spacing } from './tokens';
 
 export interface SkeletonProps {
@@ -18,35 +17,13 @@ export function Skeleton({
   style,
 }: SkeletonProps) {
   const { colors, gradients } = useTheme();
-  const [layoutWidth, setLayoutWidth] = useState(0);
-  const progress = useSharedValue(0);
-  const reduceMotion = useReducedMotion();
-  const bandWidth = layoutWidth * 0.65;
-
-  const highlightStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: (layoutWidth + bandWidth) * progress.value - bandWidth }],
-  }));
-
-  useEffect(() => {
-    if (reduceMotion) return;
-    progress.value = 0;
-    progress.value = withRepeat(withTiming(1, { duration: 1450, easing: Easing.linear }), -1);
-    return () => cancelAnimation(progress);
-  }, [progress, reduceMotion]);
-
   return (
     <View
       accessible={false}
       importantForAccessibility="no-hide-descendants"
-      onLayout={reduceMotion ? undefined : (event) => setLayoutWidth(event.nativeEvent.layout.width)}
       style={[{ width, height, borderRadius, backgroundColor: colors.border }, style, styles.clip]}
     >
-      {!reduceMotion && layoutWidth > 0 ? (
-        <Animated.View
-          pointerEvents="none"
-          style={[styles.highlight, { width: bandWidth, experimental_backgroundImage: gradients.shimmer }, highlightStyle]}
-        />
-      ) : null}
+      <ShimmerOverlay gradient={gradients.shimmer} />
     </View>
   );
 }
@@ -104,7 +81,6 @@ export function SkeletonLoader({ count = 3 }: { count?: number }) {
 
 const styles = StyleSheet.create({
   clip: { overflow: 'hidden' },
-  highlight: { position: 'absolute', top: 0, bottom: 0, left: 0 },
   card: {
     padding: spacing.lg,
     borderRadius: radius.xl,

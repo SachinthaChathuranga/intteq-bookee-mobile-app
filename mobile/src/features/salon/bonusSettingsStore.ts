@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
-import { defaultBonusTiers, validateBonusTiers, type BonusTier } from './payroll';
+import { validateBonusTiers, type BonusTier } from './payroll';
 
 interface BonusSettingsState {
   tiersByOwner: Record<string, BonusTier[]>;
@@ -33,6 +33,8 @@ export const useBonusSettingsStore = create<BonusSettingsState>()(
   ),
 );
 
+const noBonusTiers: BonusTier[] = [];
+
 export function useOwnerBonusTiers(ownerId: string) {
-  return useBonusSettingsStore((state) => state.tiersByOwner[ownerId] ?? defaultBonusTiers);
+  return useBonusSettingsStore((state) => state.tiersByOwner[ownerId] ?? noBonusTiers);
 }

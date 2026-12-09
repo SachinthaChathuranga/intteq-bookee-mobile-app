@@ -1,58 +1,30 @@
-import { Ionicons } from '@expo/vector-icons';
-import { AppState, Pressable, StyleSheet, View } from 'react-native';
 import { useEffect } from 'react';
+import { Ionicons } from '@expo/vector-icons';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { InteractiveStackParams } from '../../navigation/InteractiveNavigator';
-import { canReviewRequest, getStaffWorkspaceMember } from '../../features/salon/staffScheduling';
-import { getBookingIsoDate } from '../../utils/reportDates';
+import { StaffWorkspaceTabs } from '../../navigation/workspaces/StaffWorkspaceTabs';
+import { useBonusSettingsStore } from '../../features/salon/bonusSettingsStore';
+import { getBranchBookingRequests, getStaffWorkspaceBranch, getStaffWorkspaceMember, isOwnedBranch, staffWorkspaceRoles } from '../../features/salon/staffScheduling';
 import { getLocalTodayIso } from '../../utils/bookingSlots';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppText } from '../../components/AppText';
+import { useMinuteClock } from '../../hooks/useMinuteClock';
 import { appConfig } from '../../config/app';
-import { SUPPORTED_LANGUAGES, useT } from '../../i18n';
+import { useT } from '../../i18n';
 import { normalizeDigits, useMockAppStore, type AppRole } from '../../store/mockAppStore';
-import { useSettingsStore } from '../../store/settingsStore';
 import { useTheme } from '../../theme/ThemeProvider';
-import { getTintedShadow, haptics, radius, spacing } from '../../ui';
+import { getTintedShadow, haptics, radius, spacing, StatusDotLabel } from '../../ui';
 import { AuthFlowView } from './AuthFlowView';
 import { CustomerModeView } from './CustomerModeView';
 import { StaffWorkspacesView } from './StaffWorkspacesView';
+import { SuperAdminWorkspace } from './SuperAdminWorkspace';
 
 export function InteractiveAppShell() {
   const navigation = useNavigation<NativeStackNavigationProp<InteractiveStackParams>>();
-  useEffect(() => {
-    let pendingId: string | undefined;
-    const openRequest = () => {
-      if (!pendingId || AppState.currentState !== 'active') return;
-      const state = useMockAppStore.getState();
-      const booking = state.bookings.find((item) => item.id === pendingId && item.status === 'PENDING');
-      pendingId = undefined;
-      if (state.authStage === 'signedIn' && booking &&
-        canReviewRequest(booking, state.role, getStaffWorkspaceMember(state))) {
-        navigation.navigate('Requests', { branchId: booking.branchId });
-      }
-    };
-    const unsubscribe = useMockAppStore.subscribe((next, previous) => {
-      if (next.bookings === previous.bookings || next.authStage !== 'signedIn') return;
-      const today = getLocalTodayIso();
-      const member = getStaffWorkspaceMember(next);
-      const booking = next.bookings.find((item) => item.status === 'PENDING' && getBookingIsoDate(item) === today &&
-        canReviewRequest(item, next.role, member) &&
-        previous.bookings.find((old) => old.id === item.id)?.status !== 'PENDING');
-      if (!booking) return;
-      pendingId = booking.id;
-      openRequest();
-    });
-    const subscription = AppState.addEventListener('change', openRequest);
-    return () => {
-      unsubscribe();
-      subscription.remove();
-    };
-  }, [navigation]);
-
   const t = useT();
-  const { colors, gradients, scheme, setPreference } = useTheme();
+  const { colors, gradients } = useTheme();
   const insets = useSafeAreaInsets();
 
   const authStage = useMockAppStore((s) => s.authStage);
@@ -60,38 +32,31 @@ export function InteractiveAppShell() {
   const role = useMockAppStore((s) => s.role);
   const ownerTab = useMockAppStore((s) => s.ownerTab);
   const switchRole = useMockAppStore((s) => s.switchRole);
-  const signOutToAuth = useMockAppStore((s) => s.signOutToAuth);
-  const branches = useMockAppStore((s) => s.branches);
+  const activeBranch = useMockAppStore(getStaffWorkspaceBranch);
   const staff = useMockAppStore((s) => s.staff);
+  const bookings = useMockAppStore((s) => s.bookings);
   const activeStaff = useMockAppStore(getStaffWorkspaceMember);
+  const recordWorkdays = useMockAppStore((s) => s.recordWorkdays);
+  const bonusSettingsReady = useBonusSettingsStore((s) => s.hydrated);
+  const today = getLocalTodayIso(useMinuteClock());
+  const hasPendingSalon = useMockAppStore((state) => state.role === 'owner' && state.branches.some((branch) =>
+    !branch.archived && isOwnedBranch(branch, state.currentUser.id) && branch.publicationStatus === 'PENDING'));
 
-  const language = useSettingsStore((s) => s.language) ?? 'en';
-  const setLanguage = useSettingsStore((s) => s.setLanguage);
+  useEffect(() => {
+    if (authStage === 'signedIn' && bonusSettingsReady) recordWorkdays();
+  }, [authStage, bonusSettingsReady, currentUser.id, recordWorkdays, role, staff, today]);
 
   // Show Splash / Sign In / Sign Up / OTP flow before entering app
   if (authStage !== 'signedIn') {
     return <AuthFlowView />;
   }
 
-  const cycleLanguage = () => {
-    haptics.selection();
-    const idx = SUPPORTED_LANGUAGES.indexOf(language);
-    const next =
-      SUPPORTED_LANGUAGES[(idx + 1) % SUPPORTED_LANGUAGES.length] ?? 'en';
-    setLanguage(next);
-  };
-
-  const toggleTheme = () => {
-    haptics.selection();
-    setPreference(scheme === 'dark' ? 'light' : 'dark');
-  };
-
   // Check if the logged-in user holds a staff workspace (Owner or Accepted Barber/Receptionist)
   const myNormPhone = normalizeDigits(currentUser.phone);
   const myEmail = currentUser.email.trim().toLowerCase();
   const myAcceptedStaff = staff.find((st) => {
     if (st.inviteStatus !== 'ACCEPTED') return false;
-    if (st.userId && st.userId === currentUser.id) return true;
+    if (st.userId) return st.userId === currentUser.id;
     if (myNormPhone.length >= 9 && normalizeDigits(st.phone) === myNormPhone)
       return true;
     if (myEmail && st.email && st.email.toLowerCase() === myEmail) return true;
@@ -99,15 +64,16 @@ export function InteractiveAppShell() {
   });
 
   const primaryStaffRole: AppRole | null =
-    currentUser.accountRole === 'OWNER'
+    currentUser.isSuperAdmin ? 'superAdmin' : currentUser.accountRole === 'OWNER'
       ? 'owner'
-      : myAcceptedStaff
-        ? myAcceptedStaff.role === 'BARBER'
-          ? 'barber'
-          : 'receptionist'
-        : null;
+      : myAcceptedStaff ? staffWorkspaceRoles[myAcceptedStaff.role] : null;
 
-  const staffBranch = branches.find((b) => b.id === activeStaff?.assignedBranchId);
+  const staffBranch = activeBranch;
+  const showStaffTabs = role === 'barber' || role === 'receptionist' || role === 'manager';
+  const pendingCount = staffBranch
+    ? getBranchBookingRequests(bookings, staffBranch.id, today, role, activeStaff)
+        .filter((booking) => booking.status === 'PENDING').length
+    : 0;
 
   let headerTitle: string = appConfig.name;
   let headerBadge: string = t('ui.role.customer');
@@ -115,17 +81,16 @@ export function InteractiveAppShell() {
     name: currentUser.name || 'Nimal Perera',
   });
 
-  if (role === 'owner') {
+  if (role === 'superAdmin') {
+    headerBadge = t('ui.role.superAdmin');
+    headerSubtitle = currentUser.name;
+  } else if (role === 'owner') {
     headerTitle = currentUser.salonName || 'Velvet Blade';
     headerBadge = t('ui.role.ownerShort');
     headerSubtitle = currentUser.name || 'Kasun Jayasuriya';
-  } else if (role === 'receptionist') {
-    headerTitle = t('ui.header.receptionTitle');
-    headerBadge = t('ui.role.receptionist');
-    headerSubtitle = staffBranch?.name ?? t('ui.header.unassigned');
-  } else if (role === 'barber') {
+  } else if (showStaffTabs) {
     headerTitle = activeStaff?.name ?? currentUser.name;
-    headerBadge = t('ui.role.barber');
+    headerBadge = t(role === 'manager' ? 'ui.role.manager' : role === 'barber' ? 'ui.role.barber' : 'ui.role.receptionist');
     headerSubtitle = staffBranch?.name ?? t('ui.header.unassigned');
   }
 
@@ -141,7 +106,7 @@ export function InteractiveAppShell() {
         {
           backgroundColor: colors.background,
           paddingTop: insets.top,
-          paddingBottom: Math.max(insets.bottom, 4),
+          paddingBottom: showStaffTabs ? 0 : Math.max(insets.bottom, 4),
         },
       ]}
     >
@@ -175,7 +140,7 @@ export function InteractiveAppShell() {
               <View style={styles.titleRow}>
                 <AppText
                   variant="bodyBold"
-                  style={{ fontSize: 14 }}
+                  style={{ fontSize: 14, flexShrink: 1 }}
                   numberOfLines={1}
                 >
                   {headerTitle}
@@ -207,15 +172,33 @@ export function InteractiveAppShell() {
             </View>
           </View>
 
-          {/* Right Control: Only Workspace <-> Customer Switcher if staff */}
-          {primaryStaffRole ? (
+          {showStaffTabs && staffBranch ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t('ui.payroll.requests')}
+              accessibilityValue={pendingCount > 0 ? { text: t('ui.payroll.pendingCount', { count: pendingCount }) } : undefined}
+              onPress={() => {
+                haptics.selection();
+                navigation.push('Requests', { branchId: staffBranch.id });
+              }}
+              style={({ pressed }) => [
+                styles.headerBell,
+                { backgroundColor: pressed ? colors.surfaceMuted : colors.primaryLight, borderColor: colors.primaryBorder },
+              ]}
+            >
+              <Ionicons name="notifications-outline" size={20} color={colors.primary} />
+              {pendingCount > 0 && (
+                <View style={[styles.headerBellCount, { backgroundColor: colors.primary, borderColor: colors.surface }]}>
+                  <AppText variant="label" tone="onPrimary" style={styles.headerBellCountText}>{pendingCount}</AppText>
+                </View>
+              )}
+            </Pressable>
+          ) : role === 'customer' && primaryStaffRole ? (
             <View style={styles.headerActions}>
               <Pressable
                 onPress={() => {
                   haptics.selection();
-                  switchRole(
-                    role === 'customer' ? primaryStaffRole : 'customer',
-                  );
+                  switchRole(primaryStaffRole);
                 }}
                 style={[
                   styles.workspaceSwitchPill,
@@ -234,9 +217,7 @@ export function InteractiveAppShell() {
                   variant="label"
                   style={{ color: colors.primary, fontSize: 10 }}
                 >
-                  {role === 'customer'
-                    ? t('ui.header.switchToWorkspace')
-                    : t('ui.header.switchToCustomer')}
+                  {t('ui.header.switchToWorkspace')}
                 </AppText>
               </Pressable>
             </View>
@@ -244,9 +225,19 @@ export function InteractiveAppShell() {
         </View>
       ) : null}
 
+      {hasPendingSalon && ownerTab === 'dashboard' && (
+        <View style={[styles.pendingNotice, { backgroundColor: colors.warningLight }]}>
+          <StatusDotLabel label={t('ui.salon.pendingApproval')} tone="warning" />
+          <AppText variant="caption">{t('ui.salon.signupReviewHint')}</AppText>
+        </View>
+      )}
+
       {/* MAIN CONTENT & ROLE BOTTOM NAVIGATION */}
       <View style={styles.flex}>
-        {role === 'customer' ? <CustomerModeView /> : <StaffWorkspacesView />}
+        {role === 'customer' && <CustomerModeView />}
+        {role === 'owner' && <StaffWorkspacesView />}
+        {role === 'superAdmin' && currentUser.isSuperAdmin && <SuperAdminWorkspace />}
+        {showStaffTabs && <StaffWorkspaceTabs key={role} />}
       </View>
     </View>
   );
@@ -254,6 +245,7 @@ export function InteractiveAppShell() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  pendingNotice: { paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, gap: spacing.xs },
   container: { flex: 1 },
   topHeader: {
     paddingHorizontal: spacing.lg,
@@ -301,20 +293,23 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     borderWidth: 1,
   },
-  headerChipBtn: {
-    height: 30,
-    paddingHorizontal: 8,
+  headerBell: {
+    width: 44,
+    height: 44,
     borderRadius: radius.md,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  headerIconBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: radius.md,
+  headerBellCount: {
+    position: 'absolute',
+    top: -4,
+    right: -4,
+    minWidth: 19,
+    paddingHorizontal: 4,
+    borderRadius: radius.full,
     borderWidth: 1,
     alignItems: 'center',
-    justifyContent: 'center',
   },
+  headerBellCountText: { fontSize: 10 },
 });

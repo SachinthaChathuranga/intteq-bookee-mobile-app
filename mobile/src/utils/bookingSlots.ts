@@ -1,4 +1,5 @@
 import type { SalonBooking, StaffMember } from '../store/mockAppStore';
+import type { BranchHoursWindow } from './branchHours';
 
 export type SlotMatchState = 'FREE' | 'TIGHT_GAP' | 'CONFLICT';
 
@@ -44,14 +45,25 @@ export function getLocalTodayIso(now = new Date()): string {
 
 /** Parses "09:30 AM" or "4:00 PM" into minutes since midnight. */
 export function parseTimeSlotToMinutes(slot: string): number {
+  return readTimedSlot(slot) ?? 9 * 60;
+}
+
+function readTimedSlot(slot: string): number | undefined {
   const match = slot.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
-  if (!match) return 9 * 60;
+  if (!match) return undefined;
   let hours = parseInt(match[1]!, 10);
   const mins = parseInt(match[2]!, 10);
+  if (hours < 1 || hours > 12 || mins > 59) return undefined;
   const period = match[3]!.toUpperCase();
   if (period === 'PM' && hours !== 12) hours += 12;
   if (period === 'AM' && hours === 12) hours = 0;
   return hours * 60 + mins;
+}
+
+export function slotFitsWorkingHours(slot: string, duration: number, windows: BranchHoursWindow[], now: Date) {
+  const start = readTimedSlot(slot);
+  return start !== undefined && start >= now.getHours() * 60 + now.getMinutes() &&
+    windows.some((window) => start >= window.start && start + Math.max(15, duration) <= window.end);
 }
 
 /** Formats minutes since midnight into "04:30 PM". */
@@ -82,6 +94,14 @@ export function getMinBookableMinutes(now = new Date()): number {
   return now.getHours() * 60 + now.getMinutes() + 60;
 }
 
+export function getCustomerSlotMinutes(windows: BranchHoursWindow[], durationMinutes: number, now = new Date()) {
+  const effectiveDuration = Math.max(15, durationMinutes || 30);
+  const minMinutes = getMinBookableMinutes(now);
+  return windows.flatMap(({ start, end }) =>
+    generateDaySlotMinutes(start, Math.min(23 * 60 + 59, end - effectiveDuration), 30)
+      .filter((minute) => minute >= minMinutes));
+}
+
 /** Checks how a candidate interval [start, start + duration] fits a single barber's today bookings. */
 export function checkBarberIntervalFit(options: {
   startMinutes: number;
@@ -90,6 +110,8 @@ export function checkBarberIntervalFit(options: {
   branchId: string;
   bookings: SalonBooking[];
   ignoreBookingId?: string | null;
+  todayIso?: string;
+  windows?: BranchHoursWindow[];
 }): {
   state: SlotMatchState;
   affectedBooking?: SalonBooking;
@@ -104,26 +126,27 @@ export function checkBarberIntervalFit(options: {
     branchId,
     bookings,
     ignoreBookingId,
+    todayIso = getLocalTodayIso(),
+    windows,
   } = options;
 
   const endMinutes = startMinutes + Math.max(15, durationMinutes);
-  const today = getLocalTodayIso();
   const barberBookings = bookings
     .filter(
       (b) =>
         b.id !== ignoreBookingId &&
         b.branchId === branchId &&
         (b.barberId === barberId || (b.status === 'SUGGESTED' && b.suggestedBarberId === barberId)) &&
-        (b.isoDate ? b.isoDate === today : b.dateKey === 'TODAY') &&
+        (b.isoDate ? b.isoDate === todayIso : b.dateKey === 'TODAY') &&
         SCHEDULE_ACTIVE_STATUSES.has(b.status),
     )
     .flatMap((b) => {
       const slots: string[] = [];
       if (b.barberId === barberId) slots.push(b.timeSlot);
       if (b.status === 'SUGGESTED' && b.suggestedBarberId === barberId && b.suggestedTimeSlot) slots.push(b.suggestedTimeSlot);
-      return [...new Set(slots)].map((slot) => {
-        const bStart = parseTimeSlotToMinutes(slot);
-        return { booking: b, bStart, bEnd: bStart + Math.max(15, b.duration || 30) };
+      return [...new Set(slots)].flatMap((slot) => {
+        const bStart = readTimedSlot(slot);
+        return bStart === undefined ? [] : [{ booking: b, bStart, bEnd: bStart + Math.max(15, b.duration || 30) }];
       });
     })
     .sort((a, b) => a.bStart - b.bStart);
@@ -133,6 +156,9 @@ export function checkBarberIntervalFit(options: {
   let overlapMinutes = 0;
   let bufferMinutes = 999;
   let shiftMinutes = 0;
+  const conflict = (booking: SalonBooking, overlap: number) => ({
+    state: 'CONFLICT' as const, affectedBooking: booking, overlapMinutes: overlap, bufferMinutes: 0, shiftMinutes: 0,
+  });
 
   for (const item of barberBookings) {
     const { booking, bStart, bEnd } = item;
@@ -140,23 +166,12 @@ export function checkBarberIntervalFit(options: {
     if (startMinutes < bEnd && bStart < endMinutes) {
       const overlap = Math.min(endMinutes, bEnd) - Math.max(startMinutes, bStart);
       // Small spill into the start of the next booking (<= 15m) -> TIGHT_GAP (can shift next booking slightly)
-      if (bStart > startMinutes && overlap <= 15) {
-        if (worstState === 'FREE') {
-          worstState = 'TIGHT_GAP';
-          affectedBooking = booking;
-          overlapMinutes = overlap;
-          bufferMinutes = 0;
-          shiftMinutes = Math.ceil(overlap / 5) * 5 + 5;
-        }
-      } else {
-        return {
-          state: 'CONFLICT',
-          affectedBooking: booking,
-          overlapMinutes: overlap,
-          bufferMinutes: 0,
-          shiftMinutes: 0,
-        };
-      }
+      if (bStart <= startMinutes || endMinutes - bStart > 15 || shiftMinutes > 0) return conflict(booking, overlap);
+      worstState = 'TIGHT_GAP';
+      affectedBooking = booking;
+      overlapMinutes = overlap;
+      bufferMinutes = 0;
+      shiftMinutes = Math.ceil((endMinutes - bStart) / 5) * 5 + 5;
     } else if (bStart >= endMinutes) {
       // Next booking starts right after our candidate ends
       const gap = bStart - endMinutes;
@@ -180,6 +195,18 @@ export function checkBarberIntervalFit(options: {
     }
   }
 
+  if (affectedBooking && shiftMinutes > 0) {
+    const start = readTimedSlot(affectedBooking.timeSlot);
+    if (start === undefined || affectedBooking.barberId !== barberId || affectedBooking.status === 'IN_CHAIR' ||
+      affectedBooking.status === 'SUGGESTED') return conflict(affectedBooking, overlapMinutes);
+    const shiftedStart = start + shiftMinutes;
+    const shiftedEnd = shiftedStart + Math.max(15, affectedBooking.duration || 30);
+    const colliding = barberBookings.find((item) => item.booking.id !== affectedBooking?.id &&
+      shiftedStart < item.bEnd && item.bStart < shiftedEnd);
+    const invalidWindow = windows && !windows.some((window) => shiftedStart >= window.start && shiftedEnd <= window.end);
+    if (colliding || invalidWindow || shiftedEnd > 1440) return conflict(colliding?.booking ?? affectedBooking, overlapMinutes);
+  }
+
   return {
     state: worstState,
     affectedBooking,
@@ -189,7 +216,18 @@ export function checkBarberIntervalFit(options: {
   };
 }
 
-/** Evaluates all bookable today slots (>= now + 60m) for the customer booking step. */
+export function orderStaffByBookingLoad<T extends { id: string }>(staff: T[], bookings: SalonBooking[], today: string, ignoreId?: string | null) {
+  const count = new Map<string, number>();
+  for (const booking of bookings) {
+    if (booking.id === ignoreId || (booking.isoDate ? booking.isoDate !== today : booking.dateKey !== 'TODAY') ||
+      (!SCHEDULE_ACTIVE_STATUSES.has(booking.status) && booking.status !== 'COMPLETED')) continue;
+    const staffId = booking.status === 'SUGGESTED' ? booking.suggestedBarberId ?? booking.barberId : booking.barberId;
+    count.set(staffId, (count.get(staffId) ?? 0) + 1);
+  }
+  return [...staff].sort((a, b) => (count.get(a.id) ?? 0) - (count.get(b.id) ?? 0));
+}
+
+/** Evaluates all customer slots at least an hour ahead. */
 export function evaluateTodayCustomerSlots(options: {
   branchId: string;
   barberId: string | 'ANY';
@@ -197,6 +235,7 @@ export function evaluateTodayCustomerSlots(options: {
   barbers: StaffMember[];
   bookings: SalonBooking[];
   now?: Date;
+  windows?: BranchHoursWindow[];
   ignoreBookingId?: string | null;
 }): EvaluatedTimeSlot[] {
   const {
@@ -206,21 +245,21 @@ export function evaluateTodayCustomerSlots(options: {
     barbers,
     bookings,
     now = new Date(),
+    windows = [{ start: 9 * 60, end: 21 * 60 }],
     ignoreBookingId,
   } = options;
 
-  const minMinutes = getMinBookableMinutes(now);
-  const allSlots = generateDaySlotMinutes(9 * 60, 21 * 60, 30);
+  const allSlots = getCustomerSlotMinutes(windows, durationMinutes, now);
+  const todayIso = getLocalTodayIso(now);
   const eligibleBarbers =
     barberId === 'ANY'
-      ? barbers.filter((b) => (b.role === 'BARBER' || b.canPerformServices) && b.assignedBranchId === branchId)
+      ? orderStaffByBookingLoad(barbers.filter((b) => b.assignedBranchId === branchId &&
+        (b.role === 'BARBER' || b.canPerformServices || b.assignedServiceIds?.length)), bookings, todayIso, ignoreBookingId)
       : barbers.filter((b) => b.id === barberId);
 
   const effectiveDuration = Math.max(15, durationMinutes || 30);
 
-  return allSlots
-    .filter((m) => m >= minMinutes)
-    .map((startMinutes) => {
+  return allSlots.map((startMinutes) => {
       const slot = formatMinutesToTimeSlot(startMinutes);
       if (eligibleBarbers.length === 0) {
         return {
@@ -239,6 +278,8 @@ export function evaluateTodayCustomerSlots(options: {
           branchId,
           bookings,
           ignoreBookingId,
+          todayIso,
+          windows,
         });
         return {
           slot,
@@ -274,6 +315,8 @@ export function evaluateTodayCustomerSlots(options: {
           branchId,
           bookings,
           ignoreBookingId,
+          todayIso,
+          windows,
         });
         if (fit.state === 'FREE') {
           freeBarberId = b.id;
@@ -333,8 +376,9 @@ export function evaluateStaffRequestImpact(options: {
   targetBarberId: string;
   bookings: SalonBooking[];
   now?: Date;
+  windows?: BranchHoursWindow[];
 }): RequestScheduleImpact {
-  const { request, targetBarberId, bookings, now = new Date() } = options;
+  const { request, targetBarberId, bookings, now = new Date(), windows = [{ start: 9 * 60, end: 21 * 60 }] } = options;
   const startMinutes = parseTimeSlotToMinutes(request.timeSlot);
   const fit = checkBarberIntervalFit({
     startMinutes,
@@ -343,13 +387,14 @@ export function evaluateStaffRequestImpact(options: {
     branchId: request.branchId,
     bookings,
     ignoreBookingId: request.id,
+    todayIso: getLocalTodayIso(now),
+    windows,
   });
 
   // Find a suggested nearby free slot for convenience
   const minNow = Math.max(now.getHours() * 60 + now.getMinutes() + 30, startMinutes + 30);
-  const candidateSlots = generateDaySlotMinutes(9 * 60, 21 * 60, 30).filter(
-    (m) => m >= minNow,
-  );
+  const candidateSlots = windows.flatMap(({ start, end }) => generateDaySlotMinutes(start, end - Math.max(15, request.duration), 30))
+    .filter((minute) => minute >= minNow);
   let suggestedNextFreeSlot: string | undefined;
   for (const m of candidateSlots) {
     const check = checkBarberIntervalFit({
@@ -359,6 +404,8 @@ export function evaluateStaffRequestImpact(options: {
       branchId: request.branchId,
       bookings,
       ignoreBookingId: request.id,
+      todayIso: getLocalTodayIso(now),
+      windows,
     });
     if (check.state === 'FREE') {
       suggestedNextFreeSlot = formatMinutesToTimeSlot(m);
@@ -367,7 +414,7 @@ export function evaluateStaffRequestImpact(options: {
   }
 
   return {
-    state: fit.state,
+    state: slotFitsWorkingHours(request.timeSlot, request.duration, windows, now) ? fit.state : 'CONFLICT',
     affectedBookingId: fit.affectedBooking?.id,
     affectedCustomerName: fit.affectedBooking?.customerName,
     affectedTimeSlot: fit.affectedBooking?.timeSlot,

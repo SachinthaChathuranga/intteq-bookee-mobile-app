@@ -7,7 +7,11 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSCameraUsageDescription": "Take a photo for your profile or salon.",
+        "NSPhotoLibraryUsageDescription": "Choose a photo for your profile or salon."
+      }
     },
     "android": {
       "adaptiveIcon": {

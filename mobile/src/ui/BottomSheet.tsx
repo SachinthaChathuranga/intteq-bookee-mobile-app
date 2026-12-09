@@ -12,8 +12,10 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppText } from '../components/AppText';
+import { useT } from '../i18n';
 import { useTheme } from '../theme/ThemeProvider';
 import { IconButton } from './Button';
+import { ModalToastViewport } from './Toast';
 import { getShadow, radius, spacing } from './tokens';
 
 export interface BottomSheetProps {
@@ -33,6 +35,7 @@ export function BottomSheet({
   children,
   footer,
 }: BottomSheetProps) {
+  const t = useT();
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const scrollView = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -90,23 +93,20 @@ export function BottomSheet({
             },
           ]}
         >
-          <View style={styles.handleWrapper}>
+          <View style={[styles.handleWrapper, !title && styles.untitledHeader]}>
             <View style={[styles.handle, { backgroundColor: colors.border }]} />
           </View>
+          <IconButton icon="close" size="md" variant="subtle" style={styles.close}
+            accessibilityLabel={t('common.close')} onPress={() => {
+              Keyboard.dismiss();
+              onClose();
+            }} />
           {title ? (
             <View style={styles.header}>
-              <View style={{ flex: 1, gap: 2 }}>
-                <AppText variant="heading2">{title}</AppText>
-                {subtitle ? (
-                  <AppText variant="caption" style={{ color: colors.textMuted }}>
-                    {subtitle}
-                  </AppText>
-                ) : null}
-              </View>
-              <IconButton icon="close" size="sm" variant="subtle" onPress={() => {
-                Keyboard.dismiss();
-                onClose();
-              }} />
+              <AppText variant="heading2">{title}</AppText>
+              {subtitle ? (
+                <AppText variant="caption" style={{ color: colors.textMuted }}>{subtitle}</AppText>
+              ) : null}
             </View>
           ) : null}
           <ScrollView
@@ -131,6 +131,7 @@ export function BottomSheet({
             <View style={[styles.footer, { borderTopColor: colors.divider }]}>{footer}</View>
           ) : null}
         </View>
+        <ModalToastViewport visible={visible} />
       </KeyboardAvoidingView>
     </Modal>
   );
@@ -153,7 +154,17 @@ const styles = StyleSheet.create({
   },
   handleWrapper: {
     alignItems: 'center',
-    paddingVertical: spacing.sm + 2,
+    paddingTop: spacing.sm,
+    paddingBottom: spacing.xs,
+  },
+  untitledHeader: {
+    minHeight: 56,
+  },
+  close: {
+    position: 'absolute',
+    right: spacing.md,
+    top: spacing.md,
+    zIndex: 1,
   },
   handle: {
     width: 44,
@@ -161,12 +172,11 @@ const styles = StyleSheet.create({
     borderRadius: 3,
   },
   header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.md,
+    gap: 2,
+    paddingRight: 48,
     paddingTop: spacing.xs,
     paddingBottom: spacing.lg,
+    minHeight: 48,
   },
   body: {
     gap: spacing.md,

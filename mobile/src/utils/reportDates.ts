@@ -7,6 +7,18 @@ const MONTH_SHORT_NAMES = [
   'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
 ];
 
+export function isIsoDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+export function shiftIsoDate(iso: string, days: number): string {
+  const date = new Date(iso);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
 export function formatIsoDateReadable(iso: string): string {
   const parts = iso.split('-');
   if (parts.length !== 3) return iso;
@@ -43,18 +55,14 @@ export function getDateFilterMeta(
     return { titleLabel, rangeLabel, combinedLabel: `${titleLabel} (${rangeLabel})`, startIso: todayIso, endIso: todayIso, isRange: false };
   }
   if (dateKey === 'YESTERDAY') {
-    const date = new Date(`${todayIso}T12:00:00`);
-    date.setDate(date.getDate() - 1);
-    const iso = date.toISOString().slice(0, 10);
+    const iso = shiftIsoDate(todayIso, -1);
     const titleLabel = t('ui.owner.date.yesterday');
     const rangeLabel = formatIsoDateReadable(iso);
     return { titleLabel, rangeLabel, combinedLabel: `${titleLabel} (${rangeLabel})`, startIso: iso, endIso: iso, isRange: false };
   }
   if (dateKey === 'WEEK' || dateKey === 'MONTH') {
     const days = dateKey === 'WEEK' ? 6 : 29;
-    const start = new Date(`${todayIso}T12:00:00`);
-    start.setDate(start.getDate() - days);
-    const startIso = start.toISOString().slice(0, 10);
+    const startIso = shiftIsoDate(todayIso, -days);
     const titleLabel = t(dateKey === 'WEEK' ? 'ui.owner.date.week' : 'ui.owner.date.month');
     const rangeLabel = `${formatIsoDateShort(startIso)} – ${formatIsoDateReadable(todayIso)}`;
     return { titleLabel, rangeLabel, combinedLabel: `${titleLabel} (${rangeLabel})`, startIso, endIso: todayIso, isRange: true };

@@ -1,7 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import type { InteractiveStackParams } from '../../navigation/InteractiveNavigator';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Keyboard,
+  Linking,
   Modal,
   Pressable,
   RefreshControl,
@@ -11,15 +16,16 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ModalToastViewport } from '../../ui/Toast';
 import { AppText } from '../../components/AppText';
 import { SUPPORTED_LANGUAGES, useT, type Language } from '../../i18n';
 import type { TranslationKey } from '../../i18n/en';
 import {
-  normalizeDigits,
   useMockAppStore,
   type AudienceFilter,
   type AudienceType,
   type FixedCategoryId,
+  type SalonBooking,
   type ServiceIconName,
   type ServiceTone,
 } from '../../store/mockAppStore';
@@ -27,7 +33,10 @@ import { useSettingsStore, type ThemePreference } from '../../store/settingsStor
 import { useTheme } from '../../theme/ThemeProvider';
 import {
   AppImage,
+  Avatar,
+  IconButton,
   BottomSheet,
+  Button,
   Card,
   LocationMapPicker,
   MetaTag,
@@ -43,9 +52,12 @@ import {
   type StatusTone,
 } from '../../ui';
 import { SalonCardSkeleton } from '../../ui/InteractiveSkeletons';
-import { branchOpenNow } from '../../utils/branchHours';
-import { canTakeBookings } from '../../features/salon/staffScheduling';
-import { evaluateTodayCustomerSlots } from '../../utils/bookingSlots';
+import { useMinuteClock } from '../../hooks/useMinuteClock';
+import { isPublishedBranch, isSameSalon } from '../../features/salon/onboarding';
+import { branchOpenNow, canRequestOnlineBooking, formatBranchHours, getBranchBookingWindows } from '../../utils/branchHours';
+import { bookingServiceIds, canTakeBookings } from '../../features/salon/staffScheduling';
+import { useStaffHistoryName } from '../../features/salon/useStaffHistoryName';
+import { evaluateTodayCustomerSlots, getLocalTodayIso } from '../../utils/bookingSlots';
 import { formatCurrency } from '../../utils/format';
 import {
   fetchCurrentGpsLocation,
@@ -124,7 +136,8 @@ export function ServiceThumbBox({
   );
 }
 
-export function getBranchCover(branchId: string, coverIndex?: number) {
+export function getBranchCover(branchId: string, coverIndex?: number, coverUri?: string) {
+  if (coverUri) return { uri: coverUri };
   if (typeof coverIndex === 'number' && coverIndex >= 0) {
     return SALON_COVERS[coverIndex % SALON_COVERS.length]!;
   }
@@ -135,6 +148,8 @@ export function getBranchCover(branchId: string, coverIndex?: number) {
 }
 
 export function CustomerModeView() {
+  const navigation = useNavigation<NativeStackNavigationProp<InteractiveStackParams>>();
+  const now = useMinuteClock();
   const t = useT();
   const { colors, gradients } = useTheme();
   const { showToast } = useToast();
@@ -152,10 +167,14 @@ export function CustomerModeView() {
   const userLocation = useMockAppStore((s) => s.userLocation);
   const setUserLocation = useMockAppStore((s) => s.setUserLocation);
 
-  const branches = useMockAppStore((s) => s.branches);
+  const allBranches = useMockAppStore((s) => s.branches);
+  const branches = useMemo(() => allBranches.filter(isPublishedBranch), [allBranches]);
   const staff = useMockAppStore((s) => s.staff);
+  const staffHistoryName = useStaffHistoryName();
   const bookings = useMockAppStore((s) => s.bookings);
   const currentUser = useMockAppStore((s) => s.currentUser);
+  const { favoriteBranchIds: favoriteBranches, favoriteStaffIds: favoriteStaff } = currentUser;
+  const switchRole = useMockAppStore((s) => s.switchRole);
   const acceptMyStaffInvite = useMockAppStore((s) => s.acceptMyStaffInvite);
   const declineMyStaffInvite = useMockAppStore((s) => s.declineMyStaffInvite);
 
@@ -173,6 +192,7 @@ export function CustomerModeView() {
   const setTheme = useSettingsStore((s) => s.setTheme);
 
   const [locationPickerOpen, setLocationPickerOpen] = useState(false);
+  const [searchLocationExpanded, setSearchLocationExpanded] = useState(false);
   const [refreshingGps, setRefreshingGps] = useState(false);
 
   // Automatically keep customer location updated live via GPS if permitted
@@ -193,6 +213,12 @@ export function CustomerModeView() {
       cleanup?.();
     };
   }, [setUserLocation]);
+
+  const openLocationPicker = () => {
+    haptics.light();
+    Keyboard.dismiss();
+    setLocationPickerOpen(true);
+  };
 
   const handleRefreshLiveGps = async () => {
     haptics.light();
@@ -244,28 +270,14 @@ export function CustomerModeView() {
     });
   };
 
-  // Pending Salon Team Invitation Request for the currently logged-in user
-  const myNormPhone = normalizeDigits(currentUser.phone);
-  const myEmail = currentUser.email.trim().toLowerCase();
-  const myPendingInvite = staff.find((st) => {
-    if (st.inviteStatus !== 'PENDING') return false;
-    if (st.userId && st.userId === currentUser.id) return true;
-    if (myNormPhone.length >= 9 && normalizeDigits(st.phone) === myNormPhone) return true;
-    if (myEmail && st.email && st.email.toLowerCase() === myEmail) return true;
-    if (
-      currentUser.username &&
-      st.username &&
-      st.username.toLowerCase() === currentUser.username.toLowerCase()
-    ) {
-      return true;
-    }
-    return false;
-  });
+  const myPendingInvite = staff.find((member) => member.inviteStatus === 'PENDING' && member.userId === currentUser.id);
+
+  const isMyBooking = (booking: SalonBooking) => booking.customerId === currentUser.id;
 
   // Next active booking/request banner for current customer
   const nextBooking = bookings.find(
     (b) =>
-      (b.customerName === currentUser.name || b.customerName === 'Nimal Perera') &&
+      isMyBooking(b) &&
       (b.status === 'PENDING' ||
         b.status === 'SUGGESTED' ||
         b.status === 'APPROVED' ||
@@ -273,9 +285,6 @@ export function CustomerModeView() {
   );
   const nextBranch = nextBooking
     ? branches.find((b) => b.id === nextBooking.branchId)
-    : null;
-  const nextBarber = nextBooking
-    ? staff.find((st) => st.id === nextBooking.barberId)
     : null;
 
   // Filtered salons in Explore, sorted NEAREST-FIRST by distance from userLocation
@@ -305,7 +314,7 @@ export function CustomerModeView() {
   // Customer bookings list
   const myBookings = bookings.filter(
     (b) =>
-      (b.customerName === currentUser.name || b.customerName === 'Nimal Perera') &&
+      isMyBooking(b) &&
       (custBookingTab === 'UPCOMING'
         ? b.status === 'PENDING' ||
           b.status === 'SUGGESTED' ||
@@ -317,18 +326,12 @@ export function CustomerModeView() {
           b.status === 'NO_SHOW'),
   );
 
-  const userInitials = (currentUser.name || 'NP')
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((p) => p.charAt(0).toUpperCase())
-    .join('');
-
   const renderInviteRequestBanner = () => {
     if (!myPendingInvite) return null;
     const roleLabel =
       myPendingInvite.role === 'BARBER'
         ? t('ui.role.barberStylist')
-        : t('ui.role.receptionist');
+        : t(myPendingInvite.role === 'MANAGER' ? 'ui.role.manager' : 'ui.role.receptionist');
     return (
       <View
         style={[
@@ -358,8 +361,11 @@ export function CustomerModeView() {
         <View style={styles.rowGapSm}>
           <Pressable
             onPress={() => {
+              if (!acceptMyStaffInvite(myPendingInvite.id)) {
+                showToast({ title: t('ui.payroll.moveBlocked'), tone: 'warning' });
+                return;
+              }
               haptics.success();
-              acceptMyStaffInvite(myPendingInvite.id);
               showToast({
                 title: t('ui.invite.acceptedToast'),
                 tone: 'success',
@@ -413,8 +419,9 @@ export function CustomerModeView() {
     );
   };
 
-  const favSalons = branches.filter((b) => b.isFavorite);
-  const favBarbers = staff.filter((s) => canTakeBookings(s) && s.isFavorite);
+  const favSalons = branches.filter((b) => favoriteBranches?.includes(b.id));
+  const favBarbers = staff.filter((member) => canTakeBookings(member) && favoriteStaff?.includes(member.id) &&
+    !allBranches.some((branch) => branch.id === member.assignedBranchId && !isPublishedBranch(branch)));
 
   return (
     <View style={styles.flex}>
@@ -437,157 +444,43 @@ export function CustomerModeView() {
             {/* Pending Salon Team Invitation Request Card */}
             {renderInviteRequestBanner()}
 
-            {/* Live / Saved Location Bar (sorts nearby salons automatically) */}
-            <View
-              style={[
-                styles.locationBar,
-                {
-                  backgroundColor: colors.surface,
-                  borderColor: colors.border,
-                },
-              ]}
-            >
-              <Pressable
-                onPress={() => {
-                  haptics.light();
-                  setLocationPickerOpen(true);
-                }}
-                style={[styles.rowGapSm, styles.flex]}
-              >
-                <View
-                  style={[
-                    styles.locIconBox,
-                    { backgroundColor: colors.primaryLight },
-                  ]}
-                >
-                  <Ionicons name="location" size={16} color={colors.primary} />
-                </View>
-                <View style={styles.flex}>
-                  <View style={styles.rowGapSm}>
-                    <AppText
-                      variant="caption"
-                      style={{ color: colors.textMuted, fontSize: 10 }}
-                    >
-                      {t('ui.location.nearLabel')}
-                    </AppText>
-                    {userLocation.isLive ? (
-                      <StatusDotLabel
-                        label={t('ui.location.liveGpsTag')}
-                        tone="success"
-                        size="xs"
-                      />
-                    ) : null}
-                  </View>
-                  <AppText
-                    variant="bodyBold"
-                    style={{ fontSize: 12 }}
-                    numberOfLines={1}
-                  >
-                    {userLocation.label}
-                  </AppText>
-                </View>
-              </Pressable>
-
-              <View style={styles.rowGapSm}>
-                <Pressable
-                  onPress={handleRefreshLiveGps}
-                  disabled={refreshingGps}
-                  style={[
-                    styles.locMiniBtn,
-                    {
-                      backgroundColor: colors.primaryLight,
-                      borderColor: colors.primaryBorder,
-                    },
-                  ]}
-                >
-                  {refreshingGps ? (
-                    <ActivityIndicator size="small" color={colors.primary} />
-                  ) : (
-                    <Ionicons name="locate" size={14} color={colors.primary} />
-                  )}
-                </Pressable>
-                <Pressable
-                  onPress={() => {
-                    haptics.light();
-                    setLocationPickerOpen(true);
-                  }}
-                  style={[
-                    styles.locChangeBtn,
-                    {
-                      backgroundColor: colors.surfaceMuted,
-                      borderColor: colors.border,
-                    },
-                  ]}
-                >
-                  <Ionicons name="map-outline" size={13} color={colors.text} />
-                  <AppText
-                    variant="label"
-                    style={{ color: colors.text, fontSize: 11 }}
-                  >
-                    {t('ui.location.changeBtn')}
-                  </AppText>
-                </Pressable>
-              </View>
-            </View>
-
             {/* Next Appointment Banner */}
             {nextBooking ? (
-              <Card variant="ink" style={styles.nextBanner}>
-                <View style={[styles.rowBetween, styles.wrap]}>
-                  <View style={styles.rowGapSm}>
-                    <Ionicons name="calendar-outline" size={16} color={colors.onInkMuted} />
-                    <AppText variant="label" style={{ color: colors.onInkMuted }}>
-                      {t('ui.cust.nextSlot')}
-                    </AppText>
-                  </View>
-                  <View style={[styles.pill, { backgroundColor: colors.inkSubtle }]}>
-                    <AppText
-                      variant="label"
-                      style={{ color: colors.onInk }}
-                    >
-                      {`${nextBooking.dateLabel} • ${nextBooking.timeSlot}`}
-                    </AppText>
-                  </View>
-                </View>
-                <AppText
-                  variant="heading3"
-                  style={{ color: colors.onInk }}
-                >
-                  {nextBranch ? nextBranch.name : t('term.salon')}
-                </AppText>
-                <View style={[styles.rowBetween, styles.wrap]}>
-                  <AppText
-                    variant="caption"
-                    style={{ color: colors.onInkMuted }}
-                  >
-                    {t('ui.cust.barberLabel', {
-                      name: nextBarber ? nextBarber.name : t('ui.booking.anyBarber'),
-                    })}
+              <Card
+                variant="ink"
+                padding="sm"
+                style={[styles.rowGapSm, styles.nextBanner]}
+                onPress={() => {
+                  if (custBookingTab !== 'UPCOMING') setCustBookingTab('UPCOMING');
+                  switchCustomerTab('bookings');
+                }}
+              >
+                <Ionicons name="calendar-outline" size={18} color={colors.onInkMuted} accessible={false} />
+                <View style={styles.flex}>
+                  <AppText variant="bodyBold" numberOfLines={1} style={{ color: colors.onInk }}>
+                    {t('home.upcomingAppointment')}
                   </AppText>
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => switchCustomerTab('bookings')}
-                    style={[
-                      styles.manageBtn,
-                      { backgroundColor: colors.inkSubtle, borderColor: colors.highlightBorder },
-                    ]}
-                  >
-                    <AppText
-                      variant="label"
-                      style={{ color: colors.onInk }}
-                    >
-                      {t('ui.cust.manage')}
+                  <View style={styles.rowGapSm}>
+                    <AppText variant="caption" numberOfLines={1} style={[styles.flex, { color: colors.onInkMuted }]}>
+                      {nextBranch?.name ?? t('term.salon')}
                     </AppText>
-                    <Ionicons name="arrow-forward" size={14} color={colors.onInk} />
-                  </Pressable>
+                    <AppText
+                      variant="caption"
+                      numberOfLines={1}
+                      ellipsizeMode="head"
+                      style={[styles.nextBannerTime, { color: colors.onInkMuted }]}
+                    >
+                      {`${nextBooking.dateLabel} · ${nextBooking.timeSlot}`}
+                    </AppText>
+                  </View>
                 </View>
+                <Ionicons name="arrow-forward" size={16} color={colors.onInk} accessible={false} />
               </Card>
             ) : null}
 
-            {/* Search Box */}
             <View
               style={[
-                styles.searchBox,
+                styles.exploreSearch,
                 {
                   backgroundColor: colors.surface,
                   borderColor: colors.border,
@@ -595,19 +488,69 @@ export function CustomerModeView() {
                 getShadow(colors),
               ]}
             >
-              <Ionicons name="search-outline" size={19} color={colors.primary} />
-              <TextInput
-                value={custSearch}
-                onChangeText={setCustSearch}
-                placeholder={t('ui.cust.searchPlaceholder')}
-                placeholderTextColor={colors.placeholder}
-                style={[styles.searchInput, { color: colors.text }]}
-              />
-              {custSearch.length > 0 ? (
-                <Pressable accessibilityRole="button" accessibilityLabel={t('explore.clearSearch')} hitSlop={10} onPress={() => setCustSearch('')}>
-                  <Ionicons name="close-circle" size={19} color={colors.textMuted} />
+              <View style={styles.searchBox}>
+                <Ionicons name="search-outline" size={19} color={colors.primary} />
+                <TextInput
+                  accessibilityLabel={t('ui.cust.searchPlaceholder')}
+                  value={custSearch}
+                  onChangeText={setCustSearch}
+                  placeholder={t('ui.cust.searchPlaceholder')}
+                  placeholderTextColor={colors.placeholder}
+                  returnKeyType="search"
+                  style={[styles.searchInput, { color: colors.text }]}
+                />
+                {custSearch.length > 0 && (
+                  <Pressable accessibilityRole="button" accessibilityLabel={t('explore.clearSearch')} hitSlop={10} onPress={() => setCustSearch('')}>
+                    <Ionicons name="close-circle" size={19} color={colors.textMuted} />
+                  </Pressable>
+                )}
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={t('ui.location.yourLocationLabel')}
+                  accessibilityState={{ expanded: searchLocationExpanded }}
+                  onPress={() => {
+                    haptics.selection();
+                    setSearchLocationExpanded((expanded) => !expanded);
+                  }}
+                  style={({ pressed }) => [styles.searchLocationToggle, (pressed || searchLocationExpanded) && { backgroundColor: colors.primaryLight }]}
+                >
+                  <Ionicons name={searchLocationExpanded ? 'location' : 'location-outline'} size={19} color={colors.primary} />
                 </Pressable>
-              ) : null}
+              </View>
+              {searchLocationExpanded && (
+                <View style={[styles.searchLocationRow, { borderTopColor: colors.divider }]}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={t('ui.location.pickOnMapBtn')}
+                    accessibilityValue={{ text: userLocation.label }}
+                    onPress={openLocationPicker}
+                    style={({ pressed }) => [styles.searchLocationButton, pressed && { backgroundColor: colors.primaryLight }]}
+                  >
+                    <Ionicons name="location-outline" size={17} color={colors.primary} />
+                    <AppText variant="caption" tone="secondary" style={styles.shrink} numberOfLines={1}>
+                      {userLocation.label}
+                    </AppText>
+                    <Ionicons name="chevron-down" size={13} color={colors.textMuted} />
+                  </Pressable>
+                  {userLocation.isLive && (
+                    <View style={styles.searchGpsStatus}>
+                      <StatusDotLabel label={t('ui.location.liveGpsTag')} tone="success" size="xs" />
+                    </View>
+                  )}
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={t('ui.location.useCurrentGps')}
+                    accessibilityState={{ busy: refreshingGps, disabled: refreshingGps }}
+                    disabled={refreshingGps}
+                    onPress={handleRefreshLiveGps}
+                    style={({ pressed }) => [styles.searchGpsButton, { borderStartColor: colors.divider }, pressed && { backgroundColor: colors.primaryLight }]}
+                  >
+                    {refreshingGps ? <ActivityIndicator size="small" color={colors.primary} /> : (
+                      <Ionicons name="locate-outline" size={19} color={colors.primary} />
+                    )}
+                  </Pressable>
+                </View>
+              )}
             </View>
 
             {/* Audience Filter Pills */}
@@ -690,7 +633,7 @@ export function CustomerModeView() {
                 const branchBarbers = staff.filter(
                   (s) => canTakeBookings(s) && s.assignedBranchId === br.id,
                 );
-                const isOpen = branchOpenNow(br);
+                const isOpen = branchOpenNow(br, now);
                 return (
                   <Pressable
                     key={br.id}
@@ -711,7 +654,7 @@ export function CustomerModeView() {
                     ]}
                   >
                     <AppImage
-                      source={getBranchCover(br.id, br.coverIndex)}
+                      source={getBranchCover(br.id, br.coverIndex, br.coverUri)}
                       scrim="bottom"
                       borderRadius={radius.lg}
                       style={styles.salonCover}
@@ -720,7 +663,7 @@ export function CustomerModeView() {
                         <Pressable
                           accessibilityRole="button"
                           accessibilityLabel={t('ui.booking.favoriteTag')}
-                          accessibilityState={{ selected: br.isFavorite }}
+                          accessibilityState={{ selected: favoriteBranches?.includes(br.id) }}
                           hitSlop={4}
                           onPress={(e) => {
                             e.stopPropagation();
@@ -732,10 +675,10 @@ export function CustomerModeView() {
                           ]}
                         >
                           <Ionicons
-                            name={br.isFavorite ? 'heart' : 'heart-outline'}
+                            name={favoriteBranches?.includes(br.id) ? 'heart' : 'heart-outline'}
                             size={16}
                             color={
-                              br.isFavorite ? colors.favourite : colors.ink
+                              favoriteBranches?.includes(br.id) ? colors.favourite : colors.ink
                             }
                           />
                         </Pressable>
@@ -1023,8 +966,11 @@ export function CustomerModeView() {
                         <View style={styles.rowGapSm}>
                           <Pressable
                             onPress={() => {
+                              if (!acceptSuggestedTime(b.id)) {
+                                showToast({ title: t('ui.audit.bookingChanged'), tone: 'warning' });
+                                return;
+                              }
                               haptics.success();
-                              acceptSuggestedTime(b.id);
                               showToast({
                                 title: t('ui.approval.acceptedSuggestionToast', {
                                   slot: b.suggestedTimeSlot!,
@@ -1092,9 +1038,7 @@ export function CustomerModeView() {
                             b.requestedBarberId === 'ANY' &&
                             b.status === 'PENDING'
                               ? t('ui.booking.anyBarber')
-                              : bar
-                                ? bar.name
-                                : t('ui.booking.anyBarber'),
+                              : staffHistoryName(b.barberId) ?? t('ui.booking.anyBarber'),
                         })}
                       </AppText>
                     </View>
@@ -1124,11 +1068,11 @@ export function CustomerModeView() {
                       </AppText>
                       {canCancel && b.status !== 'SUGGESTED' ? (
                         <View style={styles.rowGapSm}>
-                          {b.status === 'APPROVED' ? (
+                          {b.status === 'APPROVED' && !(b.isWalkIn && b.joinedAt !== undefined) ? (
                             <Pressable
                               onPress={() => {
                                 haptics.light();
-                                openRescheduleBookingFlow(b.id);
+                                if (!openRescheduleBookingFlow(b.id)) showToast({ title: t('ui.audit.rescheduleUnavailable'), tone: 'warning' });
                               }}
                               style={[
                                 styles.smallActionBtn,
@@ -1195,19 +1139,7 @@ export function CustomerModeView() {
                 },
               ]}
             >
-              <View
-                style={[
-                  styles.avatarLg,
-                  { backgroundColor: colors.primary },
-                ]}
-              >
-                <AppText
-                  variant="heading2"
-                  style={{ color: colors.onPrimary }}
-                >
-                  {userInitials}
-                </AppText>
-              </View>
+              <Avatar name={currentUser.name} uri={currentUser.avatarUrl} size="lg" />
               <View style={styles.flex}>
                 <AppText variant="heading3">{currentUser.name}</AppText>
                 <AppText variant="caption">
@@ -1223,7 +1155,17 @@ export function CustomerModeView() {
                   />
                 </View>
               </View>
+              <IconButton icon="pencil-outline" accessibilityLabel={t('ui.account.editProfile')}
+                onPress={() => navigation.push('EditProfile')} />
             </View>
+
+            {currentUser.isSuperAdmin && (
+              <Card>
+                <AppText variant="heading3">{t('profile.workspaces')}</AppText>
+                <Button label={t('ui.role.superAdmin')} variant="secondary" size="sm"
+                  leftIcon="shield-checkmark-outline" onPress={() => switchRole('superAdmin')} />
+              </Card>
+            )}
 
             {/* Saved / Live Location Card */}
             <View
@@ -1263,10 +1205,7 @@ export function CustomerModeView() {
                 </View>
               </View>
               <Pressable
-                onPress={() => {
-                  haptics.light();
-                  setLocationPickerOpen(true);
-                }}
+                onPress={openLocationPicker}
                 style={[
                   styles.locChangeBtn,
                   {
@@ -1754,7 +1693,7 @@ export function CustomerModeView() {
       </View>
 
       {/* FULL-SCREEN OVERLAY: CUSTOMER SALON BOOKING & PORTFOLIO SCREEN */}
-      <FullScreenSalonBookingModal />
+      <FullScreenSalonBookingModal now={now} />
 
       {/* CUSTOMER LOCATION MAP PICKER */}
       <LocationMapPicker
@@ -1802,10 +1741,10 @@ export function CustomerModeView() {
               onPress={() => {
                 if (!bookingToCancel) return;
                 haptics.medium();
-                cancelBooking(bookingToCancel.id);
+                const cancelled = cancelBooking(bookingToCancel.id);
                 setCancelConfirmBookingId(null);
                 showToast({
-                  title: t('ui.toast.bookingCancelled'),
+                  title: t(cancelled ? 'ui.toast.bookingCancelled' : 'ui.audit.bookingChanged'),
                   tone: 'warning',
                 });
               }}
@@ -1911,7 +1850,7 @@ export function CustomerModeView() {
   );
 }
 
-function FullScreenSalonBookingModal() {
+function FullScreenSalonBookingModal({ now }: { now: Date }) {
   const t = useT();
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
@@ -1923,6 +1862,7 @@ function FullScreenSalonBookingModal() {
   const bookingFlow = useMockAppStore((s) => s.bookingFlow);
   const branches = useMockAppStore((s) => s.branches);
   const staff = useMockAppStore((s) => s.staff);
+  const { favoriteBranchIds: favoriteBranches, favoriteStaffIds: favoriteStaff } = useMockAppStore((s) => s.currentUser);
   const bookings = useMockAppStore((s) => s.bookings);
   const masterServices = useMockAppStore((s) => s.masterServices);
   const userLocation = useMockAppStore((s) => s.userLocation);
@@ -1948,7 +1888,9 @@ function FullScreenSalonBookingModal() {
   );
   const [confirmSheetOpen, setConfirmSheetOpen] = useState(false);
 
-  const branch = branches.find((b) => b.id === bookingFlow.branchId);
+  const branch = branches.find((b) => b.id === bookingFlow.branchId && isPublishedBranch(b));
+  const drawerClosed = useMockAppStore((state) => Boolean(state.cashierVerifications[`${bookingFlow.branchId}:${getLocalTodayIso(now)}`]));
+  const onlineBookingAvailable = branch !== undefined && !drawerClosed && canRequestOnlineBooking(branch, now);
 
   const branchServices = useMemo(
     () =>
@@ -1965,12 +1907,15 @@ function FullScreenSalonBookingModal() {
       ),
     [masterServices, bookingFlow.selectedServiceIds],
   );
-  const totalAmount = pickedServices.reduce((sum, s) => sum + s.price, 0);
-  const totalDuration = pickedServices.reduce((sum, s) => sum + s.duration, 0);
+  const previous = bookings.find((booking) => booking.id === bookingFlow.reschedulingBookingId);
+  const originalIds = previous ? bookingServiceIds(previous, pickedServices) : [];
+  const keepOriginal = previous && pickedServices.length > 0 && originalIds.length === pickedServices.length;
+  const totalAmount = keepOriginal ? previous.amount : pickedServices.reduce((sum, service) => sum + service.price, 0);
+  const totalDuration = keepOriginal ? previous.duration : pickedServices.reduce((sum, service) => sum + service.duration, 0);
 
   // Evaluate today-only slots (>= exact current time + 60 mins) matched to selected service duration
   const evaluatedSlots = useMemo(() => {
-    if (!branch) return [];
+    if (!branch || drawerClosed) return [];
     const eligible = staff.filter((member) => canTakeBookings(member) && member.assignedBranchId === branch.id &&
       pickedServices.every((service) => !member.assignedServiceIds || member.assignedServiceIds.includes(service.id)));
     if (!eligible.some((member) => bookingFlow.barberId === 'ANY' || bookingFlow.barberId === member.id)) return [];
@@ -1981,6 +1926,8 @@ function FullScreenSalonBookingModal() {
       barbers: eligible,
       bookings,
       ignoreBookingId: bookingFlow.reschedulingBookingId,
+      windows: getBranchBookingWindows(branch, now),
+      now,
     });
     // For "Any Barber", show slots where a barber is free or has a tight gap
     if (bookingFlow.barberId === 'ANY') {
@@ -1989,8 +1936,10 @@ function FullScreenSalonBookingModal() {
     return all;
   }, [
     branch,
+    drawerClosed,
     bookingFlow.barberId,
     bookingFlow.reschedulingBookingId,
+    now,
     totalDuration,
     pickedServices,
     staff,
@@ -2032,7 +1981,7 @@ function FullScreenSalonBookingModal() {
 
   const branchBarbers = [...staff]
     .filter((s) => canTakeBookings(s) && s.assignedBranchId === branch.id)
-    .sort((a, b) => Number(b.isFavorite) - Number(a.isFavorite));
+    .sort((a, b) => Number(!!favoriteStaff?.includes(b.id)) - Number(!!favoriteStaff?.includes(a.id)));
 
   // Fixed 3 catalog tabs: All / Special / Packages
   const fixedCatalogTabs: { id: 'ALL' | FixedCategoryId; label: string }[] = [
@@ -2064,6 +2013,7 @@ function FullScreenSalonBookingModal() {
       : t('ui.role.receptionist');
 
   const handleNext = () => {
+    if (!onlineBookingAvailable) return;
     haptics.light();
     if (bookingFlow.step === 1) {
       goToBookingStep(2);
@@ -2102,7 +2052,7 @@ function FullScreenSalonBookingModal() {
       onRequestClose={handleRequestClose}
     >
       {portfolioVisible ? (
-        <SalonPortfolioContent />
+        <SalonPortfolioContent now={now} />
       ) : (
         <View
           style={[
@@ -2112,7 +2062,7 @@ function FullScreenSalonBookingModal() {
         >
           {/* Clean Decluttered Hero Cover Photo */}
           <AppImage
-            source={getBranchCover(branch.id, branch.coverIndex)}
+            source={getBranchCover(branch.id, branch.coverIndex, branch.coverUri)}
             scrim="strong"
             style={[styles.fsbHero, { paddingTop: Math.max(insets.top, 12) }]}
           >
@@ -2144,10 +2094,10 @@ function FullScreenSalonBookingModal() {
                 ]}
               >
                 <Ionicons
-                  name={branch.isFavorite ? 'heart' : 'heart-outline'}
+                  name={favoriteBranches?.includes(branch.id) ? 'heart' : 'heart-outline'}
                   size={18}
                   color={
-                    branch.isFavorite ? colors.favourite : colors.textSecondary
+                    favoriteBranches?.includes(branch.id) ? colors.favourite : colors.textSecondary
                   }
                 />
               </Pressable>
@@ -2184,11 +2134,11 @@ function FullScreenSalonBookingModal() {
               <View style={styles.heroMetaRow}>
                 <StatusDotLabel
                   label={
-                    branchOpenNow(branch)
+                    branchOpenNow(branch, now)
                       ? t('ui.status.openToday')
                       : t('ui.status.closedToday')
                   }
-                  tone={branchOpenNow(branch) ? 'success' : 'danger'}
+                  tone={branchOpenNow(branch, now) ? 'success' : 'danger'}
                   onDark
                   size="xs"
                 />
@@ -2217,6 +2167,15 @@ function FullScreenSalonBookingModal() {
               </View>
             </View>
           </AppImage>
+
+        {!onlineBookingAvailable && (
+          <View style={[styles.onlineBookingNotice, { backgroundColor: colors.warningLight }]}>
+            <Ionicons name="information-circle-outline" size={16} color={colors.warning} />
+            <AppText accessibilityLiveRegion="polite" variant="caption" tone="warning" style={styles.flex}>
+              {t(branch.onlineBookingsPaused ? 'ui.owner.onlineBookingsPaused' : 'ui.booking.onlineUnavailable')}
+            </AppText>
+          </View>
+        )}
 
         {/* 3-Step Indicator Bar */}
         <View
@@ -2391,17 +2350,17 @@ function FullScreenSalonBookingModal() {
                         style={[
                           styles.iconSquareBtn,
                           {
-                            backgroundColor: b.isFavorite
+                            backgroundColor: favoriteStaff?.includes(b.id)
                               ? colors.dangerLight
                               : colors.surfaceMuted,
                           },
                         ]}
                       >
                         <Ionicons
-                          name={b.isFavorite ? 'heart' : 'heart-outline'}
+                          name={favoriteStaff?.includes(b.id) ? 'heart' : 'heart-outline'}
                           size={14}
                           color={
-                            b.isFavorite ? colors.favourite : colors.textMuted
+                            favoriteStaff?.includes(b.id) ? colors.favourite : colors.textMuted
                           }
                         />
                       </Pressable>
@@ -2814,11 +2773,14 @@ function FullScreenSalonBookingModal() {
             </View>
           ) : null}
           <Pressable
+            disabled={!onlineBookingAvailable}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: !onlineBookingAvailable }}
             onPress={handleNext}
             style={[
               styles.footerNextBtn,
               pickedServices.length === 0 && styles.flex,
-              { backgroundColor: colors.primary },
+              { backgroundColor: colors.primary, opacity: onlineBookingAvailable ? 1 : 0.5 },
             ]}
           >
             <AppText
@@ -2848,15 +2810,18 @@ function FullScreenSalonBookingModal() {
           })}
           footer={
             <Pressable
+              disabled={!onlineBookingAvailable}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !onlineBookingAvailable }}
               onPress={() => {
-                haptics.success();
                 setConfirmSheetOpen(false);
-                const { slot, isReschedule, routedTo } =
-                  confirmCustomerAppointment({
-                    recommendedBarberId:
-                      selectedEvaluatedSlot?.recommendedBarberId ?? null,
-                    hasTightGap: selectedEvaluatedSlot?.state === 'TIGHT_GAP',
-                  });
+                const result = confirmCustomerAppointment();
+                if (!result) {
+                  showToast({ title: t('ui.booking.onlineUnavailable'), tone: 'warning' });
+                  return;
+                }
+                haptics.success();
+                const { slot, isReschedule, routedTo } = result;
                 showToast({
                   title: isReschedule
                     ? t('ui.toast.rescheduledTo', { slot })
@@ -2868,7 +2833,7 @@ function FullScreenSalonBookingModal() {
               }}
               style={[
                 styles.confirmSheetBtn,
-                { backgroundColor: colors.primary },
+                { backgroundColor: colors.primary, opacity: onlineBookingAvailable ? 1 : 0.5 },
               ]}
             >
               <AppText
@@ -2956,11 +2921,12 @@ function FullScreenSalonBookingModal() {
         </BottomSheet>
       </View>
       )}
+      <ModalToastViewport visible={visible} />
     </Modal>
   );
 }
 
-function SalonPortfolioContent() {
+function SalonPortfolioContent({ now }: { now: Date }) {
   const t = useT();
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
@@ -2969,6 +2935,7 @@ function SalonPortfolioContent() {
   const bookingFlow = useMockAppStore((s) => s.bookingFlow);
   const branches = useMockAppStore((s) => s.branches);
   const staff = useMockAppStore((s) => s.staff);
+  const favoriteStaff = useMockAppStore((s) => s.currentUser.favoriteStaffIds);
   const masterServices = useMockAppStore((s) => s.masterServices);
 
   const closeFullScreenSalonPortfolio = useMockAppStore(
@@ -2979,7 +2946,8 @@ function SalonPortfolioContent() {
   );
   const toggleBarberFav = useMockAppStore((s) => s.toggleBarberFav);
 
-  const branch = branches.find((b) => b.id === bookingFlow.branchId);
+  const branch = branches.find((b) => b.id === bookingFlow.branchId && isPublishedBranch(b));
+  const drawerClosed = useMockAppStore((state) => Boolean(state.cashierVerifications[`${bookingFlow.branchId}:${getLocalTodayIso(now)}`]));
   if (!branch) return null;
 
   const services = masterServices.filter((s) =>
@@ -2989,7 +2957,7 @@ function SalonPortfolioContent() {
     (s) => canTakeBookings(s) && s.assignedBranchId === branch.id,
   );
   const otherBranches = branches.filter(
-    (b) => b.groupName === branch.groupName && b.id !== branch.id,
+    (b) => b.id !== branch.id && isPublishedBranch(b) && isSameSalon(branch, b),
   );
 
   return (
@@ -3038,7 +3006,7 @@ function SalonPortfolioContent() {
             </AppText>
           </View>
         </View>
-        <Pressable
+        {!drawerClosed && canRequestOnlineBooking(branch, now) && <Pressable
           onPress={() => {
             haptics.light();
             closeFullScreenSalonPortfolio();
@@ -3051,7 +3019,7 @@ function SalonPortfolioContent() {
           >
             {t('ui.portfolio.bookSlot')}
           </AppText>
-        </Pressable>
+        </Pressable>}
       </View>
 
         <ScrollView
@@ -3062,7 +3030,7 @@ function SalonPortfolioContent() {
           {/* Cover + 3-column Gallery Strip */}
           <View style={styles.subStack}>
             <AppImage
-              source={getBranchCover(branch.id, branch.coverIndex)}
+              source={getBranchCover(branch.id, branch.coverIndex, branch.coverUri)}
               scrim="strong"
               borderRadius={radius.lg}
               style={styles.portfolioCover}
@@ -3073,11 +3041,11 @@ function SalonPortfolioContent() {
               <View style={styles.heroMetaRow}>
                 <StatusDotLabel
                   label={
-                    branchOpenNow(branch)
+                    branchOpenNow(branch, now)
                       ? t('ui.status.openToday')
                       : t('ui.status.closedToday')
                   }
-                  tone={branchOpenNow(branch) ? 'success' : 'danger'}
+                  tone={branchOpenNow(branch, now) ? 'success' : 'danger'}
                   onDark
                   size="xs"
                 />
@@ -3101,16 +3069,11 @@ function SalonPortfolioContent() {
             </AppImage>
 
             {branch.gallery.length > 0 ? (
-              <View style={styles.galleryRow}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.galleryRow}>
                 {branch.gallery.map((g, i) => (
                   <AppImage
                     key={`${g.title}-${i}`}
-                    source={
-                      SALON_COVERS[
-                        (typeof g.coverIndex === 'number' ? g.coverIndex : i + 1) %
-                          SALON_COVERS.length
-                      ]
-                    }
+                    source={g.imageUri ?? SALON_COVERS[(g.coverIndex ?? i + 2) % SALON_COVERS.length]}
                     scrim="strong"
                     borderRadius={radius.md}
                     style={styles.galleryTile}
@@ -3123,7 +3086,7 @@ function SalonPortfolioContent() {
                     </AppText>
                   </AppImage>
                 ))}
-              </View>
+              </ScrollView>
             ) : null}
           </View>
 
@@ -3143,6 +3106,13 @@ function SalonPortfolioContent() {
             >
               {branch.description}
             </AppText>
+            {branch.publicPhone && <Button label={branch.publicPhone} size="sm" variant="secondary"
+              leftIcon="call-outline" onPress={() => {
+                void Linking.openURL('tel:' + branch.publicPhone).catch(() => {
+                  showToast({ title: t('ui.team.dialerUnavailable'), tone: 'warning' });
+                });
+              }} />}
+
             <View
               style={{
                 borderTopWidth: 1,
@@ -3158,7 +3128,7 @@ function SalonPortfolioContent() {
                   color={colors.primary}
                 />
                 <AppText variant="caption" style={{ color: colors.text }}>
-                  {branch.openHours}
+                  {formatBranchHours(branch, t)}
                 </AppText>
               </View>
               <View style={styles.rowGapSm}>
@@ -3268,16 +3238,16 @@ function SalonPortfolioContent() {
                   style={[
                     styles.iconSquareBtn,
                     {
-                      backgroundColor: b.isFavorite
+                      backgroundColor: favoriteStaff?.includes(b.id)
                         ? colors.dangerLight
                         : colors.surfaceMuted,
                     },
                   ]}
                 >
                   <Ionicons
-                    name={b.isFavorite ? 'heart' : 'heart-outline'}
+                    name={favoriteStaff?.includes(b.id) ? 'heart' : 'heart-outline'}
                     size={14}
-                    color={b.isFavorite ? colors.favourite : colors.textMuted}
+                    color={favoriteStaff?.includes(b.id) ? colors.favourite : colors.textMuted}
                   />
                 </Pressable>
               </View>
@@ -3334,6 +3304,7 @@ function SalonPortfolioContent() {
 }
 
 const styles = StyleSheet.create({
+  onlineBookingNotice: { flexDirection: 'row', alignItems: 'center', padding: spacing.sm, gap: spacing.sm },
   flex: { flex: 1 },
   shrink: { flexShrink: 1 },
   wrap: { flexWrap: 'wrap' },
@@ -3366,31 +3337,49 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   nextBanner: {
-    borderRadius: radius.xxl,
-    gap: spacing.sm,
-  },
-  manageBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    minHeight: 44,
+    borderRadius: radius.lg,
     paddingHorizontal: spacing.md,
+  },
+  nextBannerTime: { maxWidth: '55%', textAlign: 'right' },
+  exploreSearch: {
     borderWidth: 1,
-    borderRadius: radius.md,
+    borderRadius: radius.lg,
   },
   searchBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderWidth: 1,
-    borderRadius: radius.lg,
     paddingHorizontal: spacing.md,
-    minHeight: 48,
-    gap: spacing.md,
+    gap: spacing.sm,
   },
   searchInput: {
     flex: 1,
+    minWidth: 0,
+    minHeight: 48,
     fontSize: 14,
-    paddingVertical: 0,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: 0,
+    textAlignVertical: 'center',
+  },
+  searchLocationToggle: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: radius.md },
+  searchLocationRow: { flexDirection: 'row', alignItems: 'center', borderTopWidth: StyleSheet.hairlineWidth },
+  searchLocationButton: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: spacing.md,
+    gap: spacing.xs,
+    borderBottomStartRadius: radius.lg,
+  },
+  searchGpsStatus: { maxWidth: '32%', marginEnd: spacing.sm },
+  searchGpsButton: {
+    width: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderStartWidth: StyleSheet.hairlineWidth,
+    borderBottomEndRadius: radius.lg,
   },
   horizontalPills: {
     gap: spacing.sm,
@@ -3485,13 +3474,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: radius.sm,
-  },
-  avatarLg: {
-    width: 56,
-    height: 56,
-    borderRadius: radius.lg,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   favoritesBanner: {
     borderRadius: radius.lg,
@@ -3695,7 +3677,7 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   galleryTile: {
-    flex: 1,
+    width: 124,
     height: 76,
     padding: spacing.sm,
     justifyContent: 'flex-end',
@@ -3733,28 +3715,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  locationBar: {
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm + 2,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
   locIconBox: {
     width: 34,
     height: 34,
     borderRadius: radius.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  locMiniBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: radius.md,
-    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
