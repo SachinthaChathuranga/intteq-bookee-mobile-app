@@ -1,15 +1,36 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const { randomUUID } = require('node:crypto');
 const Module = require('node:module');
 const { beforeEach, test } = require('node:test');
 const ts = require('typescript');
 
+const ActualDate = Date;
+const testTime = new Date(2026, 11, 9, 7).getTime();
+let now = testTime;
+global.Date = class TestDate extends ActualDate {
+  constructor(...args) { super(...(args.length ? args : [now])); }
+  static now() { return now; }
+};
+
 // These store tests run without the native runtime or a device.
 const load = Module._load;
+const deviceStorage = new Map();
+const secureStorage = new Map();
+const storageMock = (data) => ({
+  getItem: async (key) => data.get(key) ?? null,
+  setItem: async (key, value) => { data.set(key, value); },
+  removeItem: async (key) => { data.delete(key); },
+});
 Module._load = function (name, ...args) {
+  if (name === 'expo') return { uuid: { v4: randomUUID } };
   if (name === 'expo-location') return {};
   if (name === '@react-native-async-storage/async-storage') {
-    return { getItem: async () => null, setItem: async () => {}, removeItem: async () => {} };
+    return storageMock(deviceStorage);
+  }
+  if (name === 'expo-secure-store') {
+    const storage = storageMock(secureStorage);
+    return { getItemAsync: storage.getItem, setItemAsync: storage.setItem, deleteItemAsync: storage.removeItem };
   }
   return load.call(this, name, ...args);
 };
@@ -20,21 +41,15 @@ require.extensions['.ts'] = (module, filename) => {
 };
 
 const { useMockAppStore } = require('../src/store/mockAppStore.ts');
+const { DEMO_ACCOUNT_PASSWORD, readDemoDirectory, readRememberedDemoSession, saveRememberedDemoSession } = require('../src/store/demoAuthStorage.ts');
+const { demoProviderIdentities } = require('../src/store/demoIdentityProviders.ts');
 const { useBonusSettingsStore } = require('../src/features/salon/bonusSettingsStore.ts');
 const { isPublishedBranch } = require('../src/features/salon/onboarding.ts');
 const { summarizeBranchPeriod, summarizeMonthlyFinances } = require('../src/features/salon/branchReports.ts');
 const { getStaffAdvances, getStaffPayBalances, payWorkdayKey, summarizeStaffWorkdays } = require('../src/features/salon/payroll.ts');
 const { summarizePettyCash } = require('../src/features/salon/pettyCash.ts');
 const { getLocalTodayIso } = require('../src/utils/bookingSlots.ts');
-const { shiftIsoDate } = require('../src/utils/reportDates.ts');
-
-const ActualDate = Date;
-const testTime = new Date(2026, 11, 9, 7).getTime();
-let now = testTime;
-global.Date = class TestDate extends ActualDate {
-  constructor(...args) { super(...(args.length ? args : [now])); }
-  static now() { return now; }
-};
+const { formatBookingDate, getBookingIsoDate, shiftIsoDate } = require('../src/utils/reportDates.ts');
 
 const state = useMockAppStore.getState;
 const setState = useMockAppStore.setState;
@@ -54,8 +69,11 @@ const booking = (id, fields) => ({
 const selectUser = (id) => setState({ currentUser: state().registeredUsers.find((user) => user.id === id) });
 const addExpense = (date = today) => state().addDailyExpense({ branchId, date, category: 'TEA', amount: 100, note: '' });
 
-beforeEach(() => {
+beforeEach(async () => {
   now = testTime;
+  await saveRememberedDemoSession(null);
+  deviceStorage.clear();
+  secureStorage.clear();
   useBonusSettingsStore.setState({ tiersByOwner: {} });
   setState(initial);
   state().quickDemoLogin('owner');
@@ -109,6 +127,60 @@ test('tight-gap approvals never shift a booking into another booking or past clo
     bookings: [booking('next', { timeSlot: '10:20 AM' })], windows: [{ start: 540, end: 660 }],
   });
   assert.equal(result.state, 'CONFLICT');
+});
+
+test('reassigning an appointment accepts both clock formats and still checks for conflicts', () => {
+  const old = initial.bookings.find((item) => item.id === 'bk-102');
+  assert.equal(old.timeSlot, '4:30 PM');
+  setState({ bookings: [old, booking('conflict', { timeSlot: '04:30 PM', barberId: 'st-2' })] });
+  const edit = { customerName: old.customerName, barberId: 'st-2', timeSlot: old.timeSlot };
+  assert.equal(state().updateQueueBooking(old.id, edit), false);
+  setState({ bookings: [old] });
+  assert.equal(state().updateQueueBooking(old.id, edit), true);
+  assert.equal(state().bookings[0].barberId, 'st-2');
+  assert.equal(state().updateQueueBooking(old.id, { ...edit, timeSlot: '16:30 PM' }), false);
+  assert.equal(state().updateQueueBooking(old.id, { ...edit, timeSlot: '11:30 PM' }), false);
+});
+
+test('a previous-day chair record preserves history without occupying today’s chair', () => {
+  setState({ bookings: [booking('old', { isoDate: yesterday, status: 'IN_CHAIR' })] });
+  assert.equal(state().removeStaffMember('st-1'), 'activeBookings');
+  setState({ bookings: [
+    booking('old', { isoDate: yesterday, status: 'IN_CHAIR' }),
+    booking('first'),
+    booking('second'),
+  ] });
+  assert.ok(state().seatBooking('first'));
+  assert.equal(state().seatBooking('second'), '');
+  assert.equal(state().bookings.find((item) => item.id === 'old').status, 'IN_CHAIR');
+  assert.equal(state().cancelExpiredBookings(branchId, yesterday), 1);
+});
+
+test('approved appointments use the same exact cutoff for cancellation and rescheduling', () => {
+  state().quickDemoLogin('customer');
+  const ownBooking = { customerId: 'usr-cust-1', timeSlot: '10:00 AM' };
+  setState({ bookings: [booking('approved', ownBooking), booking('expired', { ...ownBooking, isoDate: yesterday }),
+    booking('pending', { ...ownBooking, status: 'PENDING' })] });
+  now = new Date(2026, 11, 9, 9, 45).getTime();
+  assert.equal(state().openRescheduleBookingFlow('approved'), true);
+  state().setBookingTimeSlot('11:00 AM');
+  now += 1000;
+  assert.equal(state().confirmCustomerAppointment(), null);
+  assert.equal(state().cancelBooking('approved'), false);
+  assert.equal(state().openRescheduleBookingFlow('approved'), false);
+  assert.equal(state().cancelBooking('expired'), false);
+  assert.equal(state().cancelBooking('pending'), true);
+});
+
+test('legacy date labels and sample bookings use the demo session date', () => {
+  const legacy = booking('legacy-date', { isoDate: undefined, dateKey: 'YESTERDAY' });
+  assert.equal(getBookingIsoDate(legacy), yesterday);
+  assert.equal(formatBookingDate(legacy, (key) => key), 'ui.owner.date.yesterday');
+  const expired = initial.bookings.filter((item) => getBookingIsoDate(item) < today);
+  assert.ok(expired.length > 0);
+  assert.ok(expired.every((item) => ['COMPLETED', 'NO_SHOW'].includes(item.status)));
+  now += 86400000;
+  assert.equal(getBookingIsoDate(legacy), yesterday);
 });
 
 test('queue cancellation keeps historical rows and branch archival preserves finance data', () => {
@@ -173,6 +245,290 @@ test('branch creation selects the intended salon when an owner manages several s
   assert.equal(state().createBranch(draft), false);
   assert.equal(state().createBranch({ ...draft, salonBranchId: otherSalon.id }), true);
   assert.equal(state().branches.at(-1).businessId, otherSalon.businessId);
+});
+
+test('completing a booking with just an amount adds it to cash income', () => {
+  setState({ bookings: [
+    booking('ready', { status: 'IN_CHAIR', amount: 1250.5 }),
+    booking('card-sale', { status: 'COMPLETED', paymentMethod: 'CARD', amount: 500 }),
+  ] });
+  assert.equal(state().completeBookingWork({ bookingId: 'ready', amount: 1250.5 }), true);
+  assert.equal(state().bookings[0].status, 'COMPLETED');
+  assert.equal(state().bookings[0].paymentMethod, 'CASH');
+  const cash = summarizePettyCash(branchId, today, state().bookings, [], {}, {}, []);
+  assert.equal(cash.cashIncome, 1250.5);
+  const report = summarizeMonthlyFinances({
+    branchIds: [branchId], startIso: today, endIso: today, bookings: state().bookings, expenses: [], payouts: [],
+  });
+  assert.equal(report.totals.income, 1750.5);
+});
+
+test('editing the final price records a reason and only managers and owners can waive a charge', () => {
+  const work = booking('adjusted', { status: 'IN_CHAIR' });
+  setState({ bookings: [work] });
+  state().quickDemoLogin('barber');
+  assert.equal(state().completeBookingWork({ bookingId: work.id, amount: 900 }), false);
+  assert.equal(state().completeBookingWork({ bookingId: work.id, amount: 0, adjustmentReason: 'Waived' }), false);
+  assert.equal(state().completeBookingWork({ bookingId: work.id, amount: 900, adjustmentReason: ' Offer ' }), true);
+  assert.equal(state().bookings[0].priceAdjustment.reason, 'Offer');
+  assert.equal(state().bookings[0].priceAdjustment.originalAmount, work.amount);
+
+  setState({ bookings: [work] });
+  state().quickDemoLogin('manager');
+  assert.equal(state().completeBookingWork({ bookingId: work.id, amount: 0, adjustmentReason: 'Waived' }), true);
+  assert.equal(state().bookings[0].priceAdjustment.changedBy.id, state().currentUser.id);
+});
+
+test('customer signup verifies the contacts and supports password sign-in by phone or email', async () => {
+  const phone = '0777712345';
+  const email = 'customer@example.test';
+  const password = 'Customer-demo-test-password';
+  const accountCount = state().registeredUsers.length;
+  state().signOutToAuth();
+  const signIn = (identifier, input = password) => state().signInWithPassword({ identifier, password: input, rememberMe: false });
+  assert.deepEqual(await signIn(phone), { ok: false, errorKey: 'ui.auth.accountNotFound' });
+  assert.deepEqual(await signIn('@nimal'), { ok: false, errorKey: 'ui.auth.errEnterIdentifier' });
+  assert.equal(state().registeredUsers.length, accountCount);
+
+  const draft = { name: 'New test customer', phone, email, accountRole: 'CUSTOMER', password, confirmPassword: password };
+  assert.equal((await state().startSignUp(draft)).ok, false);
+  const location = { label: 'Colombo', lat: 6.927, lng: 79.861 };
+  assert.deepEqual(await state().startSignUp({ ...draft, location, confirmPassword: 'Different-password' }),
+    { ok: false, errorKey: 'ui.auth.passwordMismatch' });
+  assert.equal((await state().startSignUp({ ...draft, location })).ok, true);
+  assert.equal((await state().verifyOtpAndEnter('000000')).ok, false);
+  assert.equal((await state().verifyOtpAndEnter('123456')).ok, true);
+  assert.equal(state().authStage, 'otp');
+  assert.equal(state().pendingAuthDraft.identifier, email);
+  assert.equal(state().registeredUsers.length, accountCount);
+  assert.equal((await state().verifyOtpAndEnter('123456')).ok, true);
+  assert.equal(state().registeredUsers.length, accountCount + 1);
+  assert.equal(state().currentUser.locationLabel, location.label);
+  const userId = state().currentUser.id;
+  assert.equal([...secureStorage.values(), ...deviceStorage.values()].some((value) => value.includes(password)), false);
+  state().signOutToAuth();
+  assert.deepEqual(await signIn(phone, 'Incorrect-password'), { ok: false, errorKey: 'ui.auth.invalidCredentials' });
+  assert.equal((await signIn('+94 77 771 2345')).ok, true);
+  assert.equal(state().currentUser.id, userId);
+  state().signOutToAuth();
+  assert.equal((await signIn(' CUSTOMER@EXAMPLE.TEST ')).ok, true);
+  assert.equal(state().currentUser.id, userId);
+  assert.equal((await state().startSignUp({ ...draft, location })).ok, false);
+});
+
+test('a provisional walk-in creates a password and keeps the booking identity', async () => {
+  const phone = '0778812345';
+  assert.ok(state().addWalkInBooking({ branchId, barberId: 'st-1', serviceId: 'srv-1', customerName: 'Walk-in Test', customerPhone: phone }));
+  const booked = state().bookings[0];
+  const provisional = state().registeredUsers.find((item) => item.id === booked.customerId);
+  assert.equal(provisional.isRegistered, false);
+  state().signOutToAuth();
+  const password = 'WalkIn-demo-test-password';
+  assert.equal((await state().startSignUp({
+    name: 'Walk-in Test', phone: '+94 77 881 2345', password, confirmPassword: password, accountRole: 'CUSTOMER',
+    location: { label: 'Colombo', lat: 6.927, lng: 79.861 },
+  })).ok, true);
+  assert.equal((await state().verifyOtpAndEnter('123456')).ok, true);
+  assert.equal(state().currentUser.id, provisional.id);
+  assert.equal(state().currentUser.isRegistered, true);
+});
+
+test('an email-only customer can verify a phone later and claim their walk-in history', async () => {
+  const phone = '0778812345';
+  assert.ok(state().addWalkInBooking({ branchId, barberId: 'st-1', serviceId: 'srv-1', customerName: 'Walk-in', customerPhone: phone }));
+  const walkInId = state().bookings[0].customerId;
+
+  state().signOutToAuth();
+  const email = 'email-only@example.test';
+  const password = 'Email-only-demo-password';
+  assert.equal((await state().startSignUp({
+    name: 'Email Customer', email, password, confirmPassword: password, accountRole: 'CUSTOMER',
+    location: { label: 'Colombo', lat: 6.927, lng: 79.861 },
+  })).ok, true);
+  assert.equal(state().pendingAuthDraft.identifier, email);
+  assert.equal((await state().verifyOtpAndEnter('123456')).ok, true);
+  const userId = state().currentUser.id;
+  assert.equal(state().currentUser.phone, '');
+  assert.notEqual(userId, walkInId);
+  assert.equal(state().bookings[0].customerId, walkInId);
+  assert.equal(state().requestProfileContactChange('phone', initial.registeredUsers.find((user) => user.id === 'usr-cust-1').phone), 'duplicate');
+  assert.equal(state().requestProfileContactChange('phone', phone), 'verify');
+  assert.equal(state().verifyProfileContactChange('000000'), 'invalid');
+  assert.equal(state().bookings[0].customerId, walkInId);
+  assert.equal(state().verifyProfileContactChange('123456'), 'saved');
+  assert.equal(state().bookings[0].customerId, userId);
+  assert.equal(state().registeredUsers.some((user) => user.id === walkInId), false);
+  state().signOutToAuth();
+  assert.equal((await state().signInWithPassword({ identifier: email, password, rememberMe: false })).ok, true);
+  assert.equal(state().currentUser.id, userId);
+});
+
+for (const provider of ['google', 'apple']) {
+  test(`${provider} demo customer signs up with one contact and signs in again using the same identity`, async () => {
+    const identity = demoProviderIdentities[provider][0];
+    const password = 'Provider-customer-password';
+    const select = () => state().continueWithDemoProvider(provider, identity.id, true);
+    state().signOutToAuth();
+    assert.equal((await state().continueWithDemoProvider(provider, 'unknown', false)).ok, false);
+    assert.equal((await select()).ok, true);
+    assert.equal(state().authStage, 'auth');
+    assert.equal(state().pendingDemoProvider.identity.email, identity.email);
+    const form = { name: identity.name, email: 'other@example.test', password, confirmPassword: password,
+      accountRole: 'CUSTOMER', location: { label: 'Colombo', lat: 6.927, lng: 79.861 } };
+    assert.deepEqual(await state().startSignUp({ ...form, password: '' }), { ok: false, errorKey: 'ui.auth.passwordLength' });
+    assert.equal((await state().startSignUp(form)).ok, true);
+    assert.equal(state().authStage, 'signedIn');
+    assert.equal(state().currentUser.email, identity.email);
+    assert.equal(state().currentUser.phone, '');
+    assert.equal(state().currentUser.demoProviders[provider], identity.id);
+    const userId = state().currentUser.id;
+    const saved = await readDemoDirectory();
+    assert.equal(saved.registeredUsers.find((user) => user.id === userId).demoProviders[provider], identity.id);
+    assert.equal((await readRememberedDemoSession()).userId, userId);
+
+    state().signOutToAuth();
+    setState({ registeredUsers: saved.registeredUsers });
+    assert.equal((await select()).ok, true);
+    assert.equal(state().authStage, 'signedIn');
+    assert.equal(state().currentUser.id, userId);
+    state().signOutToAuth();
+    assert.equal((await state().signInWithPassword({ identifier: identity.email, password, rememberMe: false })).ok, true);
+    assert.equal(state().currentUser.id, userId);
+    const newEmail = 'updated@example.test';
+    assert.equal(state().requestProfileContactChange('email', newEmail), 'verify');
+    assert.equal(state().verifyProfileContactChange('123456'), 'saved');
+    state().signOutToAuth();
+    assert.equal((await select()).ok, true);
+    assert.equal(state().currentUser.id, userId);
+    assert.equal(state().currentUser.email, newEmail);
+  });
+}
+
+test('a demo provider owner must verify their phone and enter salon locations before onboarding', async () => {
+  const identity = demoProviderIdentities.google[1];
+  const password = 'Provider-owner-password';
+  state().signOutToAuth();
+  assert.equal((await state().continueWithDemoProvider('google', identity.id, false)).ok, true);
+  const form = { name: identity.name, phone: '0779912345', password, confirmPassword: password, accountRole: 'OWNER' };
+  assert.equal((await state().startSignUp({ ...form, phone: '' })).ok, false);
+  assert.equal((await state().startSignUp(form)).ok, false);
+  const salon = { ...form, salonName: 'Sample salon', salonLocations: [
+    { name: 'Colombo', location: { label: 'Colombo', lat: 6.927, lng: 79.861 } },
+    { name: 'Kandy', location: { label: 'Kandy', lat: 7.291, lng: 80.635 } },
+  ] };
+  const existingPhone = initial.registeredUsers.find((user) => user.id === 'usr-cust-1').phone;
+  assert.deepEqual(await state().startSignUp({ ...salon, phone: existingPhone }),
+    { ok: false, errorKey: 'ui.auth.contactInUse' });
+  assert.equal((await state().startSignUp(salon)).ok, true);
+  assert.equal(state().authStage, 'otp');
+  assert.equal(state().pendingAuthDraft.identifier, form.phone);
+  state().cancelSignupVerification();
+  assert.equal(state().authStage, 'auth');
+  assert.equal(state().pendingDemoProvider.identity.id, identity.id);
+  assert.equal((await state().startSignUp(salon)).ok, true);
+  assert.equal((await state().verifyOtpAndEnter('123456')).ok, true);
+  assert.equal(state().role, 'owner');
+  assert.equal(state().currentUser.email, identity.email);
+  const branches = state().branches.filter((branch) => branch.ownerId === state().currentUser.id);
+  assert.equal(branches.length, 2);
+  assert.ok(branches.every((branch) => !isPublishedBranch(branch)));
+});
+
+test('a matching demo provider email requires the existing account password before linking', async () => {
+  const identity = demoProviderIdentities.google[2];
+  const initialCount = state().registeredUsers.length;
+  const select = () => state().continueWithDemoProvider('google', identity.id, false);
+  state().signOutToAuth();
+  assert.equal((await select()).ok, true);
+  assert.equal(state().authStage, 'auth');
+  assert.equal(state().pendingDemoProvider.linkUserId, 'usr-cust-1');
+  assert.equal((await state().linkDemoProvider('Incorrect password')).ok, false);
+  assert.equal(state().authStage, 'auth');
+  assert.equal((await state().linkDemoProvider(DEMO_ACCOUNT_PASSWORD)).ok, true);
+  assert.equal(state().currentUser.id, 'usr-cust-1');
+  assert.equal(state().registeredUsers.length, initialCount);
+  assert.equal(state().currentUser.demoProviders.google, identity.id);
+  state().signOutToAuth();
+  assert.equal((await select()).ok, true);
+  assert.equal(state().authStage, 'signedIn');
+  assert.equal(state().currentUser.id, 'usr-cust-1');
+});
+
+test('owner signup collects a password and every branch location before creating a review request', async () => {
+  state().signOutToAuth();
+  const locations = [
+    { name: 'Colombo', location: { label: 'Colombo', lat: 6.927, lng: 79.861 } },
+    { name: 'Kandy', location: { label: 'Kandy', lat: 7.29, lng: 80.63 } },
+  ];
+  const password = 'Owner-demo-test-password';
+  const owner = { name: 'New salon owner', phone: '0779912345', accountRole: 'OWNER', salonName: 'New salon', password, confirmPassword: password };
+  assert.equal((await state().startSignUp({ ...owner, salonLocations: [locations[0], { name: 'Kandy', location: null }] })).ok, false);
+  assert.equal((await state().startSignUp({ ...owner, salonLocations: locations })).ok, true);
+  assert.equal((await state().verifyOtpAndEnter('123456')).ok, true);
+  assert.equal(state().role, 'owner');
+  const branches = state().branches.filter((item) => item.ownerId === state().currentUser.id);
+  assert.deepEqual(branches.map((item) => item.name), ['Colombo', 'Kandy']);
+  assert.ok(branches.every((item) => !isPublishedBranch(item)));
+  state().signOutToAuth();
+  assert.equal((await state().signInWithPassword({ identifier: owner.phone, password, rememberMe: true })).ok, true);
+
+  const path = require.resolve('../src/store/mockAppStore.ts');
+  delete require.cache[path];
+  const restarted = require(path);
+  await restarted.restoreDemoAuth();
+  const restored = restarted.useMockAppStore.getState();
+  assert.equal(restored.authStage, 'signedIn');
+  assert.equal(restored.role, 'owner');
+  assert.deepEqual(restored.branches.filter((item) => item.ownerId === restored.currentUser.id).map((item) => item.name), ['Colombo', 'Kandy']);
+  restored.signOutToAuth();
+  assert.equal(await readRememberedDemoSession(), null);
+  delete require.cache[path];
+  const afterLogout = require(path);
+  await afterLogout.restoreDemoAuth();
+  assert.equal(afterLogout.useMockAppStore.getState().authStage, 'splash');
+  delete require.cache[path];
+});
+
+test('Remember me rotates the expiring session and sign-out clears it', async () => {
+  state().signOutToAuth();
+  const signIn = (rememberMe) => state().signInWithPassword({ identifier: 'nimal@gmail.com', password: DEMO_ACCOUNT_PASSWORD, rememberMe });
+  assert.equal((await signIn(true)).ok, true);
+  const original = state().demoSession;
+  assert.equal((await readRememberedDemoSession()).refreshId, original.refreshId);
+  now = original.expiresAt;
+  state().renewDemoSession();
+  const refreshed = state().demoSession;
+  assert.equal(state().authStage, 'signedIn');
+  assert.notEqual(refreshed.accessId, original.accessId);
+  assert.notEqual(refreshed.refreshId, original.refreshId);
+  assert.equal((await readRememberedDemoSession()).refreshId, refreshed.refreshId);
+  state().signOutToAuth();
+  assert.equal(await readRememberedDemoSession(), null);
+  assert.equal((await signIn(false)).ok, true);
+  assert.equal(await readRememberedDemoSession(), null);
+  now = state().demoSession.expiresAt;
+  state().renewDemoSession();
+  assert.equal(state().authStage, 'auth');
+});
+
+test('an admin-provisioned salon owner can set a password without registering new branches', async () => {
+  state().quickDemoLogin('superAdmin');
+  const phone = '0779912367';
+  const location = { label: 'Colombo', lat: 6.927, lng: 79.861 };
+  assert.ok(state().createSalonAsAdmin({ name: 'Admin salon', ownerName: 'Provisioned owner', phone, locations: [{ name: 'Main', location }] }));
+  const owner = state().registeredUsers.find((user) => user.phone === phone);
+  const ownerBranches = () => state().branches.filter((item) => item.ownerId === owner.id);
+  const [branch] = ownerBranches();
+  state().signOutToAuth();
+  const password = 'Provisioned-demo-password';
+  const signup = { name: owner.name, phone, password, confirmPassword: password, accountRole: 'OWNER' };
+  assert.deepEqual(await state().startSignUp({ ...signup, accountRole: 'CUSTOMER' }), { ok: false, errorKey: 'ui.auth.useOwnerSignup' });
+  assert.equal((await state().startSignUp(signup)).ok, true);
+  assert.equal((await state().verifyOtpAndEnter('123456')).ok, true);
+  assert.equal(state().currentUser.id, owner.id);
+  assert.equal(state().role, 'owner');
+  assert.deepEqual(ownerBranches().map((item) => item.id), [branch.id]);
+  assert.ok(isPublishedBranch(ownerBranches()[0]));
 });
 
 test('drawer close freezes the ledger and preserves an existing next-day opening', () => {

@@ -1,2216 +1,552 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useEffect, useRef, useState, type ComponentRef } from 'react';
-import {
-  ActivityIndicator,
-  Animated,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  TextInput,
-  View,
-} from 'react-native';
+import { StatusBar } from 'expo-status-bar';
+import { useCallback, useEffect, useRef, useState, type ComponentRef, type Ref } from 'react';
+import { BackHandler, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppText } from '../../components/AppText';
 import { appConfig } from '../../config/app';
-import { useT } from '../../i18n';
-import type { TranslationKey } from '../../i18n/en';
-import {
-  detectIdentifierKind,
-  findMatchingRegisteredUser,
-  useMockAppStore,
-  type AppRole,
-  type SignupAccountRole,
-} from '../../store/mockAppStore';
+import { SUPPORTED_LANGUAGES, useT, type TranslationKey } from '../../i18n';
+import { useMockAppStore, type AppRole, type SignupAccountRole } from '../../store/mockAppStore';
+import { DEMO_ACCOUNT_PASSWORD, DEMO_PASSWORD_MAX_LENGTH, DEMO_PASSWORD_MIN_LENGTH } from '../../store/demoAuthStorage';
+import { demoProviderIdentities, type DemoProvider, type DemoProviderIdentity } from '../../store/demoIdentityProviders';
+import { useSettingsStore } from '../../store/settingsStore';
 import { useTheme } from '../../theme/ThemeProvider';
-import {
-  AppImage,
-  AUTH_HERO_IMAGE,
-  BottomSheet,
-  LocationMapPicker,
-  Skeleton,
-  haptics,
-  radius,
-  spacing,
-  useToast,
-} from '../../ui';
-import {
-  fetchCurrentGpsLocation,
-  type GeoLocation,
-} from '../../utils/location';
+import { AppImage, AUTH_HERO_IMAGE, BottomSheet, Button, Card, IconButton, Input, LocationMapPicker, SegmentedControl, TextButton, radius, spacing, useToast } from '../../ui';
+import { fetchCurrentGpsLocation, type GeoLocation } from '../../utils/location';
+import { normalizeSlMobile } from '../../utils/phone';
+import { DEMO_PROFILE_CODE, normalizeProfileContact } from '../../utils/profileContact';
+import { AuthBrandMark, SplashScreen } from '../SplashScreen';
 import { SalonLocationFields, useSalonLocations } from './SalonLocationFields';
 
-export function BrandedSplashScreen() {
+type AuthPage = 'signIn' | 'roles' | 'details' | 'link';
+type IconName = keyof typeof Ionicons.glyphMap;
+
+const SIGNUP_ROLES = [
+  { role: 'CUSTOMER', icon: 'person-outline', title: 'ui.auth.customerRole', description: 'ui.auth.customerRoleDescription' },
+  { role: 'OWNER', icon: 'storefront-outline', title: 'ui.auth.roleOwnerTitle', description: 'ui.auth.ownerRoleDescription' },
+] as const;
+
+const DEMO_ROLES: { role: AppRole; label: TranslationKey; icon: IconName }[] = [
+  { role: 'customer', label: 'ui.role.customer', icon: 'person-outline' },
+  { role: 'owner', label: 'ui.role.owner', icon: 'storefront-outline' },
+  { role: 'barber', label: 'ui.role.barber', icon: 'cut-outline' },
+  { role: 'receptionist', label: 'ui.role.receptionist', icon: 'desktop-outline' },
+  { role: 'manager', label: 'ui.role.manager', icon: 'briefcase-outline' },
+  { role: 'superAdmin', label: 'ui.role.superAdmin', icon: 'shield-checkmark-outline' },
+];
+
+const DEMO_PROVIDER_BUTTONS = [
+  { id: 'google', icon: 'logo-google', label: 'ui.auth.googleDemo' },
+  { id: 'apple', icon: 'logo-apple', label: 'ui.auth.appleDemo' },
+] as const;
+
+function DemoProviderButtons({ onChoose, disabled, fill = false }: {
+  onChoose: (provider: DemoProvider) => void;
+  disabled: boolean;
+  fill?: boolean;
+}) {
   const t = useT();
-  const { colors, gradients } = useTheme();
-  const finishSplash = useMockAppStore((s) => s.finishSplash);
-  const scaleAnim = useRef(new Animated.Value(0.88)).current;
-  const opacityAnim = useRef(new Animated.Value(0)).current;
-
-  useEffect(() => {
-    Animated.parallel([
-      Animated.spring(scaleAnim, {
-        toValue: 1,
-        friction: 6,
-        tension: 60,
-        useNativeDriver: true,
-      }),
-      Animated.timing(opacityAnim, {
-        toValue: 1,
-        duration: 420,
-        useNativeDriver: true,
-      }),
-    ]).start();
-
-    const timer = setTimeout(() => {
-      finishSplash();
-    }, 1350);
-
-    return () => clearTimeout(timer);
-  }, [finishSplash, opacityAnim, scaleAnim]);
-
   return (
-    <View
-      style={[
-        styles.splashContainer,
-        {
-          backgroundColor: colors.ink,
-          experimental_backgroundImage: gradients.ink,
-        },
-      ]}
-    >
-      <Animated.View
-        style={[
-          styles.splashCenter,
-          { opacity: opacityAnim, transform: [{ scale: scaleAnim }] },
-        ]}
-      >
-        <View
-          style={[
-            styles.splashLogoRing,
-            {
-              backgroundColor: colors.inkSubtle,
-              borderColor: colors.inkBorder,
-            },
-          ]}
-        >
-          <View
-            style={[
-              styles.splashLogoBox,
-              {
-                backgroundColor: colors.primary,
-                experimental_backgroundImage: gradients.brand,
-              },
-            ]}
-          >
-            <Ionicons name="cut" size={34} color={colors.onPrimary} />
-          </View>
-        </View>
-        <AppText
-          variant="heading1"
-          style={{
-            color: colors.onInk,
-            fontSize: 30,
-            marginTop: spacing.lg,
-            letterSpacing: 0.4,
-          }}
-        >
-          {appConfig.name}
-        </AppText>
-        <AppText
-          variant="caption"
-          style={{
-            color: colors.onInkMuted,
-            textAlign: 'center',
-            marginTop: 6,
-            fontSize: 12,
-          }}
-        >
-          {t('ui.splash.tagline')}
-        </AppText>
-
-        <View style={styles.splashSkeletonWrap}>
-          <Skeleton width={190} height={6} borderRadius={radius.full} />
-          <AppText
-            variant="caption"
-            style={{ color: colors.onInkMuted, fontSize: 11, marginTop: 10 }}
-          >
-            {t('ui.splash.loading')}
-          </AppText>
-        </View>
-      </Animated.View>
+    <View style={styles.providerButtons}>
+      {DEMO_PROVIDER_BUTTONS.map(({ id, icon, label }) => (
+        <Button key={id} label={t(label)} leftIcon={icon} variant="secondary" size="sm"
+          fullWidth={false} disabled={disabled} onPress={() => onChoose(id)}
+          style={fill && styles.signInProvider} />
+      ))}
     </View>
+  );
+}
+
+function PasswordField({ label, value, onChange, creating = false, helperText, onSubmit, inputRef }: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  creating?: boolean;
+  helperText?: string;
+  onSubmit?: () => void;
+  inputRef?: Ref<ComponentRef<typeof Input>>;
+}) {
+  const t = useT();
+  const [visible, setVisible] = useState(false);
+  return (
+    <Input ref={inputRef} label={label} value={value} onChangeText={onChange} helperText={helperText}
+      autoComplete={creating ? 'new-password' : 'current-password'}
+      textContentType={creating ? 'newPassword' : 'password'}
+      autoCapitalize="none" autoCorrect={false} spellCheck={false}
+      secureTextEntry={!visible} maxLength={DEMO_PASSWORD_MAX_LENGTH}
+      returnKeyType={onSubmit ? 'go' : 'next'} onSubmitEditing={onSubmit}
+      leftIcon="lock-closed-outline"
+      rightIcon={<IconButton icon={visible ? 'eye-off-outline' : 'eye-outline'} size="sm" variant="ghost"
+        accessibilityLabel={t(visible ? 'ui.auth.hidePassword' : 'ui.auth.showPassword')} onPress={() => setVisible(!visible)} />}
+    />
   );
 }
 
 export function AuthFlowView() {
   const t = useT();
-  const { colors, gradients } = useTheme();
-  const insets = useSafeAreaInsets();
+  const { colors } = useTheme();
   const { showToast } = useToast();
-  const otpInputRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const language = useSettingsStore((state) => state.language) ?? 'en';
+  const setLanguage = useSettingsStore((state) => state.setLanguage);
+  const authStage = useMockAppStore((state) => state.authStage);
+  const finishSplash = useMockAppStore((state) => state.finishSplash);
+  const pending = useMockAppStore((state) => state.pendingAuthDraft);
+  const pendingProvider = useMockAppStore((state) => state.pendingDemoProvider);
+  const signInWithPassword = useMockAppStore((state) => state.signInWithPassword);
+  const continueWithProvider = useMockAppStore((state) => state.continueWithDemoProvider);
+  const linkProvider = useMockAppStore((state) => state.linkDemoProvider);
+  const clearProvider = useMockAppStore((state) => state.clearDemoProvider);
+  const startSignUp = useMockAppStore((state) => state.startSignUp);
+  const verify = useMockAppStore((state) => state.verifyOtpAndEnter);
+  const cancelVerification = useMockAppStore((state) => state.cancelSignupVerification);
+  const quickDemoLogin = useMockAppStore((state) => state.quickDemoLogin);
 
-  const authStage = useMockAppStore((s) => s.authStage);
-  const registeredUsers = useMockAppStore((s) => s.registeredUsers);
-  const pendingAuthDraft = useMockAppStore((s) => s.pendingAuthDraft);
-  const startSignInWithIdentifier = useMockAppStore(
-    (s) => s.startSignInWithIdentifier,
-  );
-  const startSignUp = useMockAppStore((s) => s.startSignUp);
-  const verifyOtpAndEnter = useMockAppStore((s) => s.verifyOtpAndEnter);
-  const signInWithGoogle = useMockAppStore((s) => s.signInWithGoogle);
-  const quickDemoLogin = useMockAppStore((s) => s.quickDemoLogin);
-  const signOutToAuth = useMockAppStore((s) => s.signOutToAuth);
-
-  const [authTab, setAuthTab] = useState<'SIGNIN' | 'SIGNUP'>('SIGNIN');
-  const [focusedField, setFocusedField] = useState<string | null>(null);
-
-  // Sign In input
-  const [signInIdentifier, setSignInIdentifier] = useState('');
-
-  // Sign Up inputs
-  const [signupRole, setSignupRole] = useState<SignupAccountRole>('CUSTOMER');
-  const [signupName, setSignupName] = useState('');
-  const [signupPhone, setSignupPhone] = useState('');
-  const [signupLocation, setSignupLocation] = useState<GeoLocation | null>(null);
-  const [signupSalonName, setSignupSalonName] = useState('');
+  const [page, setPage] = useState<AuthPage>('signIn');
+  const [role, setRole] = useState<SignupAccountRole>('CUSTOMER');
+  const [identifier, setIdentifier] = useState('');
+  const [signInPassword, setSignInPassword] = useState('');
+  const [rememberMe, setRememberMe] = useState(false);
+  const [name, setName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
+  const [contact, setContact] = useState<'phone' | 'email'>('phone');
+  const [signupPassword, setSignupPassword] = useState('');
+  const [confirmation, setConfirmation] = useState('');
+  const signupPhone = normalizeSlMobile(phone);
+  const provisionedOwner = useMockAppStore((state) => role === 'OWNER' && !!signupPhone &&
+    state.registeredUsers.some((user) => !user.isRegistered && user.accountRole === 'OWNER' &&
+      normalizeSlMobile(user.phone) === signupPhone && state.branches.some((branch) => branch.ownerId === user.id)));
+  const [location, setLocation] = useState<GeoLocation | null>(null);
+  const [salonName, setSalonName] = useState('');
   const salon = useSalonLocations();
-  const [mapPickerOpen, setMapPickerOpen] = useState(false);
+  const [otp, setOtp] = useState('');
+  const [mapOpen, setMapOpen] = useState(false);
   const [locating, setLocating] = useState(false);
+  const [demoOpen, setDemoOpen] = useState(false);
+  const [providerChoice, setProviderChoice] = useState<DemoProvider | null>(null);
+  const [languageOpen, setLanguageOpen] = useState(false);
+  const [linkPassword, setLinkPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
+  const passwordInput = useRef<ComponentRef<typeof Input>>(null);
+  const [error, setError] = useState<TranslationKey | undefined>();
 
-  // OTP input
-  const [otpCode, setOtpCode] = useState('123456');
+  const verifying = authStage === 'otp';
+  const currentPage = verifying ? `otp-${pending?.identifier ?? ''}` : page;
+  const signupChoice = SIGNUP_ROLES.find((option) => option.role === role)!;
+  const signIn = page === 'signIn' && !verifying;
+  const providerButton = DEMO_PROVIDER_BUTTONS.find(({ id }) => id === providerChoice);
+  const showPhone = role === 'OWNER' || (!pendingProvider && contact === 'phone');
+  const showEmail = !pendingProvider && (role === 'OWNER' || contact === 'email');
 
-  // Google Login Sheet state
-  const [googleSheetOpen, setGoogleSheetOpen] = useState(false);
-  const [customGmail, setCustomGmail] = useState('');
-  const [customGmailName, setCustomGmailName] = useState('');
+  useEffect(() => {
+    if (authStage !== 'splash') return;
+    const timer = setTimeout(finishSplash, 700);
+    return () => clearTimeout(timer);
+  }, [authStage, finishSplash]);
 
-  const handleFetchGpsForSignup = async () => {
-    haptics.light();
-    setLocating(true);
-    const res = await fetchCurrentGpsLocation();
-    setLocating(false);
-    if (res.ok && res.location) {
-      setSignupLocation(res.location);
-      showToast({
-        title: t('ui.location.gpsUpdatedToast', { area: res.location.label }),
-        tone: 'success',
-      });
+  const goBack = useCallback(() => {
+    if (submitting.current) return;
+    setError(undefined);
+    if (verifying) {
+      cancelVerification();
+      setOtp('');
+    } else if (page === 'details') {
+      setPage('roles');
     } else {
-      showToast({
-        title: res.permissionDenied
-          ? t('ui.location.permissionDenied')
-          : t('ui.location.gpsUnavailable'),
-        tone: 'warning',
-      });
+      clearProvider();
+      setLinkPassword('');
+      setSignupPassword('');
+      setConfirmation('');
+      if (pendingProvider) setName((value) => value === pendingProvider.identity.name ? '' : value);
+      setPage('signIn');
+    }
+  }, [cancelVerification, clearProvider, page, pendingProvider, verifying]);
+
+  useEffect(() => {
+    if (!verifying && page === 'signIn') return;
+    const listener = BackHandler.addEventListener('hardwareBackPress', () => {
+      goBack();
+      return true;
+    });
+    return () => listener.remove();
+  }, [goBack, page, verifying]);
+
+  if (authStage === 'splash') return <SplashScreen />;
+
+  const openSignup = () => {
+    clearProvider();
+    const suggestedPhone = normalizeSlMobile(identifier);
+    const suggestedEmail = normalizeProfileContact('email', identifier);
+    if (suggestedPhone) {
+      setContact('phone');
+      setPhone(suggestedPhone);
+    } else if (suggestedEmail) {
+      setContact('email');
+      setEmail(suggestedEmail);
+    }
+    setError(undefined);
+    setPage('roles');
+  };
+  const submit = async (action: () => ReturnType<typeof signInWithPassword>) => {
+    if (submitting.current) return;
+    submitting.current = true;
+    setBusy(true);
+    try {
+      const result = await action();
+      setError(result.ok ? undefined : result.errorKey);
+      if (result.ok) setOtp('');
+    } catch {
+      setError('ui.auth.sessionUnavailable');
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
+  };
+  const submitSignIn = () => {
+    Keyboard.dismiss();
+    return submit(() => signInWithPassword({ identifier, password: signInPassword, rememberMe }));
+  };
+  const submitSignup = () => submit(() => startSignUp({
+    name, phone: showPhone ? phone : '', email: showEmail ? email : '', password: signupPassword, confirmPassword: confirmation, accountRole: role,
+    location: location ?? undefined, salonName, salonLocations: salon.locations,
+  }));
+  const submitOtp = () => submit(() => verify(otp));
+  const submitLink = () => submit(() => linkProvider(linkPassword));
+  const openProvider = (provider: DemoProvider) => {
+    Keyboard.dismiss();
+    setProviderChoice(provider);
+  };
+  const selectProviderIdentity = (provider: DemoProvider, identity: DemoProviderIdentity) => {
+    setProviderChoice(null);
+    void submit(async () => {
+      const result = await continueWithProvider(provider, identity.id, rememberMe);
+      const selection = useMockAppStore.getState().pendingDemoProvider;
+      if (result.ok && selection) {
+        if (!selection.linkUserId) setName(selection.identity.name);
+        setLinkPassword('');
+        setPage(selection.linkUserId ? 'link' : 'roles');
+      }
+      return result;
+    });
+  };
+  const locate = async () => {
+    setLocating(true);
+    const result = await fetchCurrentGpsLocation();
+    setLocating(false);
+    if (result.ok && result.location) {
+      setLocation(result.location);
+      setError(undefined);
+    } else {
+      showToast({ title: t(result.permissionDenied ? 'ui.location.permissionDenied' : 'ui.location.gpsUnavailable'), tone: 'warning' });
     }
   };
 
-  if (authStage === 'splash') {
-    return <BrandedSplashScreen />;
-  }
-
-  const matchedSignInUser = findMatchingRegisteredUser(
-    registeredUsers,
-    signInIdentifier,
-  );
-  const signInKind = detectIdentifierKind(signInIdentifier);
-  const signInLeadingIcon: keyof typeof Ionicons.glyphMap =
-    signInIdentifier.trim().length === 0
-      ? 'person-circle-outline'
-      : signInKind === 'PHONE'
-        ? 'call-outline'
-        : signInKind === 'EMAIL'
-          ? 'mail-outline'
-          : 'at-outline';
-
-  // Quick demo roles
-  const demoRoles: {
-    key: AppRole;
-    label: string;
-    sub: string;
-    icon: keyof typeof Ionicons.glyphMap;
-    accentColor: string;
-    accentBg: string;
-  }[] = [
-    {
-      key: 'customer',
-      label: t('ui.role.customer'),
-      sub: 'Nimal Perera',
-      icon: 'person-outline',
-      accentColor: colors.primary,
-      accentBg: colors.primaryLight,
-    },
-    {
-      key: 'owner',
-      label: t('ui.role.owner'),
-      sub: 'Kasun Jayasuriya',
-      icon: 'business-outline',
-      accentColor: colors.info,
-      accentBg: colors.infoLight,
-    },
-    {
-      key: 'superAdmin',
-      label: t('ui.role.superAdmin'),
-      sub: 'Anjali Perera',
-      icon: 'shield-checkmark-outline',
-      accentColor: colors.primary,
-      accentBg: colors.primaryLight,
-    },
-    {
-      key: 'receptionist',
-      label: t('ui.role.receptionist'),
-      sub: 'Samanthi De Silva',
-      icon: 'desktop-outline',
-      accentColor: colors.purple,
-      accentBg: colors.purpleLight,
-    },
-    {
-      key: 'manager',
-      label: t('ui.role.manager'),
-      sub: registeredUsers.find((user) => user.id === 'usr-manager-1')?.name ?? '',
-      icon: 'briefcase-outline',
-      accentColor: colors.info,
-      accentBg: colors.infoLight,
-    },
-    {
-      key: 'barber',
-      label: t('ui.role.barber'),
-      sub: 'Amal Perera',
-      icon: 'cut-outline',
-      accentColor: colors.success,
-      accentBg: colors.successLight,
-    },
-  ];
-
-  const otpDigits = Array.from({ length: 6 }, (_, i) => otpCode[i] ?? '');
-
   return (
-    <View style={[styles.flex, { backgroundColor: colors.surface }]}>
-      {/* =================================================================== */}
-      {/* OTP VERIFICATION SCREEN (FULL-BLEED HERO + ROUNDED-TOP WHITE SHEET) */}
-      {/* =================================================================== */}
-      {authStage === 'otp' ? (
-        <ScrollView
-          style={styles.flex}
-          contentContainerStyle={styles.fullBleedScroll}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-          bounces={false}
-        >
-          {/* Full-Bleed Background Hero Image */}
-          <AppImage
-            source={AUTH_HERO_IMAGE}
-            scrim="strong"
-            borderRadius={0}
-            style={[
-              styles.fullBleedHero,
-              {
-                paddingTop: Math.max(insets.top + spacing.sm, spacing.lg),
-              },
-            ]}
-          >
-            {/* Top Navigation Row on Hero Image */}
-            <View style={styles.rowBetween}>
-              <Pressable
-                onPress={signOutToAuth}
-                style={[
-                  styles.heroBackBtn,
-                  {
-                    backgroundColor: colors.glass,
-                    borderColor: colors.inkBorder,
-                  },
-                ]}
-              >
-                <Ionicons name="arrow-back" size={18} color={colors.onInk} />
-              </Pressable>
-
-              <View
-                style={[
-                  styles.heroBrandPill,
-                  {
-                    backgroundColor: colors.glass,
-                    borderColor: colors.inkBorder,
-                  },
-                ]}
-              >
-                <View
-                  style={[
-                    styles.heroBrandIcon,
-                    { backgroundColor: colors.primary },
-                  ]}
-                >
-                  <Ionicons
-                    name="lock-closed"
-                    size={12}
-                    color={colors.onPrimary}
-                  />
-                </View>
-                <AppText
-                  variant="label"
-                  style={{ color: colors.onInk, fontSize: 11 }}
-                >
-                  {appConfig.name}
-                </AppText>
-              </View>
+    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={[styles.screen, { backgroundColor: colors.background }]}>
+      {signIn && <>
+        <StatusBar style="light" />
+        <View pointerEvents="none" style={[styles.statusBarBackground, { backgroundColor: colors.ink, height: insets.top }]} />
+      </>}
+      <ScrollView key={currentPage} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+        showsVerticalScrollIndicator={false} contentContainerStyle={[
+          styles.scroll, signIn ? styles.signInScroll : {
+            paddingTop: insets.top + spacing.md,
+            paddingBottom: insets.bottom + spacing.xl,
+          },
+        ]}>
+        <View style={[styles.page, signIn && styles.signInPage]}>
+          {!signIn && <View style={styles.topbar}>
+            <View style={styles.brand}>
+              <IconButton icon="arrow-back" variant="surface" accessibilityLabel={t('common.back')} onPress={goBack} />
+              <AppText variant="heading3">{appConfig.name}</AppText>
             </View>
-
-            {/* Hero Title & Subtitle */}
-            <View style={{ gap: 4 }}>
-              <AppText
-                variant="heading1"
-                style={{
-                  color: colors.onInk,
-                  fontSize: 25,
-                  lineHeight: 31,
-                }}
-              >
-                {t('ui.auth.otpTitle')}
-              </AppText>
-              <AppText
-                variant="caption"
-                style={{
-                  color: colors.onGlassMuted,
-                  fontSize: 12,
-                  lineHeight: 17,
-                }}
-              >
-                {t('ui.auth.otpSub', {
-                  target:
-                    pendingAuthDraft?.identifier ||
-                    pendingAuthDraft?.phone ||
-                    pendingAuthDraft?.email ||
-                    '',
-                })}
-              </AppText>
-            </View>
-          </AppImage>
-
-          {/* Overlapping Rounded-Top White/Surface Sheet */}
-          <View
-            style={[
-              styles.roundedTopSheet,
-              {
-                backgroundColor: colors.surface,
-                paddingBottom: Math.max(insets.bottom + spacing.xl, spacing.xxl),
-              },
-            ]}
-          >
-            <View
-              style={[
-                styles.sheetHandleBar,
-                { backgroundColor: colors.border },
-              ]}
+            <SegmentedControl
+              options={SUPPORTED_LANGUAGES.map((key) => ({ key, label: t(`language.${key}`) }))}
+              value={language}
+              onChange={setLanguage}
+              style={styles.languages}
             />
+          </View>}
 
-            <View
-              style={[
-                styles.otpHeroCircle,
-                {
-                  backgroundColor: colors.primaryLight,
-                  borderColor: colors.primaryBorder,
-                },
-              ]}
-            >
-              <View
-                style={[
-                  styles.otpInnerCircle,
-                  {
-                    backgroundColor: colors.primary,
-                    experimental_backgroundImage: gradients.brand,
-                  },
-                ]}
-              >
-                <Ionicons
-                  name="shield-checkmark"
-                  size={26}
-                  color={colors.onPrimary}
-                />
-              </View>
-            </View>
-
-            {/* 6-Digit Visual OTP Cells + Hidden Input */}
-            <Pressable
-              onPress={() => otpInputRef.current?.focus()}
-              style={styles.otpBoxesRow}
-            >
-              {otpDigits.map((digit, idx) => {
-                const isFilled = digit.length > 0;
-                const isActive =
-                  otpCode.length === idx ||
-                  (otpCode.length === 6 && idx === 5);
-                return (
-                  <View
-                    key={idx}
-                    style={[
-                      styles.otpDigitBox,
-                      {
-                        backgroundColor: isFilled
-                          ? colors.primaryLight
-                          : colors.inputBackground,
-                        borderColor: isActive
-                          ? colors.primary
-                          : isFilled
-                            ? colors.primaryBorder
-                            : colors.border,
-                        borderWidth: isActive ? 2 : 1.5,
-                      },
-                    ]}
-                  >
-                    <AppText
-                      variant="heading2"
-                      style={{
-                        color: isFilled ? colors.primary : colors.placeholder,
-                        fontSize: 20,
-                      }}
-                    >
-                      {digit || '•'}
-                    </AppText>
+          {signIn && (
+            <>
+              <AppImage source={AUTH_HERO_IMAGE} scrim="top" style={[styles.masthead, {
+                backgroundColor: colors.ink,
+                paddingTop: insets.top + spacing.sm,
+                minHeight: insets.top + Math.min(164, width * 0.41),
+              }]}>
+                <View style={styles.mastheadRow}>
+                  <View style={styles.brand}>
+                    <AuthBrandMark />
+                    <AppText variant="heading2" style={{ color: colors.onInk }}>{appConfig.name}</AppText>
                   </View>
-                );
-              })}
-              <TextInput
-                ref={otpInputRef}
-                value={otpCode}
-                onChangeText={(txt) =>
-                  setOtpCode(txt.replace(/\D/g, '').slice(0, 6))
-                }
-                keyboardType="number-pad"
-                maxLength={6}
-                autoFocus
-                style={styles.hiddenOtpInput}
-              />
-            </Pressable>
-
-            {/* One-Tap Auto-Fill Demo OTP Pill */}
-            <Pressable
-              onPress={() => {
-                haptics.selection();
-                setOtpCode('123456');
-              }}
-              style={[
-                styles.otpHintPill,
-                {
-                  backgroundColor: colors.inputBackground,
-                  borderColor: colors.border,
-                },
-              ]}
-            >
-              <View
-                style={[
-                  styles.miniIconBadge,
-                  { backgroundColor: colors.primaryLight },
-                ]}
-              >
-                <Ionicons
-                  name="sparkles-outline"
-                  size={13}
-                  color={colors.primary}
-                />
-              </View>
-              <AppText
-                variant="label"
-                style={{ color: colors.textSecondary, fontSize: 11 }}
-              >
-                {t('ui.auth.otpDemoHint')}
-              </AppText>
-            </Pressable>
-
-            {/* Primary Gradient Verify CTA */}
-            <Pressable
-              onPress={() => {
-                haptics.medium();
-                const res = verifyOtpAndEnter(otpCode);
-                if (!res.ok && res.errorKey) {
-                  showToast({
-                    title: t(res.errorKey as TranslationKey),
-                    tone: 'warning',
-                  });
-                }
-              }}
-              style={[
-                styles.gradientCtaBtn,
-                {
-                  backgroundColor: colors.primary,
-                  experimental_backgroundImage: gradients.brand,
-                },
-              ]}
-            >
-              <AppText
-                variant="bodyBold"
-                style={{ color: colors.onPrimary, fontSize: 14 }}
-              >
-                {t('ui.auth.verifyAndEnterBtn')}
-              </AppText>
-              <View
-                style={[
-                  styles.ctaArrowCircle,
-                  { backgroundColor: colors.glass },
-                ]}
-              >
-                <Ionicons
-                  name="checkmark"
-                  size={16}
-                  color={colors.onPrimary}
-                />
-              </View>
-            </Pressable>
-
-            <Pressable
-              onPress={signOutToAuth}
-              style={{ alignSelf: 'center', paddingVertical: 6 }}
-            >
-              <AppText
-                variant="label"
-                style={{ color: colors.textSecondary, fontSize: 12 }}
-              >
-                {t('ui.auth.backToSignIn')}
-              </AppText>
-            </Pressable>
-          </View>
-        </ScrollView>
-      ) : (
-        /* =================================================================== */
-        /* SIGN IN & SIGN UP (FULL-BLEED HERO IMAGE + ROUNDED-TOP WHITE SHEET) */
-        /* =================================================================== */
-        <ScrollView
-          style={styles.flex}
-          contentContainerStyle={styles.fullBleedScroll}
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          bounces={false}
-        >
-          {/* Edge-to-Edge Top Background Image */}
-          <AppImage
-            source={AUTH_HERO_IMAGE}
-            scrim="strong"
-            borderRadius={0}
-            style={[
-              styles.fullBleedHero,
-              {
-                paddingTop: Math.max(insets.top + spacing.sm, spacing.lg),
-              },
-            ]}
-          >
-            {/* Top Brand Row inside Hero Image */}
-            <View style={styles.rowBetween}>
-              <View
-                style={[
-                  styles.heroBrandPill,
-                  {
-                    backgroundColor: colors.glass,
-                    borderColor: colors.inkBorder,
-                  },
-                ]}
-              >
-                <View
-                  style={[
-                    styles.heroBrandIcon,
-                    { backgroundColor: colors.primary },
-                  ]}
-                >
-                  <Ionicons name="cut" size={13} color={colors.onPrimary} />
+                  <Pressable accessibilityRole="button"
+                    accessibilityLabel={t('ui.auth.changeLanguage', { language: t(`language.${language}`) })}
+                    onPress={() => { Keyboard.dismiss(); setLanguageOpen(true); }}
+                    style={({ pressed }) => [styles.languageButton, {
+                      backgroundColor: pressed ? colors.inkRaised : colors.ink,
+                      borderColor: colors.highlightBorder,
+                    }]}>
+                    <Ionicons name="language-outline" size={16} color={colors.onInk} accessible={false} />
+                    <AppText variant="label" style={{ color: colors.onInk }}>{t(`language.${language}`)}</AppText>
+                    <Ionicons name="chevron-down" size={12} color={colors.onInkMuted} accessible={false} />
+                  </Pressable>
                 </View>
-                <AppText
-                  variant="label"
-                  style={{ color: colors.onInk, fontSize: 12 }}
-                >
-                  {appConfig.name}
-                </AppText>
-              </View>
-
-              <View
-                style={[
-                  styles.heroTagPill,
-                  { backgroundColor: colors.glass },
-                ]}
-              >
-                <Ionicons
-                  name="sparkles"
-                  size={11}
-                  color={colors.inkAccent}
-                />
-                <AppText
-                  variant="label"
-                  style={{ color: colors.onInk, fontSize: 10 }}
-                >
-                  {t('ui.splash.tagline')}
-                </AppText>
-              </View>
-            </View>
-
-            {/* Hero Headline & Subtitle */}
-            <View style={{ gap: 4 }}>
-              <AppText
-                variant="heading1"
-                style={{
-                  color: colors.onInk,
-                  fontSize: 26,
-                  lineHeight: 32,
-                }}
-              >
-                {t('ui.auth.welcomeTitle', { app: appConfig.name })}
-              </AppText>
-              <AppText
-                variant="caption"
-                style={{
-                  color: colors.onGlassMuted,
-                  fontSize: 12,
-                  lineHeight: 17,
-                }}
-              >
-                {authTab === 'SIGNIN'
-                  ? t('ui.auth.signInSub')
-                  : t('ui.auth.signUpSub')}
-              </AppText>
-            </View>
-          </AppImage>
-
-          {/* Overlapping Rounded-Top White/Surface Sheet Container */}
-          <View
-            style={[
-              styles.roundedTopSheet,
-              {
+              </AppImage>
+              <View style={[styles.signInPanel, {
                 backgroundColor: colors.surface,
-                paddingBottom: Math.max(insets.bottom + spacing.xl, spacing.xxl),
-              },
-            ]}
-          >
-            {/* Subtle Sheet Pull Handle */}
-            <View
-              style={[
-                styles.sheetHandleBar,
-                { backgroundColor: colors.border },
-              ]}
-            />
-
-            {/* Segmented Tab Switcher (Sign In | Sign Up) inside the White Sheet */}
-            <View
-              style={[
-                styles.segmentedContainer,
-                {
-                  backgroundColor: colors.inputBackground,
-                  borderColor: colors.border,
-                },
-              ]}
-            >
-              {(
-                [
-                  {
-                    key: 'SIGNIN',
-                    label: t('ui.auth.signInTab'),
-                    icon: 'log-in-outline',
-                  },
-                  {
-                    key: 'SIGNUP',
-                    label: t('ui.auth.signUpTab'),
-                    icon: 'person-add-outline',
-                  },
-                ] as const
-              ).map((tab) => {
-                const active = authTab === tab.key;
-                return (
-                  <Pressable
-                    key={tab.key}
-                    onPress={() => {
-                      haptics.selection();
-                      setAuthTab(tab.key);
-                    }}
-                    style={[
-                      styles.segmentedTabBtn,
-                      active && {
-                        backgroundColor: colors.primary,
-                        experimental_backgroundImage: gradients.brand,
-                      },
-                    ]}
-                  >
-                    <Ionicons
-                      name={tab.icon}
-                      size={15}
-                      color={active ? colors.onPrimary : colors.textSecondary}
-                    />
-                    <AppText
-                      variant="bodyBold"
-                      style={{
-                        color: active ? colors.onPrimary : colors.textSecondary,
-                        fontSize: 13,
-                      }}
-                    >
-                      {tab.label}
-                    </AppText>
+                paddingBottom: Math.max(insets.bottom, spacing.lg),
+              }]}>
+                <AppText variant="display" accessibilityRole="header" style={styles.signInTitle}>{t('ui.auth.signInHeadline')}</AppText>
+                <View style={styles.signInFields}>
+                  <Input label={t('ui.auth.identifierLabel')} value={identifier}
+                    onChangeText={(value) => { setIdentifier(value); setError(undefined); }}
+                    autoComplete="username" textContentType="username"
+                    autoCapitalize="none" autoCorrect={false} spellCheck={false} returnKeyType="next" submitBehavior="submit"
+                    onSubmitEditing={() => passwordInput.current?.focus()}
+                    leftIcon={identifier.includes('@') ? 'mail-outline' : 'person-outline'}
+                    error={error === 'ui.auth.errEnterIdentifier' ? t(error) : undefined} />
+                  <PasswordField inputRef={passwordInput} label={t('ui.auth.passwordLabel')} value={signInPassword}
+                    onChange={(value) => { setSignInPassword(value); setError(undefined); }} onSubmit={submitSignIn} />
+                  <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: rememberMe, disabled: busy }}
+                    disabled={busy} onPress={() => setRememberMe(!rememberMe)} style={styles.rememberRow}>
+                    <View style={[styles.checkbox, {
+                      backgroundColor: rememberMe ? colors.primary : colors.surface,
+                      borderColor: rememberMe ? colors.primary : colors.textMuted,
+                    }]}>
+                      {rememberMe && <Ionicons name="checkmark" size={15} color={colors.onPrimary} accessible={false} />}
+                    </View>
+                    <AppText variant="bodySmall" tone="secondary" style={styles.wrapText}>{t('ui.auth.rememberMe')}</AppText>
                   </Pressable>
-                );
-              })}
-            </View>
-
-            {authTab === 'SIGNIN' ? (
-              <>
-                {/* Sign In Form Content directly inside the White Sheet */}
-                <View style={styles.sheetSectionStack}>
-                  {/* Input Field with Leading Icon & Live Account Match */}
-                  <View style={{ gap: 8 }}>
-                    <View style={styles.rowBetween}>
-                      <AppText
-                        variant="label"
-                        style={{ color: colors.textSecondary, fontSize: 11 }}
-                      >
-                        {t('ui.auth.identifierLabel')}
-                      </AppText>
-                      {signInIdentifier.trim().length > 0 ? (
-                        <View
-                          style={[
-                            styles.detectedKindBadge,
-                            { backgroundColor: colors.primaryLight },
-                          ]}
-                        >
-                          <AppText
-                            variant="label"
-                            style={{ color: colors.primary, fontSize: 9 }}
-                          >
-                            {signInKind}
-                          </AppText>
-                        </View>
-                      ) : null}
+                  {error && error !== 'ui.auth.errEnterIdentifier' && (
+                    <View style={[styles.signInError, { backgroundColor: colors.dangerLight }]}>
+                      <Ionicons name="alert-circle-outline" size={17} color={colors.danger} accessible={false} />
+                      <AppText variant="error" accessibilityLiveRegion="polite" style={styles.wrapText}>{t(error)}</AppText>
                     </View>
-
-                    <View
-                      style={[
-                        styles.modernInputRow,
-                        {
-                          backgroundColor: colors.inputBackground,
-                          borderColor: matchedSignInUser
-                            ? colors.success
-                            : focusedField === 'signin_id'
-                              ? colors.primary
-                              : colors.border,
-                          borderWidth:
-                            focusedField === 'signin_id' || matchedSignInUser
-                              ? 1.5
-                              : 1,
-                        },
-                      ]}
-                    >
-                      <View
-                        style={[
-                          styles.inputLeadingIconBox,
-                          {
-                            backgroundColor: matchedSignInUser
-                              ? colors.successLight
-                              : focusedField === 'signin_id'
-                                ? colors.primaryLight
-                                : colors.surface,
-                          },
-                        ]}
-                      >
-                        <Ionicons
-                          name={signInLeadingIcon}
-                          size={17}
-                          color={
-                            matchedSignInUser
-                              ? colors.success
-                              : focusedField === 'signin_id'
-                                ? colors.primary
-                                : colors.textSecondary
-                          }
-                        />
-                      </View>
-
-                      <TextInput
-                        value={signInIdentifier}
-                        onChangeText={setSignInIdentifier}
-                        onFocus={() => setFocusedField('signin_id')}
-                        onBlur={() => setFocusedField(null)}
-                        autoCapitalize="none"
-                        placeholder={t('ui.auth.identifierPlaceholder')}
-                        placeholderTextColor={colors.placeholder}
-                        style={[styles.modernTextInput, { color: colors.text }]}
-                      />
-
-                      {signInIdentifier.length > 0 ? (
-                        <Pressable
-                          onPress={() => setSignInIdentifier('')}
-                          style={{ padding: 4 }}
-                        >
-                          <Ionicons
-                            name="close-circle"
-                            size={17}
-                            color={colors.textMuted}
-                          />
-                        </Pressable>
-                      ) : null}
-                    </View>
-
-                    {/* Matched Account Live Preview Card */}
-                    {matchedSignInUser ? (
-                      <View
-                        style={[
-                          styles.matchedUserCard,
-                          {
-                            backgroundColor: colors.successLight,
-                            borderColor: colors.successBorder,
-                          },
-                        ]}
-                      >
-                        <View
-                          style={[
-                            styles.matchedAvatar,
-                            { backgroundColor: colors.success },
-                          ]}
-                        >
-                          <AppText
-                            variant="bodyBold"
-                            style={{ color: colors.onPrimary, fontSize: 12 }}
-                          >
-                            {matchedSignInUser.name.charAt(0)}
-                          </AppText>
-                        </View>
-                        <View style={styles.flex}>
-                          <AppText
-                            variant="bodyBold"
-                            style={{ color: colors.text, fontSize: 12 }}
-                          >
-                            {matchedSignInUser.name}
-                          </AppText>
-                          <AppText
-                            variant="caption"
-                            style={{ color: colors.success, fontSize: 11 }}
-                          >
-                            {t('ui.auth.matchedAccount', {
-                              name: matchedSignInUser.name,
-                              username: matchedSignInUser.username,
-                            })}
-                          </AppText>
-                        </View>
-                        <Ionicons
-                          name="checkmark-circle"
-                          size={20}
-                          color={colors.success}
-                        />
-                      </View>
-                    ) : null}
+                  )}
+                  <Button label={t('ui.auth.signInTab')} size="lg" rightIcon="arrow-forward" loading={busy} onPress={submitSignIn} />
+                </View>
+                <View style={styles.divider} accessible={false}>
+                  <View style={[styles.dividerLine, { backgroundColor: colors.border }]} />
+                  <AppText variant="caption" tone="secondary">{t('ui.auth.signInOr')}</AppText>
+                  <View style={[styles.dividerLine, { backgroundColor: colors.border }]} />
+                </View>
+                <DemoProviderButtons fill disabled={busy} onChoose={openProvider} />
+                <View style={styles.signInFooter}>
+                  <View style={styles.signupEntry}>
+                    <AppText variant="bodySmall" tone="secondary">{t('ui.auth.newHere')}</AppText>
+                    <TextButton label={t('ui.auth.signUpTab')} size="sm" disabled={busy} onPress={openSignup} />
                   </View>
-
-                  {/* Primary Gradient Sign-In Button */}
-                  <Pressable
-                    onPress={() => {
-                      haptics.medium();
-                      const res = startSignInWithIdentifier(signInIdentifier);
-                      if (!res.ok && res.errorKey) {
-                        showToast({
-                          title: t(res.errorKey as TranslationKey),
-                          tone: 'warning',
-                        });
-                      }
-                    }}
-                    style={[
-                      styles.gradientCtaBtn,
-                      {
-                        backgroundColor: colors.primary,
-                        experimental_backgroundImage: gradients.brand,
-                      },
-                    ]}
-                  >
-                    <AppText
-                      variant="bodyBold"
-                      style={{ color: colors.onPrimary, fontSize: 14 }}
-                    >
-                      {t('ui.auth.continueBtn')}
-                    </AppText>
-                    <View
-                      style={[
-                        styles.ctaArrowCircle,
-                        { backgroundColor: colors.glass },
-                      ]}
-                    >
-                      <Ionicons
-                        name="arrow-forward"
-                        size={15}
-                        color={colors.onPrimary}
-                      />
-                    </View>
-                  </Pressable>
-
-                  {/* OR Divider */}
-                  <View style={styles.orRow}>
-                    <View
-                      style={[
-                        styles.orLine,
-                        { backgroundColor: colors.divider },
-                      ]}
-                    />
-                    <View
-                      style={[
-                        styles.orPill,
-                        {
-                          backgroundColor: colors.inputBackground,
-                          borderColor: colors.border,
-                        },
-                      ]}
-                    >
-                      <AppText
-                        variant="label"
-                        style={{ color: colors.textMuted, fontSize: 10 }}
-                      >
-                        {t('ui.auth.orDivider')}
-                      </AppText>
-                    </View>
-                    <View
-                      style={[
-                        styles.orLine,
-                        { backgroundColor: colors.divider },
-                      ]}
-                    />
-                  </View>
-
-                  {/* Modern Continue with Google Button */}
-                  <Pressable
-                    onPress={() => {
-                      haptics.light();
-                      setGoogleSheetOpen(true);
-                    }}
-                    style={[
-                      styles.modernGoogleBtn,
-                      {
-                        backgroundColor: colors.inputBackground,
-                        borderColor: colors.border,
-                      },
-                    ]}
-                  >
-                    <View
-                      style={[
-                        styles.googleLogoCircle,
-                        {
-                          backgroundColor: colors.surface,
-                          borderColor: colors.border,
-                        },
-                      ]}
-                    >
-                      <Ionicons
-                        name="logo-google"
-                        size={16}
-                        color={colors.primary}
-                      />
-                    </View>
-                    <AppText
-                      variant="bodyBold"
-                      style={{ color: colors.text, fontSize: 13 }}
-                    >
-                      {t('ui.auth.googleBtn')}
-                    </AppText>
+                  <Pressable accessibilityRole="button" disabled={busy}
+                    onPress={() => { Keyboard.dismiss(); setDemoOpen(true); }}
+                    style={({ pressed }) => [styles.demoLink, { opacity: pressed || busy ? 0.55 : 1 }]}>
+                    <Ionicons name="flask-outline" size={15} color={colors.textMuted} accessible={false} />
+                    <AppText variant="bodySmall" tone="secondary" style={styles.demoLabel}>{t('ui.auth.previewDemo')}</AppText>
                   </Pressable>
                 </View>
-
-                {/* Quick Demo Role Switcher Section inside the White Sheet */}
-                <View
-                  style={[
-                    styles.demoSectionBox,
-                    {
-                      backgroundColor: colors.background,
-                      borderColor: colors.border,
-                    },
-                  ]}
-                >
-                  <View style={styles.rowBetween}>
-                    <View style={styles.flex}>
-                      <AppText variant="bodyBold" style={{ fontSize: 13 }}>
-                        {t('ui.auth.quickDemoTitle')}
-                      </AppText>
-                      <AppText variant="caption" style={{ fontSize: 11 }}>
-                        {t('ui.auth.quickDemoSub')}
-                      </AppText>
-                    </View>
-                    <View
-                      style={[
-                        styles.miniIconBadge,
-                        { backgroundColor: colors.primaryLight },
-                      ]}
-                    >
-                      <Ionicons
-                        name="flash-outline"
-                        size={15}
-                        color={colors.primary}
-                      />
-                    </View>
-                  </View>
-
-                  <View style={styles.demoRoleGrid}>
-                    {demoRoles.map((r) => (
-                      <Pressable
-                        key={r.key}
-                        onPress={() => {
-                          haptics.medium();
-                          quickDemoLogin(r.key);
-                        }}
-                        style={[
-                          styles.demoRoleTile,
-                          {
-                            backgroundColor: colors.surface,
-                            borderColor: colors.border,
-                          },
-                        ]}
-                      >
-                        <View
-                          style={[
-                            styles.demoRoleIcon,
-                            { backgroundColor: r.accentBg },
-                          ]}
-                        >
-                          <Ionicons
-                            name={r.icon}
-                            size={16}
-                            color={r.accentColor}
-                          />
-                        </View>
-                        <View style={styles.flex}>
-                          <AppText
-                            variant="bodyBold"
-                            style={{ fontSize: 12 }}
-                            numberOfLines={1}
-                          >
-                            {r.label}
-                          </AppText>
-                          <AppText
-                            variant="caption"
-                            style={{ fontSize: 10 }}
-                            numberOfLines={1}
-                          >
-                            {r.sub}
-                          </AppText>
-                        </View>
-                        <Ionicons
-                          name="chevron-forward"
-                          size={14}
-                          color={colors.textMuted}
-                        />
-                      </Pressable>
-                    ))}
-                  </View>
-                </View>
-              </>
-            ) : (
-              /* =============================================================== */
-              /* MODERN SIGN UP FORM INSIDE THE ROUNDED-TOP WHITE SHEET          */
-              /* =============================================================== */
-              <View style={styles.sheetSectionStack}>
-              {/* Role Selection: Customer or Salon Owner */}
-              <View style={{ gap: 10 }}>
-                <AppText
-                  variant="bodyBold"
-                  style={{ color: colors.text, fontSize: 13 }}
-                >
-                  {t('ui.auth.chooseRoleLabel')}
-                </AppText>
-
-                {(
-                  [
-                    {
-                      key: 'CUSTOMER',
-                      title: t('ui.auth.roleCustomerTitle'),
-                      desc: t('ui.auth.roleCustomerDesc'),
-                      icon: 'person-outline',
-                    },
-                    {
-                      key: 'OWNER',
-                      title: t('ui.auth.roleOwnerTitle'),
-                      desc: t('ui.auth.roleOwnerDesc'),
-                      icon: 'storefront-outline',
-                    },
-                  ] as const
-                ).map((item) => {
-                  const active = signupRole === item.key;
-                  return (
-                    <Pressable
-                      key={item.key}
-                      onPress={() => {
-                        haptics.selection();
-                        setSignupRole(item.key);
-                      }}
-                      style={[
-                        styles.modernRoleCard,
-                        {
-                          backgroundColor: active
-                            ? colors.primaryLight
-                            : colors.inputBackground,
-                          borderColor: active ? colors.primary : colors.border,
-                        },
-                      ]}
-                    >
-                      <View
-                        style={[
-                          styles.roleIconSquare,
-                          {
-                            backgroundColor: active
-                              ? colors.primary
-                              : colors.surface,
-                            borderColor: active
-                              ? colors.primary
-                              : colors.border,
-                          },
-                        ]}
-                      >
-                        <Ionicons
-                          name={item.icon}
-                          size={18}
-                          color={active ? colors.onPrimary : colors.primary}
-                        />
-                      </View>
-                      <View style={styles.flex}>
-                        <AppText
-                          variant="bodyBold"
-                          style={{
-                            fontSize: 13,
-                            color: active ? colors.primary : colors.text,
-                          }}
-                        >
-                          {item.title}
-                        </AppText>
-                        <AppText
-                          variant="caption"
-                          style={{
-                            color: colors.textSecondary,
-                            fontSize: 11,
-                            lineHeight: 15,
-                          }}
-                        >
-                          {item.desc}
-                        </AppText>
-                      </View>
-                      <View
-                        style={[
-                          styles.modernCheckCircle,
-                          {
-                            borderColor: active
-                              ? colors.primary
-                              : colors.border,
-                            backgroundColor: active
-                              ? colors.primary
-                              : colors.surface,
-                          },
-                        ]}
-                      >
-                        {active ? (
-                          <Ionicons
-                            name="checkmark"
-                            size={12}
-                            color={colors.onPrimary}
-                          />
-                        ) : null}
-                      </View>
-                    </Pressable>
-                  );
-                })}
-
-                {/* Note for Barbers & Receptionists */}
-                <View
-                  style={[
-                    styles.staffHintBox,
-                    {
-                      backgroundColor: colors.infoLight,
-                      borderColor: colors.infoBorder,
-                    },
-                  ]}
-                >
-                  <Ionicons
-                    name="information-circle"
-                    size={17}
-                    color={colors.info}
-                  />
-                  <AppText
-                    variant="caption"
-                    style={{
-                      color: colors.info,
-                      flex: 1,
-                      fontSize: 11,
-                      lineHeight: 15,
-                    }}
-                  >
-                    {t('ui.auth.staffSignupNote')}
-                  </AppText>
-                </View>
               </View>
+            </>
+          )}
 
-              {/* Modern Sign Up Fields with Leading Icons */}
-              <View style={{ gap: 6 }}>
-                <AppText
-                  variant="label"
-                  style={{ color: colors.textSecondary, fontSize: 11 }}
-                >
-                  {t('ui.auth.fullNameLabel')}
-                </AppText>
-                <View
-                  style={[
-                    styles.modernInputRow,
-                    {
-                      backgroundColor: colors.inputBackground,
-                      borderColor:
-                        focusedField === 'su_name'
-                          ? colors.primary
-                          : colors.border,
-                      borderWidth: focusedField === 'su_name' ? 1.5 : 1,
-                    },
-                  ]}
-                >
-                  <View
-                    style={[
-                      styles.inputLeadingIconBox,
-                      {
-                        backgroundColor:
-                          focusedField === 'su_name'
-                            ? colors.primaryLight
-                            : colors.surface,
-                      },
-                    ]}
-                  >
-                    <Ionicons
-                      name="person-outline"
-                      size={16}
-                      color={
-                        focusedField === 'su_name'
-                          ? colors.primary
-                          : colors.textSecondary
-                      }
-                    />
-                  </View>
-                  <TextInput
-                    value={signupName}
-                    onChangeText={setSignupName}
-                    onFocus={() => setFocusedField('su_name')}
-                    onBlur={() => setFocusedField(null)}
-                    placeholder={t('ui.auth.fullNamePlaceholder')}
-                    placeholderTextColor={colors.placeholder}
-                    style={[styles.modernTextInput, { color: colors.text }]}
-                  />
-                </View>
+          {currentPage === 'roles' && (
+            <>
+              <View style={styles.heading}>
+                <AppText variant="display">{t('ui.auth.chooseAccount')}</AppText>
+                <AppText variant="body" tone="secondary">{t('ui.auth.chooseAccountHelp')}</AppText>
+                {pendingProvider && <AppText variant="bodySmall" tone="secondary">{pendingProvider.identity.email}</AppText>}
               </View>
-
-              <View style={{ gap: 6 }}>
-                <AppText
-                  variant="label"
-                  style={{ color: colors.textSecondary, fontSize: 11 }}
-                >
-                  {t('ui.auth.phoneLabel')}
-                </AppText>
-                <View
-                  style={[
-                    styles.modernInputRow,
-                    {
-                      backgroundColor: colors.inputBackground,
-                      borderColor:
-                        focusedField === 'su_phone'
-                          ? colors.primary
-                          : colors.border,
-                      borderWidth: focusedField === 'su_phone' ? 1.5 : 1,
-                    },
-                  ]}
-                >
-                  <View
-                    style={[
-                      styles.inputLeadingIconBox,
-                      {
-                        backgroundColor:
-                          focusedField === 'su_phone'
-                            ? colors.primaryLight
-                            : colors.surface,
-                      },
-                    ]}
-                  >
-                    <Ionicons
-                      name="call-outline"
-                      size={16}
-                      color={
-                        focusedField === 'su_phone'
-                          ? colors.primary
-                          : colors.textSecondary
-                      }
-                    />
+              {SIGNUP_ROLES.map((option) => (
+                <Pressable key={option.role} accessibilityRole="button" disabled={busy}
+                  onPress={() => { setRole(option.role); setPage('details'); }}
+                  style={({ pressed }) => [styles.roleCard, {
+                    backgroundColor: pressed ? colors.primaryLight : colors.elevatedSurface,
+                    borderColor: pressed ? colors.primaryBorder : colors.border,
+                  }]}>
+                  <View style={[styles.roleIcon, { backgroundColor: colors.primaryLight }]}>
+                    <Ionicons name={option.icon} size={24} color={colors.primary} />
                   </View>
-                  <TextInput
-                    value={signupPhone}
-                    onChangeText={setSignupPhone}
-                    onFocus={() => setFocusedField('su_phone')}
-                    onBlur={() => setFocusedField(null)}
-                    keyboardType="phone-pad"
-                    placeholder={t('ui.auth.phonePlaceholder')}
-                    placeholderTextColor={colors.placeholder}
-                    style={[styles.modernTextInput, { color: colors.text }]}
-                  />
-                </View>
-              </View>
-
-              {/* Customer Location Picker (Map + Live GPS) */}
-              {signupRole === 'CUSTOMER' ? (
-                <View style={{ gap: 6 }}>
-                  <AppText
-                    variant="label"
-                    style={{ color: colors.textSecondary, fontSize: 11 }}
-                  >
-                    {t('ui.location.yourLocationLabel')}
-                  </AppText>
-                  <View
-                    style={[
-                      styles.locationBox,
-                      {
-                        backgroundColor: colors.inputBackground,
-                        borderColor: signupLocation
-                          ? colors.primaryBorder
-                          : colors.border,
-                      },
-                    ]}
-                  >
-                    <View style={styles.locationTopRow}>
-                      <View
-                        style={[
-                          styles.inputLeadingIconBox,
-                          {
-                            backgroundColor: signupLocation
-                              ? colors.primaryLight
-                              : colors.surface,
-                          },
-                        ]}
-                      >
-                        <Ionicons
-                          name="location-outline"
-                          size={16}
-                          color={
-                            signupLocation
-                              ? colors.primary
-                              : colors.textSecondary
-                          }
-                        />
-                      </View>
-                      <View style={styles.flex}>
-                        <AppText
-                          variant="bodyBold"
-                          style={{
-                            fontSize: 12,
-                            color: signupLocation
-                              ? colors.text
-                              : colors.placeholder,
-                          }}
-                          numberOfLines={1}
-                        >
-                          {signupLocation
-                            ? signupLocation.label
-                            : t('ui.location.notSelectedYet')}
-                        </AppText>
-                        <AppText variant="caption" style={{ fontSize: 10 }}>
-                          {signupLocation
-                            ? `${signupLocation.lat.toFixed(4)}, ${signupLocation.lng.toFixed(4)}`
-                            : t('ui.location.nearbySalonsHint')}
-                        </AppText>
-                      </View>
-                    </View>
-                    <View style={styles.locationBtnRow}>
-                      <Pressable
-                        onPress={() => handleFetchGpsForSignup}
-                        disabled={locating}
-                        style={[
-                          styles.locationActionBtn,
-                          {
-                            backgroundColor: colors.primaryLight,
-                            borderColor: colors.primaryBorder,
-                          },
-                        ]}
-                      >
-                        {locating ? (
-                          <ActivityIndicator
-                            size="small"
-                            color={colors.primary}
-                          />
-                        ) : (
-                          <Ionicons
-                            name="locate"
-                            size={14}
-                            color={colors.primary}
-                          />
-                        )}
-                        <AppText
-                          variant="label"
-                          style={{ color: colors.primary, fontSize: 11 }}
-                        >
-                          {t('ui.location.useCurrentGps')}
-                        </AppText>
-                      </Pressable>
-                      <Pressable
-                        onPress={() => {
-                          haptics.light();
-                          setMapPickerOpen(true);
-                        }}
-                        style={[
-                          styles.locationActionBtn,
-                          {
-                            backgroundColor: colors.surface,
-                            borderColor: colors.border,
-                          },
-                        ]}
-                      >
-                        <Ionicons
-                          name="map-outline"
-                          size={14}
-                          color={colors.text}
-                        />
-                        <AppText
-                          variant="label"
-                          style={{ color: colors.text, fontSize: 11 }}
-                        >
-                          {t('ui.location.pickOnMapBtn')}
-                        </AppText>
-                      </Pressable>
-                    </View>
+                  <View style={styles.roleCopy}>
+                    <AppText variant="heading3">{t(option.title)}</AppText>
+                    <AppText variant="bodySmall" tone="secondary">{t(option.description)}</AppText>
                   </View>
-                </View>
-              ) : null}
+                  <Ionicons name="arrow-forward" size={18} color={colors.primary} accessible={false} />
+                </Pressable>
+              ))}
+              {!pendingProvider && <DemoProviderButtons disabled={busy} onChoose={openProvider} />}
+              {error && <AppText variant="error" accessibilityLiveRegion="polite">{t(error)}</AppText>}
+            </>
+          )}
 
-              {signupRole === 'OWNER' ? (
-                <>
-                  <View style={{ gap: 6 }}>
-                    <AppText
-                      variant="label"
-                      style={{ color: colors.textSecondary, fontSize: 11 }}
-                    >
-                      {t('ui.auth.salonNameLabel')}
-                    </AppText>
-                    <View
-                      style={[
-                        styles.modernInputRow,
-                        {
-                          backgroundColor: colors.inputBackground,
-                          borderColor:
-                            focusedField === 'su_salon'
-                              ? colors.primary
-                              : colors.border,
-                          borderWidth: focusedField === 'su_salon' ? 1.5 : 1,
-                        },
-                      ]}
-                    >
-                      <View
-                        style={[
-                          styles.inputLeadingIconBox,
-                          {
-                            backgroundColor:
-                              focusedField === 'su_salon'
-                                ? colors.primaryLight
-                                : colors.surface,
-                          },
-                        ]}
-                      >
-                        <Ionicons
-                          name="storefront-outline"
-                          size={16}
-                          color={
-                            focusedField === 'su_salon'
-                              ? colors.primary
-                              : colors.textSecondary
-                          }
-                        />
-                      </View>
-                      <TextInput
-                        value={signupSalonName}
-                        onChangeText={setSignupSalonName}
-                        onFocus={() => setFocusedField('su_salon')}
-                        onBlur={() => setFocusedField(null)}
-                        placeholder={t('ui.auth.salonNamePlaceholder')}
-                        placeholderTextColor={colors.placeholder}
-                        style={[styles.modernTextInput, { color: colors.text }]}
-                      />
-                    </View>
-                  </View>
-
-                  {/* Exact Salon Location Picker (Required for Salon Owner Registration) */}
-                  <SalonLocationFields model={salon} />
-                  <AppText variant="caption">{t('ui.salon.signupReviewHint')}</AppText>
-                </>
-              ) : null}
-
-              <Pressable
-                onPress={() => {
-                  haptics.medium();
-                  const res = startSignUp({
-                    name: signupName,
-                    phone: signupPhone,
-                    accountRole: signupRole,
-                    location: signupLocation ?? undefined,
-                    salonName: signupSalonName,
-                    salonLocations: salon.locations,
-                  });
-                  if (!res.ok && res.errorKey) {
-                    showToast({
-                      title: t(res.errorKey as TranslationKey),
-                      tone: 'warning',
-                    });
-                  }
-                }}
-                style={[
-                  styles.gradientCtaBtn,
-                  {
-                    backgroundColor: colors.primary,
-                    experimental_backgroundImage: gradients.brand,
-                  },
-                ]}
-              >
-                <AppText
-                  variant="bodyBold"
-                  style={{ color: colors.onPrimary, fontSize: 14 }}
-                >
-                  {t('ui.auth.createAccountBtn')}
-                </AppText>
-                <View
-                  style={[
-                    styles.ctaArrowCircle,
-                    { backgroundColor: colors.glass },
-                  ]}
-                >
-                  <Ionicons
-                    name="arrow-forward"
-                    size={15}
-                    color={colors.onPrimary}
-                  />
-                </View>
-              </Pressable>
-
-              {signupRole === 'CUSTOMER' && <>
-                <View style={styles.orRow}>
-                  <View
-                    style={[styles.orLine, { backgroundColor: colors.divider }]}
-                  />
-                  <View
-                    style={[
-                      styles.orPill,
-                      {
-                        backgroundColor: colors.inputBackground,
-                        borderColor: colors.border,
-                      },
-                    ]}
-                  >
-                    <AppText
-                      variant="label"
-                      style={{ color: colors.textMuted, fontSize: 10 }}
-                    >
-                      {t('ui.auth.orDivider')}
-                    </AppText>
-                  </View>
-                  <View
-                    style={[styles.orLine, { backgroundColor: colors.divider }]}
-                  />
-                </View>
-
-                <Pressable
-                  onPress={() => {
-                    haptics.light();
-                    setGoogleSheetOpen(true);
-                  }}
-                  style={[
-                    styles.modernGoogleBtn,
-                    {
-                      backgroundColor: colors.inputBackground,
-                      borderColor: colors.border,
-                    },
-                  ]}
-                >
-                  <View
-                    style={[
-                      styles.googleLogoCircle,
-                      {
-                        backgroundColor: colors.surface,
-                        borderColor: colors.border,
-                      },
-                    ]}
-                  >
-                    <Ionicons
-                      name="logo-google"
-                      size={16}
-                      color={colors.primary}
-                    />
-                  </View>
-                    <AppText
-                      variant="bodyBold"
-                      style={{ color: colors.text, fontSize: 13 }}
-                    >
-                      {t('ui.auth.googleBtn')}
-                    </AppText>
-                  </Pressable>
-              </>}
-              </View>
-            )}
-          </View>
-        </ScrollView>
-      )}
-
-      {/* =================================================================== */}
-      {/* INTERACTIVE OPENSTREETMAP LOCATION PICKER MODAL                     */}
-      {/* =================================================================== */}
-      <LocationMapPicker
-        visible={mapPickerOpen}
-        initialLocation={signupLocation}
-        title={t('ui.location.yourLocationLabel')}
-        subtitle={t('ui.location.nearbySalonsHint')}
-        onClose={() => setMapPickerOpen(false)}
-        onConfirm={(loc) => {
-          setSignupLocation(loc);
-          setMapPickerOpen(false);
-        }}
-      />
-
-      {/* =================================================================== */}
-      {/* GOOGLE ACCOUNT PICKER BOTTOM SHEET                                  */}
-      {/* =================================================================== */}
-      <BottomSheet
-        visible={googleSheetOpen}
-        onClose={() => setGoogleSheetOpen(false)}
-        title={t('ui.auth.googleSheetTitle')}
-        subtitle={t('ui.auth.googleSheetSub')}
-      >
-        {registeredUsers
-          .filter((u) => Boolean(u.email))
-          .map((u) => (
-            <Pressable
-              key={u.id}
-              onPress={() => {
-                haptics.medium();
-                setGoogleSheetOpen(false);
-                signInWithGoogle({
-                  email: u.email,
-                  name: u.name,
-                });
-              }}
-              style={[
-                styles.googleAccountCard,
-                {
-                  backgroundColor: colors.inputBackground,
-                  borderColor: colors.border,
-                },
-              ]}
-            >
-              <View
-                style={[
-                  styles.demoRoleIcon,
-                  { backgroundColor: colors.primaryLight },
-                ]}
-              >
-                <AppText variant="bodyBold" style={{ color: colors.primary }}>
-                  {u.name.charAt(0)}
+          {currentPage === 'link' && pendingProvider && (
+            <>
+              <View style={styles.heading}>
+                <AppText variant="display">{t('ui.auth.linkDemoAccount')}</AppText>
+                <AppText variant="body" tone="secondary">
+                  {t('ui.auth.linkDemoHelp', { email: pendingProvider.identity.email })}
                 </AppText>
               </View>
-              <View style={styles.flex}>
-                <AppText variant="bodyBold" style={{ fontSize: 13 }}>
-                  {u.name}
-                </AppText>
-                <AppText variant="caption" style={{ fontSize: 11 }}>
-                  {u.email}
-                </AppText>
+              <Card padding="lg" style={styles.form}>
+                <PasswordField label={t('ui.auth.passwordLabel')} value={linkPassword}
+                  onChange={(value) => { setLinkPassword(value); setError(undefined); }} onSubmit={submitLink} />
+                {error && <AppText variant="error" accessibilityLiveRegion="polite">{t(error)}</AppText>}
+                <Button label={t('ui.auth.linkAndSignIn')} rightIcon="arrow-forward" loading={busy} onPress={submitLink} />
+              </Card>
+            </>
+          )}
+
+          {currentPage === 'details' && (
+            <>
+              <View style={styles.heading}>
+                <View style={[styles.roleTag, { backgroundColor: colors.primaryLight }]}>
+                  <Ionicons name={signupChoice.icon} size={16} color={colors.primary} />
+                  <AppText variant="label" tone="primary">{t(signupChoice.title)}</AppText>
+                </View>
+                <AppText variant="display">{t('ui.auth.accountDetails')}</AppText>
+                <AppText variant="body" tone="secondary">{t('ui.auth.detailsHelp')}</AppText>
               </View>
-              <Ionicons
-                name="chevron-forward"
-                size={16}
-                color={colors.textMuted}
-              />
+              <Card padding="lg" style={styles.form}>
+                <Input label={t('ui.auth.fullNameLabel')} value={name} onChangeText={setName} autoComplete="name"
+                  leftIcon="person-outline" placeholder={t('ui.auth.fullNamePlaceholder')} />
+                {role === 'CUSTOMER' && !pendingProvider && <SegmentedControl
+                  options={[{ key: 'phone', label: t('ui.auth.phoneLabel') }, { key: 'email', label: t('ui.auth.emailLabel') }]}
+                  value={contact} onChange={(value) => { setContact(value); setError(undefined); }} />}
+                {showPhone && <Input label={t('ui.auth.phoneLabel')} value={phone} onChangeText={setPhone} autoComplete="tel"
+                  keyboardType="phone-pad" leftIcon="call-outline" placeholder={t('ui.auth.phonePlaceholder')} />}
+                {showEmail && <Input label={t(role === 'OWNER' ? 'ui.auth.emailOptional' : 'ui.auth.emailLabel')}
+                  value={email} onChangeText={setEmail} autoComplete="email"
+                  autoCapitalize="none" autoCorrect={false} keyboardType="email-address" leftIcon="mail-outline" />}
+                {pendingProvider && <View style={styles.heading}>
+                  <AppText variant="label">{t('ui.auth.demoAccountEmail')}</AppText>
+                  <AppText variant="bodySmall" tone="secondary">{pendingProvider.identity.email}</AppText>
+                </View>}
+                {role === 'OWNER' && (provisionedOwner ? (
+                  <AppText variant="bodySmall" tone="secondary">{t('ui.auth.provisionedOwner')}</AppText>
+                ) : (
+                  <>
+                    <Input label={t('ui.auth.salonNameLabel')} value={salonName} onChangeText={setSalonName} leftIcon="storefront-outline" />
+                    <SalonLocationFields model={salon} />
+                  </>
+                ))}
+                {role === 'CUSTOMER' && (
+                  <View style={styles.heading}>
+                    <AppText variant="bodyBold">{t('ui.location.yourLocationLabel')}</AppText>
+                    <AppText variant="bodySmall" tone="secondary">{location?.label ?? t('ui.location.nearbySalonsHint')}</AppText>
+                    <Button label={t('ui.location.pickOnMapBtn')} variant="secondary" leftIcon="map-outline" onPress={() => setMapOpen(true)} />
+                    <TextButton label={t('ui.location.useCurrentGps')} leftIcon="locate-outline" loading={locating} onPress={locate} />
+                  </View>
+                )}
+                <PasswordField label={t('ui.auth.passwordLabel')} creating value={signupPassword} onChange={setSignupPassword}
+                  helperText={t('ui.auth.passwordHint', { min: DEMO_PASSWORD_MIN_LENGTH, max: DEMO_PASSWORD_MAX_LENGTH })} />
+                <PasswordField label={t('ui.auth.confirmPassword')} creating value={confirmation} onChange={setConfirmation} />
+                {error && <AppText variant="error" accessibilityLiveRegion="polite">{t(error)}</AppText>}
+                <Button label={t(pendingProvider && role === 'CUSTOMER' ? 'ui.auth.createAccount' : 'ui.auth.continueToVerification')}
+                  rightIcon="arrow-forward" loading={busy} onPress={submitSignup} />
+              </Card>
+            </>
+          )}
+
+          {verifying && (
+            <>
+              <View style={styles.heading}>
+                <View style={[styles.roleIcon, { backgroundColor: colors.primaryLight }]}>
+                  <Ionicons name="shield-checkmark-outline" size={24} color={colors.primary} />
+                </View>
+                <AppText variant="display">{t('ui.auth.otpTitle')}</AppText>
+                <AppText variant="body" tone="secondary">{t('ui.auth.verifyContact', { target: pending?.identifier ?? '' })}</AppText>
+              </View>
+              <Card padding="lg" style={styles.form}>
+                <Input label={t('ui.auth.codeLabel')} value={otp}
+                  onChangeText={(value) => { setOtp(value.replace(/\D/g, '')); setError(undefined); }}
+                  keyboardType="number-pad" textContentType="oneTimeCode" maxLength={DEMO_PROFILE_CODE.length}
+                  style={styles.codeInput} error={error ? t(error) : undefined} />
+                <Button label={t('ui.auth.verifyCode')} disabled={otp.length !== DEMO_PROFILE_CODE.length} loading={busy} rightIcon="checkmark" onPress={submitOtp} />
+                <TextButton label={t('ui.auth.useDemoCode', { code: DEMO_PROFILE_CODE })} size="sm" onPress={() => { setOtp(DEMO_PROFILE_CODE); setError(undefined); }} />
+              </Card>
+            </>
+          )}
+        </View>
+      </ScrollView>
+      {mapOpen && <LocationMapPicker visible initialLocation={location}
+        title={t('ui.location.yourLocationLabel')} subtitle={t('ui.location.nearbySalonsHint')}
+        onClose={() => setMapOpen(false)} onConfirm={(selectedLocation) => {
+          setLocation(selectedLocation);
+          setMapOpen(false);
+          setError(undefined);
+        }} />}
+
+      <BottomSheet visible={languageOpen} onClose={() => setLanguageOpen(false)} title={t('language.title')}>
+        {SUPPORTED_LANGUAGES.map((key) => <Button key={key} label={t(`language.${key}`)}
+          rightIcon={key === language ? 'checkmark' : undefined} variant={key === language ? 'subtle' : 'secondary'}
+          onPress={() => { setLanguage(key); setLanguageOpen(false); }} />)}
+      </BottomSheet>
+      <BottomSheet visible={demoOpen} onClose={() => setDemoOpen(false)} title={t('ui.auth.previewDemo')}>
+        <AppText variant="caption">{t('ui.auth.demoPassword', { password: DEMO_ACCOUNT_PASSWORD })}</AppText>
+        {DEMO_ROLES.map(({ role: demoRole, label, icon }) => <Button key={demoRole} label={t(label)} leftIcon={icon}
+          variant="secondary" size="sm" onPress={() => { setDemoOpen(false); quickDemoLogin(demoRole); }} />)}
+      </BottomSheet>
+      {providerChoice && providerButton && (
+        <BottomSheet visible onClose={() => setProviderChoice(null)} title={t(providerButton.label)} subtitle={t('ui.auth.demoProviderHelp')}>
+          {demoProviderIdentities[providerChoice].map((identity) => (
+            <Pressable key={identity.id} accessibilityRole="button" onPress={() => selectProviderIdentity(providerChoice, identity)}
+              style={({ pressed }) => [styles.identityRow, {
+                backgroundColor: pressed ? colors.primaryLight : colors.surface,
+                borderColor: colors.border,
+              }]}>
+              <View style={styles.roleCopy}>
+                <AppText variant="bodyBold">{identity.name}</AppText>
+                <AppText variant="bodySmall" tone="secondary">{identity.email}</AppText>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={colors.primary} accessible={false} />
             </Pressable>
           ))}
-
-        <View
-          style={{
-            borderTopWidth: 1,
-            borderTopColor: colors.divider,
-            paddingTop: spacing.md,
-            gap: spacing.sm,
-          }}
-        >
-          <View
-            style={[
-              styles.modernInputRow,
-              {
-                backgroundColor: colors.inputBackground,
-                borderColor: colors.border,
-              },
-            ]}
-          >
-            <View
-              style={[
-                styles.inputLeadingIconBox,
-                { backgroundColor: colors.surface },
-              ]}
-            >
-              <Ionicons
-                name="person-outline"
-                size={15}
-                color={colors.textSecondary}
-              />
-            </View>
-            <TextInput
-              value={customGmailName}
-              onChangeText={setCustomGmailName}
-              placeholder={t('ui.auth.googleCustomName')}
-              placeholderTextColor={colors.placeholder}
-              style={[styles.modernTextInput, { color: colors.text }]}
-            />
-          </View>
-          <View
-            style={[
-              styles.modernInputRow,
-              {
-                backgroundColor: colors.inputBackground,
-                borderColor: colors.border,
-              },
-            ]}
-          >
-            <View
-              style={[
-                styles.inputLeadingIconBox,
-                { backgroundColor: colors.surface },
-              ]}
-            >
-              <Ionicons
-                name="mail-outline"
-                size={15}
-                color={colors.textSecondary}
-              />
-            </View>
-            <TextInput
-              value={customGmail}
-              onChangeText={setCustomGmail}
-              autoCapitalize="none"
-              keyboardType="email-address"
-              placeholder={t('ui.auth.googleCustomEmail')}
-              placeholderTextColor={colors.placeholder}
-              style={[styles.modernTextInput, { color: colors.text }]}
-            />
-          </View>
-          <Pressable
-            onPress={() => {
-              const email = customGmail.trim();
-              if (!email.includes('@')) {
-                showToast({
-                  title: t('ui.auth.errEnterIdentifier'),
-                  tone: 'warning',
-                });
-                return;
-              }
-              haptics.medium();
-              setGoogleSheetOpen(false);
-              signInWithGoogle({
-                email,
-                name: customGmailName.trim() || (email.split('@')[0] ?? 'User'),
-              });
-            }}
-            style={[
-              styles.gradientCtaBtn,
-              {
-                backgroundColor: colors.primary,
-                experimental_backgroundImage: gradients.brand,
-              },
-            ]}
-          >
-            <AppText
-              variant="bodyBold"
-              style={{ color: colors.onPrimary, fontSize: 13 }}
-            >
-              {t('ui.auth.googleUseCustom')}
-            </AppText>
-            <View
-              style={[
-                styles.ctaArrowCircle,
-                { backgroundColor: colors.glass },
-              ]}
-            >
-              <Ionicons
-                name="arrow-forward"
-                size={15}
-                color={colors.onPrimary}
-              />
-            </View>
-          </Pressable>
-        </View>
-      </BottomSheet>
-    </View>
+        </BottomSheet>
+      )}
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1 },
-  rowBetween: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  splashContainer: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: spacing.xl,
-  },
-  splashCenter: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  splashLogoRing: {
-    width: 108,
-    height: 108,
-    borderRadius: 54,
-    borderWidth: 1.5,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  splashLogoBox: {
-    width: 78,
-    height: 78,
-    borderRadius: radius.xxl,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  splashSkeletonWrap: {
-    marginTop: spacing.xxl,
-    alignItems: 'center',
-  },
-  scrollContent: {
-    paddingHorizontal: spacing.lg,
-    gap: spacing.md + 2,
-    paddingBottom: spacing.xxl,
-  },
-  fullBleedScroll: {
-    flexGrow: 1,
-  },
-  fullBleedHero: {
-    height: 248,
-    paddingHorizontal: spacing.lg,
-    paddingBottom: 46,
-    justifyContent: 'space-between',
-  },
-  roundedTopSheet: {
-    flex: 1,
-    marginTop: -30,
-    borderTopLeftRadius: 30,
-    borderTopRightRadius: 30,
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.md,
-    gap: spacing.lg,
-  },
-  sheetHandleBar: {
-    width: 42,
-    height: 4,
-    borderRadius: 2,
-    alignSelf: 'center',
-    marginBottom: 2,
-  },
-  sheetSectionStack: {
-    gap: spacing.md + 2,
-  },
-  demoSectionBox: {
-    borderRadius: radius.xl,
-    borderWidth: 1,
-    padding: spacing.md + 2,
-    gap: spacing.md,
-    marginTop: 4,
-  },
-  heroBackBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modernHero: {
-    height: 172,
-    padding: spacing.lg,
-    justifyContent: 'space-between',
-  },
-  heroBrandPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    paddingLeft: 5,
-    paddingRight: 11,
-    paddingVertical: 5,
-    borderRadius: radius.full,
-    borderWidth: 1,
-  },
-  heroBrandIcon: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  heroTagPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: radius.full,
-  },
-  segmentedContainer: {
-    flexDirection: 'row',
-    padding: 5,
-    borderRadius: radius.xl,
-    borderWidth: 1,
-    gap: 6,
-  },
-  segmentedTabBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 11,
-    borderRadius: radius.lg,
-  },
-  modernCard: {
-    borderRadius: radius.xl,
-    borderWidth: 1,
-    padding: spacing.lg,
-    gap: spacing.md + 2,
-  },
-  detectedKindBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: radius.full,
-  },
-  modernInputRow: {
-    minHeight: 52,
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderRadius: radius.lg,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xs,
-    gap: spacing.sm,
-  },
-  inputLeadingIconBox: {
-    width: 34,
-    height: 34,
-    borderRadius: radius.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modernTextInput: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: 42,
-    fontSize: 13,
-    paddingHorizontal: 0,
-    paddingVertical: spacing.sm,
-    textAlignVertical: 'center',
-  },
-  matchedUserCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm + 2,
-    padding: spacing.sm + 2,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-  },
-  matchedAvatar: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  gradientCtaBtn: {
-    minHeight: 50,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.sm,
-    paddingVertical: 13,
-    paddingHorizontal: spacing.lg,
-    borderRadius: radius.lg,
-  },
-  ctaArrowCircle: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  orRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  orLine: {
-    flex: 1,
-    height: 1,
-  },
-  orPill: {
-    paddingHorizontal: 10,
-    paddingVertical: 3,
-    borderRadius: radius.full,
-    borderWidth: 1,
-  },
-  modernGoogleBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.sm + 2,
-    paddingVertical: 11,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-  },
-  googleLogoCircle: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  miniIconBadge: {
-    width: 28,
-    height: 28,
-    borderRadius: radius.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  demoRoleGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-  },
-  demoRoleTile: {
-    width: '48%',
-    flexGrow: 1,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    padding: spacing.sm + 2,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  demoRoleIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: radius.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modernRoleCard: {
-    borderRadius: radius.lg,
-    borderWidth: 1.5,
-    padding: spacing.md,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm + 2,
-  },
-  roleIconSquare: {
-    width: 40,
-    height: 40,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modernCheckCircle: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    borderWidth: 1.5,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  staffHintBox: {
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    padding: spacing.sm + 4,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  floatingBackBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  securityBadgePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: radius.full,
-    borderWidth: 1,
-  },
-  otpHeroCircle: {
-    width: 76,
-    height: 76,
-    borderRadius: 38,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    alignSelf: 'center',
-  },
-  otpInnerCircle: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  otpBoxesRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 8,
-    position: 'relative',
-  },
-  otpDigitBox: {
-    flex: 1,
-    height: 54,
-    borderRadius: radius.lg,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  hiddenOtpInput: {
-    position: 'absolute',
-    width: '100%',
-    height: '100%',
-    opacity: 0,
-  },
-  otpHintPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 8,
-    paddingHorizontal: spacing.md,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-  },
-  googleAccountCard: {
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    padding: spacing.md,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm + 2,
-  },
-  locationBox: {
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    padding: spacing.md,
-    gap: spacing.sm + 2,
-  },
-  locationTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm + 2,
-  },
-  locationBtnRow: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-  },
-  locationActionBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 9,
-    paddingHorizontal: spacing.sm,
-    borderRadius: radius.md,
-    borderWidth: 1,
-  },
+  screen: { flex: 1 },
+  statusBarBackground: { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 1 },
+  scroll: { flexGrow: 1, alignItems: 'center', paddingHorizontal: spacing.lg },
+  page: { width: '100%', maxWidth: 500, gap: spacing.lg },
+  signInScroll: { paddingHorizontal: 0 },
+  signInPage: { flexGrow: 1, gap: 0 },
+  topbar: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm },
+  brand: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  languages: { maxWidth: 194 },
+  masthead: { paddingHorizontal: spacing.xl, paddingBottom: spacing.xxl },
+  mastheadRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm },
+  languageButton: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 44,
+    paddingHorizontal: spacing.md, borderRadius: radius.full, borderWidth: 1 },
+  signInPanel: { flexGrow: 1, marginTop: -radius.xxl, borderTopLeftRadius: radius.xxl, borderTopRightRadius: radius.xxl,
+    paddingTop: spacing.xl, paddingHorizontal: spacing.xl, gap: spacing.lg },
+  signInTitle: { fontSize: 32, lineHeight: 42 },
+  signInFields: { gap: spacing.md },
+  signInError: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.md, borderRadius: radius.md },
+  divider: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  dividerLine: { flex: 1, height: StyleSheet.hairlineWidth },
+  heading: { gap: spacing.xs },
+  form: { gap: spacing.md },
+  providerButtons: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  signInProvider: { flexGrow: 1, flexBasis: 124 },
+  identityRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md,
+    padding: spacing.md, borderRadius: radius.lg, borderWidth: 1 },
+  signInFooter: { alignItems: 'center' },
+  signupEntry: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', columnGap: spacing.xs },
+  demoLink: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm },
+  demoLabel: { flexShrink: 1, textAlign: 'center' },
+  roleCard: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, borderWidth: 1,
+    borderRadius: radius.xl, padding: spacing.lg, minHeight: 98 },
+  roleIcon: { width: 48, height: 48, borderRadius: radius.lg, alignItems: 'center', justifyContent: 'center' },
+  roleCopy: { flex: 1, minWidth: 0, gap: spacing.xs },
+  roleTag: { alignSelf: 'flex-start', flexDirection: 'row', gap: spacing.sm, alignItems: 'center',
+    borderRadius: radius.full, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, marginBottom: spacing.xs },
+  rememberRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: 44, alignSelf: 'flex-start' },
+  wrapText: { flexShrink: 1 },
+  checkbox: { width: 22, height: 22, borderRadius: radius.xs, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  codeInput: { fontVariant: ['tabular-nums'], letterSpacing: 6 },
 });

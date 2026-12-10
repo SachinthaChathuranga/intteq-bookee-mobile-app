@@ -1,5 +1,5 @@
 import type { AppRole, MasterService, RegisteredUser, SalonBooking, SalonBranch, StaffMember, StaffMemberRole } from '../../store/mockAppStore';
-import { SCHEDULE_ACTIVE_STATUSES } from '../../utils/bookingSlots';
+import { getLocalTodayIso, readTimedSlot, SCHEDULE_ACTIVE_STATUSES } from '../../utils/bookingSlots';
 import { normalizeDigits } from '../../utils/format';
 import { normalizeSlMobile } from '../../utils/phone';
 import { getBookingIsoDate } from '../../utils/reportDates';
@@ -67,6 +67,22 @@ export function bookingServiceIds(booking: SalonBooking, services: MasterService
 function isActiveBooking(booking: SalonBooking, today: string) {
   return SCHEDULE_ACTIVE_STATUSES.has(booking.status) &&
     (booking.status === 'IN_CHAIR' || getBookingIsoDate(booking) >= today);
+}
+
+export function isBookingInChairToday(booking: SalonBooking, today: string) {
+  return booking.status === 'IN_CHAIR' && getBookingIsoDate(booking) === today;
+}
+
+export const CUSTOMER_BOOKING_CHANGE_MINUTES = 15;
+
+export function canCustomerChangeBookingTime(booking: SalonBooking, now = new Date()) {
+  const date = getBookingIsoDate(booking);
+  const today = getLocalTodayIso(now);
+  if (!isActiveBooking(booking, today) || booking.status === 'IN_CHAIR') return false;
+  if (booking.status !== 'APPROVED' || booking.isWalkIn || date > today) return true;
+  const start = readTimedSlot(booking.timeSlot);
+  return start !== undefined && start * 60_000 - (now.getHours() * 60 + now.getMinutes()) * 60_000 -
+    now.getSeconds() * 1000 - now.getMilliseconds() >= CUSTOMER_BOOKING_CHANGE_MINUTES * 60_000;
 }
 
 export function hasCurrentStaffBookings(staffId: string, bookings: SalonBooking[], today: string) {

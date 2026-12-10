@@ -6,6 +6,7 @@ const MONTH_SHORT_NAMES = [
   'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
   'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
 ];
+const demoDate = getLocalTodayIso();
 
 export function isIsoDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -37,11 +38,30 @@ export function formatIsoDateShort(iso: string): string {
 }
 
 export function getBookingIsoDate(booking: SalonBooking): string {
-  if (booking.isoDate) return booking.isoDate;
-  if (booking.dateKey === 'TODAY') return getLocalTodayIso();
-  if (booking.dateKey === 'YESTERDAY') return '2026-11-22';
-  if (booking.dateKey === 'WEEK') return '2026-11-19';
-  return '2026-11-12';
+  if (booking.isoDate && isIsoDate(booking.isoDate)) return booking.isoDate;
+  if (isIsoDate(booking.dateKey)) return booking.dateKey;
+  const timestamp = booking.startedAt ?? booking.joinedAt ?? booking.completedAt;
+  if (timestamp !== undefined) {
+    const recordedDate = new Date(timestamp);
+    if (Number.isFinite(recordedDate.getTime())) return getLocalTodayIso(recordedDate);
+  }
+  if (booking.dateKey === 'YESTERDAY') return shiftIsoDate(demoDate, -1);
+  if (booking.dateKey === 'WEEK') return shiftIsoDate(demoDate, -6);
+  if (booking.dateKey === 'MONTH') return shiftIsoDate(demoDate, -29);
+  return demoDate;
+}
+
+export function formatBookingDate(
+  booking: SalonBooking,
+  t: (key: TranslationKey) => string,
+  now = new Date(),
+  language = 'en',
+) {
+  const date = getBookingIsoDate(booking);
+  const today = getLocalTodayIso(now);
+  if (date === today) return t('ui.owner.date.today');
+  if (date === shiftIsoDate(today, -1)) return t('ui.owner.date.yesterday');
+  return new Intl.DateTimeFormat(language, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(new Date(date));
 }
 
 export function getDateFilterMeta(

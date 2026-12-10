@@ -78,16 +78,16 @@ export function InteractiveAppShell() {
   let headerTitle: string = appConfig.name;
   let headerBadge: string = t('ui.role.customer');
   let headerSubtitle: string = t('ui.header.custSubtitle', {
-    name: currentUser.name || 'Nimal Perera',
+    name: currentUser.name,
   });
 
   if (role === 'superAdmin') {
     headerBadge = t('ui.role.superAdmin');
     headerSubtitle = currentUser.name;
   } else if (role === 'owner') {
-    headerTitle = currentUser.salonName || 'Velvet Blade';
+    headerTitle = currentUser.salonName || appConfig.name;
     headerBadge = t('ui.role.ownerShort');
-    headerSubtitle = currentUser.name || 'Kasun Jayasuriya';
+    headerSubtitle = currentUser.name;
   } else if (showStaffTabs) {
     headerTitle = activeStaff?.name ?? currentUser.name;
     headerBadge = t(role === 'manager' ? 'ui.role.manager' : role === 'barber' ? 'ui.role.barber' : 'ui.role.receptionist');

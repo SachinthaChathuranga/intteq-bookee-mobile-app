@@ -1,13 +1,31 @@
 import { create } from 'zustand';
+import type { TranslationKey } from '../i18n/en';
 import { getStaffAdvances, getStaffPayBalances, planStaffPayments, roundMoney, staffWorkdayKey, summarizeStaffWorkdays, validateBonusTiers, type BonusTier, type StaffWorkday } from '../features/salon/payroll';
 import { useBonusSettingsStore } from '../features/salon/bonusSettingsStore';
 import { createSalonLocations, isPublishedBranch, isSameSalon, validateSalonLocations, type SalonLocationDraft } from '../features/salon/onboarding';
 import { canRecordExpenseOn, summarizePettyCash } from '../features/salon/pettyCash';
-import { ANY_WALK_IN_BARBER, bookingServiceIds, canAccessCashier, canAssignStaffBooking, canDeclineRequest, canManageBranch, canPayStaffAtBranch, canReviewRequest, canTakeBookings, canTakeWalkInServices, countBranchBookingsBlockingClose, coversBooking, findWalkInCustomer, getNextWalkInForChair, getManagedBranchIds, getStaffWorkspaceMember, hasCurrentStaffBookings, hasIncompatibleStaffBooking, hasStaffBookingsOutsideBranch, isOwnedBranch, isWaitingGeneralWalkIn, staffWorkspaceRoles } from '../features/salon/staffScheduling';
-import { branchOpenNow, getBranchBookingWindows, isValidBranchHours, type BranchHoursDay } from '../utils/branchHours';
+import { ANY_WALK_IN_BARBER, bookingServiceIds, canAccessCashier, canAssignStaffBooking, canCustomerChangeBookingTime, canDeclineRequest, canManageBranch, canPayStaffAtBranch, canReviewRequest, canTakeBookings, canTakeWalkInServices, countBranchBookingsBlockingClose, coversBooking, findWalkInCustomer, getNextWalkInForChair, getManagedBranchIds, getStaffWorkspaceMember, hasCurrentStaffBookings, hasIncompatibleStaffBooking, hasStaffBookingsOutsideBranch, isBookingInChairToday, isOwnedBranch, isWaitingGeneralWalkIn, staffWorkspaceRoles } from '../features/salon/staffScheduling';
+import { getBranchBookingWindows, isValidBranchHours, type BranchHoursDay } from '../utils/branchHours';
 import { normalizeDigits } from '../utils/format';
 import { getDialablePhone, normalizeSlMobile } from '../utils/phone';
 import { DEMO_PROFILE_CODE, normalizeProfileContact, type ProfileContactField } from '../utils/profileContact';
+import {
+  DEMO_ACCOUNT_PASSWORD,
+  DEMO_PASSWORD_MAX_LENGTH,
+  DEMO_PASSWORD_MIN_LENGTH,
+  createDemoUserId,
+  issueDemoSession,
+  makeDemoPasswordVerifier,
+  readDemoDirectory,
+  readRememberedDemoSession,
+  saveDemoDirectory,
+  saveDemoPassword,
+  saveRememberedDemoSession,
+  verifyDemoPassword,
+  type DemoPasswordVerifier,
+  type DemoSession,
+} from './demoAuthStorage';
+import { demoProviderIdentities, type DemoProvider, type DemoProviderIdentity } from './demoIdentityProviders';
 import { getBookingIsoDate, isIsoDate, shiftIsoDate } from '../utils/reportDates';
 import {
   checkBarberIntervalFit,
@@ -15,6 +33,7 @@ import {
   formatMinutesToTimeSlot,
   getLocalTodayIso,
   parseTimeSlotToMinutes,
+  readTimedSlot,
   SCHEDULE_ACTIVE_STATUSES,
   slotFitsWorkingHours,
 } from '../utils/bookingSlots';
@@ -33,7 +52,6 @@ export type AudienceType = 'MENS' | 'LADIES' | 'BOTH';
 export type AudienceFilter = 'ALL' | AudienceType;
 export type CustomerBookingTab = 'UPCOMING' | 'PAST';
 export type OwnerTab = 'dashboard' | 'desk' | 'branches' | 'catalog' | 'profile';
-export type OwnerCatalogSub = 'CATALOG' | 'TEAM';
 export type DateFilterKey = 'TODAY' | 'YESTERDAY' | 'WEEK' | 'MONTH' | string;
 export type StaffMemberRole = 'BARBER' | 'RECEPTIONIST' | 'MANAGER';
 export type InviteStatus = 'ACCEPTED' | 'PENDING' | 'NO_PHONE';
@@ -81,20 +99,30 @@ export interface RegisteredUser {
   lat?: number;
   lng?: number;
   locationLabel?: string;
+  demoProviders?: Partial<Record<DemoProvider, string>>;
+}
+
+interface PendingDemoProvider {
+  provider: DemoProvider;
+  identity: DemoProviderIdentity;
+  rememberMe: boolean;
+  linkUserId?: string;
 }
 
 export interface PendingAuthDraft {
-  mode: 'SIGNIN' | 'SIGNUP';
   identifier: string;
+  nextIdentifier?: string;
   name: string;
-  username: string;
   email: string;
   phone: string;
   accountRole: SignupAccountRole;
   salonName?: string;
   location?: GeoLocation;
   salonLocations?: SalonLocationDraft[];
+  passwordVerifier: DemoPasswordVerifier;
 }
+
+type AuthResult = { ok: true } | { ok: false; errorKey: TranslationKey };
 
 export interface ServiceCategory {
   id: FixedCategoryId;
@@ -229,7 +257,6 @@ export interface SalonBooking {
   customerPhone?: string;
   dateKey: DateFilterKey;
   isoDate?: string; // 'YYYY-MM-DD'
-  dateLabel: string;
   timeSlot: string;
   serviceNames: string[];
   serviceIds?: string[];
@@ -249,18 +276,8 @@ export interface SalonBooking {
   rejectionReason?: string;
   noShowFlagged?: boolean;
   paymentMethod: PaymentMethod | null;
+  priceAdjustment?: { originalAmount: number; reason: string; changedBy: AuditActor };
   isWalkIn: boolean;
-}
-
-export interface ActivityLog {
-  id: string;
-  branchId?: string;
-  ownerId?: string;
-  text: string;
-  branch: string;
-  time: string;
-  icon: 'checkmark-circle' | 'person-add' | 'storefront';
-  tone: 'success' | 'primary' | 'warning';
 }
 
 export interface BookingFlowState {
@@ -269,7 +286,6 @@ export interface BookingFlowState {
   barberId: string; // 'ANY' or staffId
   activeCatId: string;
   selectedServiceIds: string[];
-  dateLabel: string;
   timeSlot: string;
   reschedulingBookingId?: string | null;
 }
@@ -314,6 +330,8 @@ interface MockAppState {
   currentUser: RegisteredUser;
   registeredUsers: RegisteredUser[];
   pendingAuthDraft: PendingAuthDraft | null;
+  pendingDemoProvider: PendingDemoProvider | null;
+  demoSession: DemoSession | null;
   profileContactChallenge: { userId: string; field: ProfileContactField; value: string; expiresAt: number; attempts: number } | null;
   userLocation: GeoLocation & { isLive: boolean };
 
@@ -323,12 +341,9 @@ interface MockAppState {
   custAudience: AudienceFilter;
   custSearch: string;
   custBookingTab: CustomerBookingTab;
-  showFavoritesScreen: boolean;
 
   ownerTab: OwnerTab;
-  ownerCatalogSub: OwnerCatalogSub;
-  ownerDashBranchId: string; // 'ALL' or branchId
-  ownerDashDateKey: DateFilterKey;
+// 'ALL' or branchId
   ownerDeskBranchId: string;
 
   managerBranchId: string | null;
@@ -341,7 +356,6 @@ interface MockAppState {
   formerStaff: Record<string, StaffMember>;
   branches: SalonBranch[];
   bookings: SalonBooking[];
-  recentActivities: ActivityLog[];
   barberPayouts: BarberPayoutRecord[];
   staffWorkdays: Record<string, StaffWorkday>;
   dailyExpenses: DailyExpense[];
@@ -360,21 +374,24 @@ interface MockAppState {
 
   // Auth & Role Actions
   finishSplash: () => void;
-  startSignInWithIdentifier: (identifier: string) => { ok: boolean; errorKey?: string };
+  signInWithPassword: (input: { identifier: string; password: string; rememberMe: boolean }) => Promise<AuthResult>;
+  continueWithDemoProvider: (provider: DemoProvider, identityId: string, rememberMe: boolean) => Promise<AuthResult>;
+  linkDemoProvider: (password: string) => Promise<AuthResult>;
+  clearDemoProvider: () => void;
+  cancelSignupVerification: () => void;
   startSignUp: (input: {
     name: string;
-    phone: string;
-    username?: string;
+    phone?: string;
+    email?: string;
+    password: string;
+    confirmPassword: string;
     accountRole: SignupAccountRole;
     location?: GeoLocation;
     salonName?: string;
     salonLocations?: SalonLocationDraft[];
-  }) => { ok: boolean; errorKey?: string };
-  verifyOtpAndEnter: (code: string) => { ok: boolean; errorKey?: string };
-  signInWithGoogle: (input: {
-    email: string;
-    name: string;
-  }) => void;
+  }) => Promise<AuthResult>;
+  verifyOtpAndEnter: (code: string) => Promise<AuthResult>;
+  renewDemoSession: () => void;
   quickDemoLogin: (role: AppRole) => void;
   signOutToAuth: () => void;
   updateCurrentUser: (patch: Pick<RegisteredUser, 'name' | 'avatarUrl'>) => boolean;
@@ -383,7 +400,6 @@ interface MockAppState {
   cancelProfileContactChange: () => void;
   reviewSalon: (branchId: string, action: 'accept' | 'hold' | 'resume' | 'reject') => boolean;
   renameSalon: (branchId: string, name: string) => boolean;
-  approveSalon: (businessId: string) => boolean;
   createSalonAsAdmin: (input: {
     name: string;
     ownerName: string;
@@ -402,7 +418,6 @@ interface MockAppState {
   setCustAudience: (aud: AudienceFilter) => void;
   setCustSearch: (q: string) => void;
   setCustBookingTab: (tab: CustomerBookingTab) => void;
-  setShowFavoritesScreen: (open: boolean) => void;
 
   toggleSalonFav: (branchId: string) => boolean;
   toggleBarberFav: (barberId: string) => boolean;
@@ -417,7 +432,6 @@ interface MockAppState {
   setBookingBarber: (barberId: string) => void;
   setBookingCategory: (catId: string) => void;
   toggleBookingService: (serviceId: string) => void;
-  setBookingDate: (dateLabel: string) => void;
   setBookingTimeSlot: (timeSlot: string) => void;
   confirmCustomerAppointment: () => {
     slot: string;
@@ -446,15 +460,11 @@ interface MockAppState {
   rejectBookingRequest: (bookingId: string, reason?: string) => boolean;
 
   switchOwnerTab: (tab: OwnerTab) => void;
-  setOwnerCatalogSub: (sub: OwnerCatalogSub) => void;
-  setOwnerDashBranch: (branchId: string) => void;
-  setOwnerDashDate: (key: DateFilterKey) => void;
   setOwnerDeskBranch: (branchId: string) => void;
   openOwnerBranchDetail: (branchId: string) => void;
   closeOwnerBranchDetail: () => void;
 
   setBranchAudience: (branchId: string, audience: AudienceType) => void;
-  toggleBranchOpenToday: (branchId: string) => boolean;
   setBranchOpenStatus: (branchId: string, open: boolean) => { ok: boolean; pendingCount: number };
   setOnlineBookingsPaused: (branchId: string, paused: boolean) => void;
   toggleBranchService: (branchId: string, serviceId: string) => boolean;
@@ -590,7 +600,8 @@ interface MockAppState {
   completeBookingWork: (input: {
     bookingId: string;
     amount: number;
-    paymentMethod: PaymentMethod;
+    paymentMethod?: PaymentMethod;
+    adjustmentReason?: string;
   }) => boolean;
 }
 
@@ -599,6 +610,7 @@ let walkInSequence = 0;
 let staffSequence = 0;
 let serviceSequence = 0;
 let appointmentSequence = 0;
+let authAttempt = 0;
 
 const INITIAL_USERS: RegisteredUser[] = [
   {
@@ -695,9 +707,17 @@ function updateProfile(state: MockAppState, patch: Partial<Pick<RegisteredUser, 
   };
 }
 
-function profileContactInUse(state: MockAppState, field: ProfileContactField, value: string) {
-  return state.registeredUsers.some((user) => user.id !== state.currentUser.id &&
+function profileContactInUse(state: MockAppState, field: ProfileContactField, value: string, walkInUserId?: string) {
+  return state.registeredUsers.some((user) => user.id !== state.currentUser.id && user.id !== walkInUserId &&
     normalizeProfileContact(field, user[field]) === value);
+}
+
+function claimableWalkInUser(state: MockAppState, field: ProfileContactField, value: string) {
+  const user = state.currentUser;
+  if (field !== 'phone' || user.phone || user.accountRole !== 'CUSTOMER' || user.isSuperAdmin) return undefined;
+  return state.registeredUsers.find((candidate) => !candidate.isRegistered && candidate.accountRole === 'CUSTOMER' &&
+    !candidate.email && normalizeSlMobile(candidate.phone) === value &&
+    !state.staff.some((member) => member.userId === candidate.id));
 }
 
 function auditActor(state: MockAppState): AuditActor {
@@ -788,12 +808,124 @@ function serviceHasActiveBookings(state: MockAppState, service: MasterService, b
     (booking.serviceIds?.length ? booking.serviceIds.includes(service.id) : booking.serviceNames.includes(service.name)));
 }
 
+function resolveSignupAccount(users: RegisteredUser[], phone: string, email: string, role: SignupAccountRole, demoProvider: boolean): {
+  user?: RegisteredUser | null;
+  errorKey?: TranslationKey;
+} {
+  const byPhone = findUserByIdentifier(users, phone, true);
+  const byEmail = email ? findUserByIdentifier(users, email, true) : null;
+  if (byEmail && byEmail.id !== byPhone?.id &&
+    (byPhone || (byEmail.phone && normalizeSlMobile(byEmail.phone) !== phone))) {
+    return { errorKey: 'ui.auth.emailInUse' };
+  }
+  const user = byPhone ?? byEmail;
+  if (user?.isSuperAdmin || (user?.isRegistered && (demoProvider || user.accountRole === 'OWNER' || role === 'CUSTOMER' || !byPhone))) {
+    return { errorKey: 'ui.auth.contactInUse' };
+  }
+  if (user?.accountRole === 'OWNER' && role !== 'OWNER') return { errorKey: 'ui.auth.useOwnerSignup' };
+  return { user };
+}
+
+function accountWorkspace(state: MockAppState, user: RegisteredUser) {
+  const member = state.staff.find((item) => item.userId === user.id && item.inviteStatus === 'ACCEPTED');
+  const role: AppRole = user.isSuperAdmin ? 'superAdmin'
+    : user.accountRole === 'OWNER' ? 'owner'
+    : member ? staffWorkspaceRoles[member.role] : 'customer';
+  const ownerBranch = state.branches.find((branch) => !branch.archived && branch.ownerId === user.id);
+  return {
+    currentUser: user,
+    authStage: 'signedIn' as const,
+    pendingAuthDraft: null,
+    pendingDemoProvider: null,
+    role,
+    loggedInBarberId: member?.role === 'BARBER' ? member.id : '',
+    managerBranchId: null,
+    ownerDeskBranchId: ownerBranch?.id ?? '',
+    customerTab: 'explore' as const,
+    ownerTab: 'dashboard' as const,
+    bookingOverlayOpen: false,
+    portfolioOverlayOpen: false,
+    ownerBranchDetailId: null,
+    userLocation: {
+      lat: user.lat ?? DEFAULT_SRI_LANKA_LOCATION.lat,
+      lng: user.lng ?? DEFAULT_SRI_LANKA_LOCATION.lng,
+      label: user.locationLabel ?? DEFAULT_SRI_LANKA_LOCATION.label,
+      isLive: false,
+    },
+  };
+}
+
+type ReadAppState = () => MockAppState;
+type UpdateAppState = (state: Partial<MockAppState>) => void;
+
+async function matchesDemoPassword(user: RegisteredUser, password: string) {
+  if (!password || password.length > DEMO_PASSWORD_MAX_LENGTH) return false;
+  const verified = await verifyDemoPassword(user.id, password);
+  return verified ?? (INITIAL_USERS.some((account) => account.id === user.id) && password === DEMO_ACCOUNT_PASSWORD);
+}
+
+async function openDemoSession(get: ReadAppState, set: UpdateAppState, user: RegisteredUser, rememberMe: boolean,
+  attempt: number, update: Partial<MockAppState> = {}): Promise<AuthResult> {
+  if (attempt !== authAttempt) return { ok: false, errorKey: 'ui.auth.sessionUnavailable' };
+  const demoSession = issueDemoSession(user.id, rememberMe);
+  await saveRememberedDemoSession(demoSession);
+  if (attempt !== authAttempt) return { ok: false, errorKey: 'ui.auth.sessionUnavailable' };
+  get().triggerSkeleton(320);
+  set({ ...update, ...accountWorkspace({ ...get(), ...update }, user), demoSession });
+  return { ok: true };
+}
+
+async function completeDemoSignup(get: ReadAppState, set: UpdateAppState, draft: PendingAuthDraft, attempt: number): Promise<AuthResult> {
+  const state = get();
+  const provider = state.pendingDemoProvider;
+  const account = resolveSignupAccount(state.registeredUsers, draft.phone, draft.email, draft.accountRole, Boolean(provider));
+  if (account.errorKey) return { ok: false, errorKey: account.errorKey };
+
+  const existing = account.user;
+  const ownerSignup = draft.accountRole === 'OWNER' && (existing?.accountRole !== 'OWNER' || !state.branches.some((branch) => branch.ownerId === existing.id));
+  const salonName = draft.salonName?.trim() ?? '';
+  const locations = ownerSignup ? validateSalonLocations(salonName, draft.salonLocations ?? []) : null;
+  if (ownerSignup && (!salonName || !locations)) return { ok: false, errorKey: 'ui.salon.completeLocations' };
+  const user: RegisteredUser = {
+    ...existing,
+    id: existing?.id ?? createDemoUserId(),
+    name: draft.name,
+    username: existing?.username ?? '',
+    email: draft.email || existing?.email || '',
+    phone: draft.phone,
+    accountRole: draft.accountRole,
+    isRegistered: true,
+    salonName: draft.salonName ?? existing?.salonName,
+    lat: draft.location?.lat ?? existing?.lat,
+    lng: draft.location?.lng ?? existing?.lng,
+    locationLabel: draft.location?.label ?? existing?.locationLabel,
+  };
+  if (provider) user.demoProviders = { ...user.demoProviders, [provider.provider]: provider.identity.id };
+  const registeredUsers = existing
+    ? state.registeredUsers.map((item) => item.id === existing.id ? user : item)
+    : [...state.registeredUsers, user];
+  const newBranches = locations ? createSalonLocations(user.id, salonName, locations, 'PENDING') : [];
+  const staff = state.staff.map((member) => {
+    const phoneMatch = Boolean(draft.phone) && normalizeSlMobile(member.phone) === draft.phone;
+    const emailMatch = Boolean(draft.email) && member.email?.toLowerCase() === draft.email;
+    return member.userId === user.id || (!member.userId && (phoneMatch || emailMatch))
+      ? { ...member, userId: user.id, name: user.name, email: user.email || member.email, phone: user.phone || member.phone }
+      : member;
+  });
+  const update = { registeredUsers, staff, branches: [...newBranches, ...state.branches] };
+  await saveDemoPassword(user.id, draft.passwordVerifier);
+  if (attempt !== authAttempt) return { ok: false, errorKey: 'ui.auth.sessionUnavailable' };
+  await saveDemoDirectory({ ...state, ...update });
+  return openDemoSession(get, set, user, provider?.rememberMe ?? false, attempt, update);
+}
 
 export const useMockAppStore = create<MockAppState>((set, get) => ({
   authStage: 'splash',
   currentUser: INITIAL_USERS[0]!,
   registeredUsers: INITIAL_USERS,
   pendingAuthDraft: null,
+  pendingDemoProvider: null,
+  demoSession: null,
   profileContactChallenge: null,
   userLocation: {
     lat: INITIAL_USERS[0]!.lat ?? DEFAULT_SRI_LANKA_LOCATION.lat,
@@ -808,12 +940,8 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
   custAudience: 'ALL',
   custSearch: '',
   custBookingTab: 'UPCOMING',
-  showFavoritesScreen: false,
 
   ownerTab: 'dashboard',
-  ownerCatalogSub: 'CATALOG',
-  ownerDashBranchId: 'ALL',
-  ownerDashDateKey: 'TODAY',
   ownerDeskBranchId: 'br-1',
 
   managerBranchId: null,
@@ -1060,7 +1188,6 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       customerName: 'Kavindu Silva',
       dateKey: 'TODAY',
       isoDate: getLocalTodayIso(),
-      dateLabel: 'Today',
       timeSlot: '3:30 PM',
       serviceNames: ['Skin Fade & Precision Cut', 'Royal Hot Towel Beard Sculpt'],
       amount: 2350,
@@ -1077,7 +1204,6 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       customerName: 'Nimal Perera',
       dateKey: 'TODAY',
       isoDate: getLocalTodayIso(),
-      dateLabel: 'Today',
       timeSlot: '4:30 PM',
       serviceNames: ['Skin Fade & Precision Cut'],
       amount: 1500,
@@ -1095,7 +1221,6 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       customerName: 'Channa Wickramasinghe',
       dateKey: 'TODAY',
       isoDate: getLocalTodayIso(),
-      dateLabel: 'Today',
       timeSlot: '5:30 PM',
       serviceNames: ['Royal Hot Towel Beard Sculpt'],
       amount: 850,
@@ -1114,7 +1239,6 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       customerName: 'Ruwan Dias',
       dateKey: 'TODAY',
       isoDate: getLocalTodayIso(),
-      dateLabel: 'Today',
       timeSlot: '5:00 PM',
       serviceNames: ['Skin Fade & Precision Cut'],
       amount: 1500,
@@ -1133,7 +1257,6 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       customerName: 'Tharaka Senanayake',
       dateKey: 'TODAY',
       isoDate: getLocalTodayIso(),
-      dateLabel: 'Today',
       timeSlot: '6:00 PM',
       serviceNames: ['Ayurvedic Head & Neck Massage'],
       amount: 1600,
@@ -1151,7 +1274,6 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       customerName: 'Roshan Mendis',
       dateKey: 'TODAY',
       isoDate: getLocalTodayIso(),
-      dateLabel: 'Today',
       timeSlot: '5:00 PM',
       serviceNames: ['Ayurvedic Head & Neck Massage'],
       amount: 1600,
@@ -1167,7 +1289,6 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       customerName: 'Dinesh Jayawardena',
       dateKey: 'TODAY',
       isoDate: getLocalTodayIso(),
-      dateLabel: 'Today',
       timeSlot: '11:30 AM',
       serviceNames: ['Skin Fade & Precision Cut'],
       amount: 1500,
@@ -1183,7 +1304,6 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       customerName: 'Charith Bandara',
       dateKey: 'TODAY',
       isoDate: getLocalTodayIso(),
-      dateLabel: 'Today',
       timeSlot: '1:00 PM',
       serviceNames: ['Executive Grooming Package (Hair + Beard + Massage)'],
       amount: 3500,
@@ -1199,8 +1319,7 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       customerId: 'usr-cust-1',
       customerName: 'Nimal Perera',
       dateKey: 'WEEK',
-      isoDate: '2026-11-19',
-      dateLabel: 'Nov 19, 2026',
+      isoDate: shiftIsoDate(getLocalTodayIso(), -4),
       timeSlot: '2:00 PM',
       serviceNames: ['Skin Fade & Precision Cut', 'Royal Hot Towel Beard Sculpt'],
       amount: 2350,
@@ -1215,8 +1334,7 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       barberId: 'st-1',
       customerName: 'Kasun Perera',
       dateKey: 'YESTERDAY',
-      isoDate: '2026-11-22',
-      dateLabel: 'Nov 22, 2026',
+      isoDate: shiftIsoDate(getLocalTodayIso(), -1),
       timeSlot: '10:30 AM',
       serviceNames: ['Executive Grooming Package (Hair + Beard + Massage)'],
       amount: 3500,
@@ -1231,8 +1349,7 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       barberId: 'st-2',
       customerName: 'Chathura Silva',
       dateKey: 'YESTERDAY',
-      isoDate: '2026-11-22',
-      dateLabel: 'Nov 22, 2026',
+      isoDate: shiftIsoDate(getLocalTodayIso(), -1),
       timeSlot: '3:00 PM',
       serviceNames: ['Skin Fade & Precision Cut', 'Ayurvedic Head & Neck Massage'],
       amount: 3100,
@@ -1247,8 +1364,7 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       barberId: 'st-4',
       customerName: 'Malith Jayasinghe',
       dateKey: 'YESTERDAY',
-      isoDate: '2026-11-22',
-      dateLabel: 'Nov 22, 2026',
+      isoDate: shiftIsoDate(getLocalTodayIso(), -1),
       timeSlot: '5:15 PM',
       serviceNames: ['Skin Fade & Precision Cut', 'Royal Hot Towel Beard Sculpt'],
       amount: 2350,
@@ -1263,8 +1379,7 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       barberId: 'st-2',
       customerName: 'Harsha Gunasekara',
       dateKey: 'WEEK',
-      isoDate: '2026-11-20',
-      dateLabel: 'Nov 20, 2026',
+      isoDate: shiftIsoDate(getLocalTodayIso(), -3),
       timeSlot: '4:15 PM',
       serviceNames: ['Skin Fade & Precision Cut'],
       amount: 1500,
@@ -1279,8 +1394,7 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       barberId: 'st-3',
       customerName: 'Dilani Rajapaksha',
       dateKey: 'WEEK',
-      isoDate: '2026-11-18',
-      dateLabel: 'Nov 18, 2026',
+      isoDate: shiftIsoDate(getLocalTodayIso(), -5),
       timeSlot: '11:00 AM',
       serviceNames: ['Ladies Layer Cut & Blow Dry'],
       amount: 2800,
@@ -1295,8 +1409,7 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       barberId: 'st-1',
       customerName: 'Supun Weerasinghe',
       dateKey: 'MONTH',
-      isoDate: '2026-11-12',
-      dateLabel: 'Nov 12, 2026',
+      isoDate: shiftIsoDate(getLocalTodayIso(), -11),
       timeSlot: '2:30 PM',
       serviceNames: ['Executive Grooming Package (Hair + Beard + Massage)'],
       amount: 3500,
@@ -1311,8 +1424,7 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       barberId: 'st-4',
       customerName: 'Asanka Lakmal',
       dateKey: 'MONTH',
-      isoDate: '2026-11-05',
-      dateLabel: 'Nov 05, 2026',
+      isoDate: shiftIsoDate(getLocalTodayIso(), -18),
       timeSlot: '6:00 PM',
       serviceNames: ['Skin Fade & Precision Cut', 'Royal Hot Towel Beard Sculpt'],
       amount: 2350,
@@ -1327,8 +1439,7 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       barberId: 'st-3',
       customerName: 'Hashini Perera',
       dateKey: 'MONTH',
-      isoDate: '2026-10-28',
-      dateLabel: 'Oct 28, 2026',
+      isoDate: shiftIsoDate(getLocalTodayIso(), -26),
       timeSlot: '1:30 PM',
       serviceNames: ['Ladies Layer Cut & Blow Dry', 'Ayurvedic Head & Neck Massage'],
       amount: 4400,
@@ -1343,14 +1454,13 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       branchId: 'br-1',
       barberId: 'st-1',
       customerName: 'Nuwan Kulasekara',
-      dateKey: '2026-11-24',
-      isoDate: '2026-11-24',
-      dateLabel: 'Tomorrow, Nov 24',
+      dateKey: shiftIsoDate(getLocalTodayIso(), -2),
+      isoDate: shiftIsoDate(getLocalTodayIso(), -2),
       timeSlot: '10:00 AM',
       serviceNames: ['Skin Fade & Precision Cut', 'Royal Hot Towel Beard Sculpt'],
       amount: 2350,
       duration: 50,
-      status: 'APPROVED',
+      status: 'NO_SHOW',
       paymentMethod: null,
       isWalkIn: false,
     },
@@ -1359,14 +1469,13 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       branchId: 'br-1',
       barberId: 'st-2',
       customerName: 'Janith Liyanage',
-      dateKey: '2026-11-24',
-      isoDate: '2026-11-24',
-      dateLabel: 'Tomorrow, Nov 24',
+      dateKey: shiftIsoDate(getLocalTodayIso(), -2),
+      isoDate: shiftIsoDate(getLocalTodayIso(), -2),
       timeSlot: '11:30 AM',
       serviceNames: ['Executive Grooming Package (Hair + Beard + Massage)'],
       amount: 3500,
       duration: 65,
-      status: 'APPROVED',
+      status: 'NO_SHOW',
       paymentMethod: null,
       isWalkIn: false,
     },
@@ -1375,14 +1484,13 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       branchId: 'br-2',
       barberId: 'st-4',
       customerName: 'Pradeep Ekanayake',
-      dateKey: '2026-11-24',
-      isoDate: '2026-11-24',
-      dateLabel: 'Tomorrow, Nov 24',
+      dateKey: shiftIsoDate(getLocalTodayIso(), -2),
+      isoDate: shiftIsoDate(getLocalTodayIso(), -2),
       timeSlot: '2:00 PM',
       serviceNames: ['Skin Fade & Precision Cut'],
       amount: 1500,
       duration: 30,
-      status: 'APPROVED',
+      status: 'NO_SHOW',
       paymentMethod: null,
       isWalkIn: false,
     },
@@ -1391,14 +1499,13 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       branchId: 'br-1',
       barberId: 'st-1',
       customerName: 'Gayan Samarasinghe',
-      dateKey: '2026-11-25',
-      isoDate: '2026-11-25',
-      dateLabel: 'Wed, Nov 25',
+      dateKey: shiftIsoDate(getLocalTodayIso(), -3),
+      isoDate: shiftIsoDate(getLocalTodayIso(), -3),
       timeSlot: '3:00 PM',
       serviceNames: ['Skin Fade & Precision Cut', 'Ayurvedic Head & Neck Massage'],
       amount: 3100,
       duration: 55,
-      status: 'APPROVED',
+      status: 'NO_SHOW',
       paymentMethod: null,
       isWalkIn: false,
     },
@@ -1407,14 +1514,13 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       branchId: 'br-3',
       barberId: 'st-3',
       customerName: 'Sachini Rathnayake',
-      dateKey: '2026-11-25',
-      isoDate: '2026-11-25',
-      dateLabel: 'Wed, Nov 25',
+      dateKey: shiftIsoDate(getLocalTodayIso(), -3),
+      isoDate: shiftIsoDate(getLocalTodayIso(), -3),
       timeSlot: '10:30 AM',
       serviceNames: ['Ladies Layer Cut & Blow Dry'],
       amount: 2800,
       duration: 45,
-      status: 'APPROVED',
+      status: 'NO_SHOW',
       paymentMethod: null,
       isWalkIn: false,
     },
@@ -1423,46 +1529,15 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       branchId: 'br-1',
       barberId: 'st-2',
       customerName: 'Lahiru Thirimanne',
-      dateKey: '2026-11-26',
-      isoDate: '2026-11-26',
-      dateLabel: 'Thu, Nov 26',
+      dateKey: shiftIsoDate(getLocalTodayIso(), -4),
+      isoDate: shiftIsoDate(getLocalTodayIso(), -4),
       timeSlot: '4:00 PM',
       serviceNames: ['Executive Grooming Package (Hair + Beard + Massage)'],
       amount: 3500,
       duration: 65,
-      status: 'APPROVED',
+      status: 'NO_SHOW',
       paymentMethod: null,
       isWalkIn: false,
-    },
-  ],
-
-  recentActivities: [
-    {
-      id: 'act-1',
-      branchId: 'br-1',
-      text: 'Completed Skin Fade (Rs. 1,500 • Cash) for Dinesh Jayawardena',
-      branch: 'Colombo 03',
-      time: '18m ago',
-      icon: 'checkmark-circle',
-      tone: 'success',
-    },
-    {
-      id: 'act-2',
-      branchId: 'br-1',
-      text: 'Walk-in added for Saman Kumara (Desk Managed) at 5:00 PM',
-      branch: 'Colombo 03',
-      time: '42m ago',
-      icon: 'person-add',
-      tone: 'primary',
-    },
-    {
-      id: 'act-3',
-      branchId: 'br-3',
-      text: 'Branch status set to Closed Today',
-      branch: 'Negombo',
-      time: '2h ago',
-      icon: 'storefront',
-      tone: 'warning',
     },
   ],
 
@@ -1489,7 +1564,6 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
     barberId: 'ANY',
     activeCatId: 'ALL',
     selectedServiceIds: [],
-    dateLabel: 'Today',
     timeSlot: '',
   },
   bookingOverlayOpen: false,
@@ -1509,306 +1583,157 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
 
   finishSplash: () => set({ authStage: 'auth' }),
 
-  startSignInWithIdentifier: (identifier) => {
-    const trimmed = identifier.trim();
-    if (!trimmed) {
-      return { ok: false, errorKey: 'ui.auth.errEnterIdentifier' };
+  signInWithPassword: async ({ identifier, password, rememberMe }) => {
+    const contact = normalizeSlMobile(identifier) || normalizeProfileContact('email', identifier);
+    if (!contact) return { ok: false, errorKey: 'ui.auth.errEnterIdentifier' };
+    if (get().authStage !== 'auth') return { ok: false, errorKey: 'ui.auth.sessionUnavailable' };
+    const user = findUserByIdentifier(get().registeredUsers, contact, true);
+    if (!user?.isRegistered) return { ok: false, errorKey: 'ui.auth.accountNotFound' };
+    const attempt = ++authAttempt;
+
+    try {
+      if (!await matchesDemoPassword(user, password)) return { ok: false, errorKey: 'ui.auth.invalidCredentials' };
+      return await openDemoSession(get, set, user, rememberMe, attempt);
+    } catch {
+      return { ok: false, errorKey: 'ui.auth.sessionUnavailable' };
     }
-    const s = get();
-    const matched = findMatchingRegisteredUser(s.registeredUsers, trimmed);
-    const kind = detectIdentifierKind(trimmed);
-
-    const draft: PendingAuthDraft = matched
-      ? {
-          mode: 'SIGNIN',
-          identifier: trimmed,
-          name: matched.name,
-          username: matched.username,
-          email: matched.email,
-          phone: matched.phone,
-          accountRole: matched.accountRole,
-          salonName: matched.salonName,
-        }
-      : {
-          mode: 'SIGNIN',
-          identifier: trimmed,
-          name:
-            kind === 'EMAIL'
-              ? (trimmed.split('@')[0] ?? 'User')
-              : kind === 'USERNAME'
-                ? trimmed.replace(/^@/, '')
-                : 'BarberQ User',
-          username:
-            kind === 'USERNAME'
-              ? trimmed.replace(/^@/, '').toLowerCase()
-              : kind === 'EMAIL'
-                ? (trimmed.split('@')[0] ?? 'user').toLowerCase()
-                : `user_${normalizeDigits(trimmed).slice(-4)}`,
-          email: kind === 'EMAIL' ? trimmed.toLowerCase() : '',
-          phone: kind === 'PHONE' ? trimmed : '',
-          accountRole: 'CUSTOMER',
-        };
-
-    set({ pendingAuthDraft: draft, authStage: 'otp' });
-    return { ok: true };
   },
 
-  startSignUp: ({
-    name,
-    phone,
-    username,
-    accountRole,
-    location,
-    salonName,
-    salonLocations = [],
-  }) => {
+  continueWithDemoProvider: async (provider, identityId, rememberMe) => {
+    const state = get();
+    const identity = demoProviderIdentities[provider]?.find((item) => item.id === identityId);
+    if (state.authStage !== 'auth' || !identity) return { ok: false, errorKey: 'ui.auth.sessionUnavailable' };
+    const attempt = ++authAttempt;
+    const linked = state.registeredUsers.find((user) => user.isRegistered && user.demoProviders?.[provider] === identity.id);
+
+    try {
+      if (linked) return await openDemoSession(get, set, linked, rememberMe, attempt);
+      const existing = findUserByIdentifier(state.registeredUsers, identity.email, false);
+      set({ pendingDemoProvider: { provider, identity, rememberMe, linkUserId: existing?.id } });
+      return { ok: true };
+    } catch {
+      return { ok: false, errorKey: 'ui.auth.sessionUnavailable' };
+    }
+  },
+
+  linkDemoProvider: async (password) => {
+    const state = get();
+    const pending = state.pendingDemoProvider;
+    const user = state.registeredUsers.find((item) => item.id === pending?.linkUserId && item.isRegistered);
+    if (state.authStage !== 'auth' || !pending || !user || user.email.toLowerCase() !== pending.identity.email ||
+      (user.demoProviders?.[pending.provider] && user.demoProviders[pending.provider] !== pending.identity.id)) {
+      return { ok: false, errorKey: 'ui.auth.sessionUnavailable' };
+    }
+    const attempt = ++authAttempt;
+
+    try {
+      if (!await matchesDemoPassword(user, password)) return { ok: false, errorKey: 'ui.auth.invalidCredentials' };
+      if (attempt !== authAttempt) return { ok: false, errorKey: 'ui.auth.sessionUnavailable' };
+      const linked = { ...user, demoProviders: { ...user.demoProviders, [pending.provider]: pending.identity.id } };
+      const registeredUsers = get().registeredUsers.map((item) => item.id === user.id ? linked : item);
+      await saveDemoDirectory({ ...get(), registeredUsers });
+      return await openDemoSession(get, set, linked, pending.rememberMe, attempt, { registeredUsers });
+    } catch {
+      return { ok: false, errorKey: 'ui.auth.sessionUnavailable' };
+    }
+  },
+
+  clearDemoProvider: () => {
+    if (get().authStage !== 'auth') return;
+    authAttempt++;
+    set({ pendingDemoProvider: null });
+  },
+
+  cancelSignupVerification: () => {
+    if (get().authStage !== 'otp') return;
+    authAttempt++;
+    set({ authStage: 'auth', pendingAuthDraft: null });
+  },
+
+  startSignUp: async ({ name, phone = '', email = '', password, confirmPassword, accountRole, location, salonName, salonLocations = [] }) => {
+    const state = get();
+    const provider = state.pendingDemoProvider;
+    if (state.authStage !== 'auth' || provider?.linkUserId) return { ok: false, errorKey: 'ui.auth.sessionUnavailable' };
     const cleanName = name.trim();
-    const cleanPhone = phone.trim();
-    const cleanUser = (username ?? '').trim().replace(/^@/, '').toLowerCase();
+    const cleanPhone = normalizeSlMobile(phone);
+    const cleanEmail = provider?.identity.email ?? normalizeProfileContact('email', email);
 
-    if (!cleanName || !cleanPhone) {
-      return { ok: false, errorKey: 'ui.auth.errFillRequired' };
+    if (!cleanName) return { ok: false, errorKey: 'ui.auth.errFillRequired' };
+    if ((accountRole === 'OWNER' || phone.trim()) && !cleanPhone) return { ok: false, errorKey: 'ui.auth.errInvalidPhone' };
+    if (email.trim() && !cleanEmail) return { ok: false, errorKey: 'ui.auth.errInvalidEmail' };
+    if (!cleanPhone && !cleanEmail) return { ok: false, errorKey: 'ui.auth.errEnterIdentifier' };
+    if (password.length < DEMO_PASSWORD_MIN_LENGTH || password.length > DEMO_PASSWORD_MAX_LENGTH || !password.trim()) {
+      return { ok: false, errorKey: 'ui.auth.passwordLength' };
     }
-    if (detectIdentifierKind(cleanPhone) !== 'PHONE' || (accountRole === 'OWNER' && !normalizeSlMobile(cleanPhone))) {
-      return { ok: false, errorKey: 'ui.auth.errInvalidPhone' };
-    }
-    if (accountRole === 'OWNER' && !salonName?.trim()) {
-      return { ok: false, errorKey: 'ui.auth.errEnterSalonName' };
-    }
-    const existing = findUserByIdentifier(get().registeredUsers, cleanPhone, true);
-    if (existing?.isSuperAdmin || existing?.accountRole === 'OWNER') {
-      return { ok: false, errorKey: 'ui.salon.useExistingAccount' };
-    }
-    const locations = accountRole === 'OWNER' ? validateSalonLocations(salonName ?? '', salonLocations) : undefined;
+    if (password !== confirmPassword) return { ok: false, errorKey: 'ui.auth.passwordMismatch' };
+    const account = resolveSignupAccount(state.registeredUsers, cleanPhone, cleanEmail, accountRole, Boolean(provider));
+    if (account.errorKey) return { ok: false, errorKey: account.errorKey };
+
+    const existingSalon = account.user?.accountRole === 'OWNER'
+      ? state.branches.find((branch) => branch.ownerId === account.user?.id) : undefined;
+    const creatingSalon = accountRole === 'OWNER' && !existingSalon;
+    if (creatingSalon && !salonName?.trim()) return { ok: false, errorKey: 'ui.auth.errEnterSalonName' };
+    const locations = creatingSalon ? validateSalonLocations(salonName ?? '', salonLocations) : undefined;
     if (locations === null) return { ok: false, errorKey: 'ui.salon.completeLocations' };
+    const resolvedLoc = existingSalon
+      ? { label: existingSalon.area, lat: existingSalon.lat, lng: existingSalon.lng }
+      : locations?.[0]?.location ?? location;
+    if (!resolvedLoc?.label.trim() || !Number.isFinite(resolvedLoc.lat) || !Number.isFinite(resolvedLoc.lng) ||
+      Math.abs(resolvedLoc.lat) > 90 || Math.abs(resolvedLoc.lng) > 180) {
+      return { ok: false, errorKey: 'ui.auth.errPickCustomerLocation' };
+    }
 
-    const resolvedLoc = locations?.[0]?.location ?? location ?? DEFAULT_SRI_LANKA_LOCATION;
-    const draft: PendingAuthDraft = {
-      mode: 'SIGNUP',
-      identifier: cleanPhone,
-      name: cleanName,
-      username: cleanUser || cleanName.toLowerCase().replace(/\s+/g, '_'),
-      email: '',
-      phone: cleanPhone,
-      accountRole,
-      salonName: salonName?.trim() || undefined,
-      location: resolvedLoc,
-      salonLocations: locations,
-    };
-
-    set({ pendingAuthDraft: draft, authStage: 'otp' });
-    return { ok: true };
+    const attempt = ++authAttempt;
+    try {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      if (attempt !== authAttempt) return { ok: false, errorKey: 'ui.auth.sessionUnavailable' };
+      const passwordVerifier = makeDemoPasswordVerifier(password);
+      const [identifier = '', nextIdentifier] = [cleanPhone, provider ? '' : cleanEmail].filter(Boolean);
+      const draft: PendingAuthDraft = {
+        identifier, nextIdentifier, name: cleanName, phone: cleanPhone, email: cleanEmail, accountRole,
+        salonName: existingSalon ? account.user?.salonName ?? existingSalon.groupName : salonName?.trim() || undefined,
+        location: resolvedLoc, salonLocations: locations, passwordVerifier,
+      };
+      if (!identifier) return await completeDemoSignup(get, set, draft, attempt);
+      set({ pendingAuthDraft: draft, authStage: 'otp' });
+      return { ok: true };
+    } catch {
+      return { ok: false, errorKey: 'ui.auth.sessionUnavailable' };
+    }
   },
 
-  verifyOtpAndEnter: (code) => {
-    const clean = code.replace(/\D/g, '');
-    if (clean.length < 4) {
+  verifyOtpAndEnter: async (code) => {
+    const state = get();
+    const draft = state.pendingAuthDraft;
+    if (code.trim() !== DEMO_PROFILE_CODE || state.authStage !== 'otp' || !draft) {
       return { ok: false, errorKey: 'ui.auth.errInvalidOtp' };
     }
-
-    const s = get();
-    const draft = s.pendingAuthDraft;
-    if (!draft) {
-      return { ok: false, errorKey: 'ui.auth.errInvalidOtp' };
+    if (draft.nextIdentifier) {
+      set({ pendingAuthDraft: { ...draft, identifier: draft.nextIdentifier, nextIdentifier: undefined } });
+      return { ok: true };
     }
 
-    const normPhone = normalizeSlMobile(draft.phone) || normalizeDigits(draft.phone);
-    const lowerEmail = (draft.email || draft.identifier).trim().toLowerCase();
-    const existingUser = findUserByIdentifier(s.registeredUsers, draft.identifier, true);
-
-    const ownerSignup = draft.mode === 'SIGNUP' && draft.accountRole === 'OWNER';
-    const salonName = draft.salonName?.trim() ?? '';
-    const locations = ownerSignup ? validateSalonLocations(salonName, draft.salonLocations ?? []) : null;
-    if (ownerSignup && (!salonName || !locations)) return { ok: false, errorKey: 'ui.salon.completeLocations' };
-    if (draft.mode === 'SIGNUP' && (existingUser?.isSuperAdmin || existingUser?.accountRole === 'OWNER')) {
-      return { ok: false, errorKey: 'ui.salon.useExistingAccount' };
+    try {
+      return await completeDemoSignup(get, set, draft, ++authAttempt);
+    } catch {
+      return { ok: false, errorKey: 'ui.auth.sessionUnavailable' };
     }
-
-    let finalUser: RegisteredUser;
-    let updatedUsers = [...s.registeredUsers];
-
-    if (existingUser) {
-      finalUser = {
-        ...existingUser,
-        name: draft.mode === 'SIGNUP' ? draft.name : existingUser.name || draft.name,
-        username:
-          draft.mode === 'SIGNUP'
-            ? draft.username
-            : existingUser.username || draft.username,
-        email: existingUser.email || draft.email,
-        phone: existingUser.phone || draft.phone,
-        accountRole:
-          draft.mode === 'SIGNUP' ? draft.accountRole : existingUser.accountRole,
-        isRegistered: true,
-        salonName: draft.salonName ?? existingUser.salonName,
-        lat: draft.location?.lat ?? existingUser.lat ?? DEFAULT_SRI_LANKA_LOCATION.lat,
-        lng: draft.location?.lng ?? existingUser.lng ?? DEFAULT_SRI_LANKA_LOCATION.lng,
-        locationLabel:
-          draft.location?.label ??
-          existingUser.locationLabel ??
-          DEFAULT_SRI_LANKA_LOCATION.label,
-      };
-      updatedUsers = updatedUsers.map((u) => (u.id === finalUser.id ? finalUser : u));
-    } else {
-      finalUser = {
-        id: normPhone ? `usr-phone-${normPhone}` : `usr-${Date.now()}`,
-        name: draft.name,
-        username: draft.username,
-        email: draft.email,
-        phone: draft.phone,
-        accountRole: draft.accountRole,
-        isRegistered: true,
-        salonName: draft.salonName,
-        lat: draft.location?.lat ?? DEFAULT_SRI_LANKA_LOCATION.lat,
-        lng: draft.location?.lng ?? DEFAULT_SRI_LANKA_LOCATION.lng,
-        locationLabel: draft.location?.label ?? DEFAULT_SRI_LANKA_LOCATION.label,
-      };
-      updatedUsers.push(finalUser);
-    }
-
-    const newBranches = locations ? createSalonLocations(finalUser.id, salonName, locations, 'PENDING') : [];
-
-    // Link any staff invite that was created for this user's phone or email before they registered!
-    const updatedStaff = s.staff.map((st) => {
-      const phoneMatch =
-        normPhone.length >= 9 && normalizeDigits(st.phone) === normPhone;
-      const emailMatch =
-        lowerEmail.includes('@') &&
-        st.email &&
-        st.email.toLowerCase() === lowerEmail;
-      const userMatch =
-        st.userId === finalUser.id ||
-        (st.username && st.username.toLowerCase() === finalUser.username.toLowerCase());
-
-      if (phoneMatch || emailMatch || userMatch) {
-        return {
-          ...st,
-          userId: finalUser.id,
-          name: finalUser.name || st.name,
-          username: finalUser.username || st.username,
-          email: finalUser.email || st.email,
-          phone: finalUser.phone || st.phone,
-        };
-      }
-      return st;
-    });
-
-    const myAcceptedStaff = updatedStaff.find(
-      (st) => st.userId === finalUser.id && st.inviteStatus === 'ACCEPTED',
-    );
-
-    let targetRole: AppRole = 'customer';
-    let loggedInBarberId = s.loggedInBarberId;
-
-    if (finalUser.isSuperAdmin) {
-      targetRole = 'superAdmin';
-    } else if (finalUser.accountRole === 'OWNER') {
-      targetRole = 'owner';
-    } else if (myAcceptedStaff) {
-      targetRole = staffWorkspaceRoles[myAcceptedStaff.role];
-      if (targetRole === 'barber') loggedInBarberId = myAcceptedStaff.id;
-    }
-
-    const nextUserLocation = {
-      lat: finalUser.lat ?? s.userLocation.lat,
-      lng: finalUser.lng ?? s.userLocation.lng,
-      label: finalUser.locationLabel ?? s.userLocation.label,
-      isLive: false,
-    };
-
-    get().triggerSkeleton(320);
-    set({
-      registeredUsers: updatedUsers,
-      branches: newBranches.length ? [...newBranches, ...s.branches] : s.branches,
-      ownerDeskBranchId: newBranches[0]?.id ?? s.ownerDeskBranchId,
-      staff: updatedStaff,
-      currentUser: finalUser,
-      userLocation: nextUserLocation,
-      pendingAuthDraft: null,
-      authStage: 'signedIn',
-      role: targetRole,
-      loggedInBarberId,
-      managerBranchId: null,
-      customerTab: 'explore',
-      ownerTab: 'dashboard',
-    });
-
-    return { ok: true };
   },
 
-  signInWithGoogle: ({ email, name }) => {
-    const s = get();
-    const lowerEmail = email.trim().toLowerCase();
-    const existing = s.registeredUsers.find(
-      (u) => u.email && u.email.toLowerCase() === lowerEmail,
-    );
-
-    let finalUser: RegisteredUser;
-    let updatedUsers = [...s.registeredUsers];
-
-    if (existing) {
-      finalUser = {
-        ...existing,
-        name: existing.name || name,
-        isRegistered: true,
-      };
-      updatedUsers = updatedUsers.map((u) => (u.id === finalUser.id ? finalUser : u));
-    } else {
-      finalUser = {
-        id: `usr-${Date.now()}`,
-        name,
-        username: (lowerEmail.split('@')[0] ?? 'user').replace(/[^a-z0-9_]/g, '_'),
-        email: lowerEmail,
-        phone: '',
-        accountRole: 'CUSTOMER',
-        isRegistered: true,
-      };
-      updatedUsers.push(finalUser);
+  renewDemoSession: () => {
+    const { authStage, demoSession } = get();
+    if (authStage !== 'signedIn' || !demoSession || demoSession.expiresAt > Date.now()) return;
+    if (!demoSession.refreshId) {
+      get().signOutToAuth();
+      return;
     }
-
-    // Link any staff invite matching this Google email
-    const updatedStaff = s.staff.map((st) => {
-      if (st.email && st.email.toLowerCase() === lowerEmail) {
-        return {
-          ...st,
-          userId: finalUser.id,
-          name: finalUser.name || st.name,
-          username: finalUser.username || st.username,
-        };
-      }
-      return st;
-    });
-
-    const myAcceptedStaff = updatedStaff.find(
-      (st) => st.userId === finalUser.id && st.inviteStatus === 'ACCEPTED',
-    );
-
-    let targetRole: AppRole = 'customer';
-    let loggedInBarberId = s.loggedInBarberId;
-    if (finalUser.isSuperAdmin) {
-      targetRole = 'superAdmin';
-    } else if (finalUser.accountRole === 'OWNER') {
-      targetRole = 'owner';
-    } else if (myAcceptedStaff) {
-      targetRole = staffWorkspaceRoles[myAcceptedStaff.role];
-      if (myAcceptedStaff.role === 'BARBER') loggedInBarberId = myAcceptedStaff.id;
-    }
-
-    get().triggerSkeleton(320);
-    set({
-      registeredUsers: updatedUsers,
-      staff: updatedStaff,
-      currentUser: finalUser,
-      authStage: 'signedIn',
-      role: targetRole,
-      loggedInBarberId,
-      managerBranchId: null,
-      customerTab: 'explore',
-      ownerTab: 'dashboard',
-    });
+    const renewed = issueDemoSession(demoSession.userId, true);
+    set({ demoSession: renewed });
+    void saveRememberedDemoSession(renewed).catch(() => {});
   },
 
   quickDemoLogin: (role) => {
+    authAttempt++;
     const s = get();
     let user = s.registeredUsers[0]!;
     let loggedInBarberId = s.loggedInBarberId;
@@ -1830,9 +1755,13 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       user = s.registeredUsers.find((u) => u.id === 'usr-cust-1') ?? user;
     }
 
+    if (s.demoSession?.refreshId) void saveRememberedDemoSession(null).catch(() => {});
     get().triggerSkeleton(300);
     set({
       currentUser: user,
+      demoSession: null,
+      pendingAuthDraft: null,
+      pendingDemoProvider: null,
       role,
       loggedInBarberId,
       managerBranchId: null,
@@ -1842,20 +1771,23 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       bookingOverlayOpen: false,
       portfolioOverlayOpen: false,
       ownerBranchDetailId: null,
-      showFavoritesScreen: false,
     });
   },
 
-  signOutToAuth: () =>
+  signOutToAuth: () => {
+    authAttempt++;
+    void saveRememberedDemoSession(null).catch(() => {});
     set({
       authStage: 'auth',
+      demoSession: null,
       pendingAuthDraft: null,
+      pendingDemoProvider: null,
       profileContactChallenge: null,
       bookingOverlayOpen: false,
       portfolioOverlayOpen: false,
       ownerBranchDetailId: null,
-      showFavoritesScreen: false,
-    }),
+    });
+  },
 
   updateCurrentUser: (patch) => {
     const state = get();
@@ -1872,7 +1804,8 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
     const state = get();
     const value = normalizeProfileContact(field, input);
     if (state.authStage !== 'signedIn' || !value || value === normalizeProfileContact(field, state.currentUser[field])) return 'invalid';
-    if (profileContactInUse(state, field, value)) return 'duplicate';
+    const walkInUser = claimableWalkInUser(state, field, value);
+    if (profileContactInUse(state, field, value, walkInUser?.id)) return 'duplicate';
     if (state.currentUser.isSuperAdmin) {
       set({ ...updateProfile(state, { [field]: value }), profileContactChallenge: null });
       return 'saved';
@@ -1894,11 +1827,16 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       return 'invalid';
     }
     const { field, value } = challenge;
-    if (profileContactInUse(state, field, value)) {
+    const walkInUser = claimableWalkInUser(state, field, value);
+    if (profileContactInUse(state, field, value, walkInUser?.id)) {
       set({ profileContactChallenge: null });
       return 'duplicate';
     }
-    set({ ...updateProfile(state, { [field]: value }), profileContactChallenge: null });
+    const updated = updateProfile(state, { [field]: value });
+    const bookings = walkInUser ? state.bookings.map((booking) => booking.isWalkIn && booking.customerId === walkInUser.id
+      ? { ...booking, customerId: updated.currentUser.id } : booking) : state.bookings;
+    const registeredUsers = walkInUser ? updated.registeredUsers.filter((user) => user.id !== walkInUser.id) : updated.registeredUsers;
+    set({ ...updated, bookings, registeredUsers, profileContactChallenge: null });
     return 'saved';
   },
 
@@ -1928,18 +1866,6 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       role: nextRole,
       loggedInBarberId: target.role === 'BARBER' ? target.id : state.loggedInBarberId,
       managerBranchId: null,
-      recentActivities: [
-        {
-          id: `act-${Date.now()}`,
-          text: `${target.name} accepted the salon invitation and joined as ${target.role.toLowerCase()}`,
-          ownerId: target.ownerId,
-          branch: 'Velvet Blade',
-          time: 'Just now',
-          icon: 'checkmark-circle',
-          tone: 'success',
-        },
-        ...state.recentActivities,
-      ],
     }));
     return true;
   },
@@ -1971,13 +1897,7 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       bookingOverlayOpen: false,
       portfolioOverlayOpen: false,
       ownerBranchDetailId: null,
-      showFavoritesScreen: false,
     });
-  },
-
-  approveSalon: (businessId) => {
-    const branch = get().branches.find((item) => item.businessId === businessId);
-    return branch ? get().reviewSalon(branch.id, 'accept') : false;
   },
 
   reviewSalon: (branchId, action) => {
@@ -2053,7 +1973,7 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
 
   switchCustomerTab: (customerTab) => {
     get().triggerSkeleton(200);
-    set({ customerTab, showFavoritesScreen: false });
+    set({ customerTab, });
   },
 
   setCustAudience: (custAudience) => {
@@ -2066,11 +1986,6 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
   setCustBookingTab: (custBookingTab) => {
     get().triggerSkeleton(180);
     set({ custBookingTab });
-  },
-
-  setShowFavoritesScreen: (showFavoritesScreen) => {
-    get().triggerSkeleton(180);
-    set({ showFavoritesScreen });
   },
 
   toggleSalonFav: (branchId) => {
@@ -2094,7 +2009,7 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
   cancelBooking: (bookingId) => {
     const state = get();
     const booking = state.bookings.find((item) => item.id === bookingId);
-    if (!booking || !canChangeCustomerBooking(state, booking)) return false;
+    if (!booking || !canChangeCustomerBooking(state, booking) || !canCustomerChangeBookingTime(booking)) return false;
     set({ bookings: state.bookings.map((item) => item.id === bookingId ? canceledBooking(item) : item) });
     return true;
   },
@@ -2102,7 +2017,7 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
   openRescheduleBookingFlow: (bookingId) => {
     const state = get();
     const booking = state.bookings.find((item) => item.id === bookingId);
-    if (!booking || booking.isWalkIn || !canChangeCustomerBooking(state, booking)) return false;
+    if (!booking || booking.isWalkIn || !canChangeCustomerBooking(state, booking) || !canCustomerChangeBookingTime(booking)) return false;
     const branch = state.branches.find((item) => item.id === booking.branchId && isPublishedBranch(item));
     if (!branch || drawerClosed(state, branch.id, getLocalTodayIso())) return false;
     const services = state.masterServices.filter((service) => branch.assignedServiceIds.includes(service.id));
@@ -2115,7 +2030,6 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
         barberId: booking.requestedBarberId || booking.barberId || 'ANY',
         activeCatId: 'ALL',
         selectedServiceIds: serviceIds,
-        dateLabel: 'Today',
         timeSlot: '',
         reschedulingBookingId: booking.id,
       },
@@ -2136,7 +2050,6 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
         barberId: preselectedBarberId,
         activeCatId: 'ALL',
         selectedServiceIds: [],
-        dateLabel: 'Today',
         timeSlot: '',
         reschedulingBookingId: null,
       },
@@ -2187,11 +2100,6 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       };
     }),
 
-  setBookingDate: (dateLabel) =>
-    set((s) => ({
-      bookingFlow: { ...s.bookingFlow, dateLabel },
-    })),
-
   setBookingTimeSlot: (timeSlot) =>
     set((s) => ({
       bookingFlow: { ...s.bookingFlow, timeSlot },
@@ -2215,7 +2123,7 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
     const reschedulingId = s.bookingFlow.reschedulingBookingId;
     const previous = reschedulingId ? s.bookings.find((booking) => booking.id === reschedulingId) : undefined;
     if ((reschedulingId && (!previous || previous.isWalkIn || previous.branchId !== br.id ||
-      !canChangeCustomerBooking(s, previous))) || !picked.length || picked.length !== ids.length) return null;
+      !canChangeCustomerBooking(s, previous) || !canCustomerChangeBookingTime(previous, now))) || !picked.length || picked.length !== ids.length) return null;
     const previousIds = previous ? bookingServiceIds(previous, picked) : [];
     const keepOriginalServices = previous && previousIds.length === ids.length && previousIds.every((id) => ids.includes(id));
     const amount = keepOriginalServices ? previous.amount : picked.reduce((sum, service) => sum + service.price, 0);
@@ -2244,7 +2152,6 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
                 hasTightGap: fit.state === 'TIGHT_GAP',
                 isoDate: todayIso,
                 dateKey: 'TODAY',
-                dateLabel: 'Today',
                 timeSlot: slot,
                 status: 'PENDING',
                 suggestedTimeSlot: undefined,
@@ -2276,7 +2183,6 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       customerName: s.currentUser.name,
       dateKey: 'TODAY',
       isoDate: todayIso,
-      dateLabel: 'Today',
       timeSlot: slot,
       serviceIds: picked.map((service) => service.id),
       serviceNames: picked.map((srv) => srv.name),
@@ -2289,18 +2195,6 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
 
     set((state) => ({
       bookings: [newBooking, ...state.bookings],
-      recentActivities: [
-        {
-          id: `act-${Date.now()}`,
-          text: `New booking request from ${newBooking.customerName} (${slot}) → ${routedTo === 'BARBER' ? (chosenBarber?.name ?? 'Barber') : 'Receptionist'}`,
-          branchId: br.id,
-          branch: br.name.replace('Velvet Blade — ', ''),
-          time: 'Just now',
-          icon: 'person-add',
-          tone: 'primary',
-        },
-        ...state.recentActivities,
-      ],
       bookingOverlayOpen: false,
       portfolioOverlayOpen: false,
       customerTab: 'bookings',
@@ -2359,8 +2253,6 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       );
     }
 
-    const bar = s.staff.find((st) => st.id === finalBarberId);
-
     set((state) => ({
       bookings: state.bookings.map((b) => {
         if (b.id === bookingId) {
@@ -2383,20 +2275,6 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
         }
         return b;
       }),
-      recentActivities: [
-        {
-          id: `act-${Date.now()}`,
-          text: shiftedCustomerName
-            ? `Approved ${target.customerName} (${target.timeSlot} • ${bar?.name ?? 'Barber'}) and shifted ${shiftedCustomerName} to ${shiftedToSlot}`
-            : `Approved ${target.customerName} (${target.timeSlot} • ${bar?.name ?? 'Barber'})`,
-          branchId: br?.id,
-          branch: br ? br.name.replace('Velvet Blade — ', '') : 'Branch',
-          time: 'Just now',
-          icon: 'checkmark-circle',
-          tone: 'success',
-        },
-        ...state.recentActivities,
-      ],
     }));
 
     return {
@@ -2434,7 +2312,6 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
     });
     if (fit.state === 'CONFLICT' || fit.overlapMinutes > 0) return false;
     set((s) => {
-      const br = s.branches.find((b) => b.id === target.branchId);
       return {
         bookings: s.bookings.map((b) =>
           b.id === bookingId
@@ -2447,20 +2324,6 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
               }
             : b,
         ),
-        recentActivities: target
-          ? [
-              {
-                id: `act-${Date.now()}`,
-                text: `Suggested ${newTimeSlot} for ${target.customerName}`,
-                branchId: br?.id,
-                branch: br ? br.name.replace('Velvet Blade — ', '') : 'Branch',
-                time: 'Just now',
-                icon: 'storefront',
-                tone: 'warning',
-              },
-              ...s.recentActivities,
-            ]
-          : s.recentActivities,
       };
     });
     return true;
@@ -2502,23 +2365,10 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
     const target = state.bookings.find((item) => item.id === bookingId);
     if (!target || !canUseBranch(state, target.branchId) || target.status !== 'PENDING' ||
       !canDeclineRequest(target, state.role, getStaffWorkspaceMember(state))) return false;
-    const branch = state.branches.find((item) => item.id === target.branchId);
     set({
       bookings: state.bookings.map((item) => item.id === bookingId ? {
         ...item, status: 'REJECTED', rejectionReason: reason?.trim() || undefined, suggestedTimeSlot: undefined,
       } : item),
-      recentActivities: [
-        {
-          id: `act-${Date.now()}`,
-          text: `Declined booking request from ${target.customerName} (${target.timeSlot})`,
-          branchId: target.branchId,
-          branch: branch ? branch.name.replace('Velvet Blade — ', '') : 'Branch',
-          time: 'Just now',
-          icon: 'storefront',
-          tone: 'warning',
-        },
-        ...state.recentActivities,
-      ],
     });
     return true;
   },
@@ -2526,21 +2376,6 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
   switchOwnerTab: (ownerTab) => {
     get().triggerSkeleton(220);
     set({ ownerTab, ownerBranchDetailId: null });
-  },
-
-  setOwnerCatalogSub: (ownerCatalogSub) => {
-    get().triggerSkeleton(180);
-    set({ ownerCatalogSub });
-  },
-
-  setOwnerDashBranch: (ownerDashBranchId) => {
-    get().triggerSkeleton(200);
-    set({ ownerDashBranchId });
-  },
-
-  setOwnerDashDate: (ownerDashDateKey) => {
-    get().triggerSkeleton(200);
-    set({ ownerDashDateKey });
   },
 
   setOwnerDeskBranch: (ownerDeskBranchId) => {
@@ -2560,13 +2395,6 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
     set((state) => state.role === 'owner' && canUseBranch(state, branchId)
       ? { branches: state.branches.map((branch) => branch.id === branchId ? { ...branch, audience } : branch) } : state),
 
-  toggleBranchOpenToday: (branchId) => {
-    const branch = get().branches.find((item) => item.id === branchId);
-    if (!branch) return false;
-    const next = !branchOpenNow(branch);
-    get().setBranchOpenStatus(branchId, next);
-    return branchOpenNow(get().branches.find((item) => item.id === branchId)!);
-  },
   setBranchOpenStatus: (branchId, open) => {
     const state = get();
     const branch = state.branches.find((item) => item.id === branchId && isOwnedBranch(item, state.currentUser.id));
@@ -2789,9 +2617,7 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       return { ok: false, errorKey: 'ui.audit.duplicateInvite' };
     }
 
-    const provisional = kind === 'PHONE' && !matchedUser
-      ? findWalkInCustomer(s.registeredUsers, normalizeSlMobile(phone))
-      : undefined;
+    const provisional = !matchedUser && kind !== 'USERNAME' ? findUserByIdentifier(s.registeredUsers, trimmed, true) : null;
     let userId = matchedUser?.id ?? provisional?.id;
     let updatedUsers = [...s.registeredUsers];
 
@@ -2848,20 +2674,6 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
     set({
       registeredUsers: updatedUsers,
       staff: [newStaff, ...s.staff],
-      recentActivities: [
-        {
-          id: `act-${Date.now()}`,
-          text: hasSmartphone
-            ? `Sent ${role.toLowerCase()} invite request to ${resolvedName} (${trimmed})`
-            : `Added desk-managed ${role.toLowerCase()} ${resolvedName}`,
-          ownerId: newStaff.ownerId,
-          branch: 'Team Pool',
-          time: 'Just now',
-          icon: 'person-add',
-          tone: 'primary',
-        },
-        ...s.recentActivities,
-      ],
     });
 
     return {
@@ -3207,18 +3019,6 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
     }
     set({
       staff: s.staff.map((st) => st.id === staffId ? { ...st, inviteStatus: 'ACCEPTED' } : st),
-      recentActivities: [
-        {
-          id: `act-${Date.now()}`,
-          text: `${target.name} accepted the team invitation`,
-          ownerId: target.ownerId,
-          branch: 'Team Pool',
-          time: 'Just now',
-          icon: 'checkmark-circle',
-          tone: 'success',
-        },
-        ...s.recentActivities,
-      ],
     });
     return true;
   },
@@ -3263,13 +3063,14 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
 
   seatBooking: (bookingId, walkInBarberId) => {
     let customerName = '';
+    const today = getLocalTodayIso();
     set((s) => {
       const booking = s.bookings.find((item) => item.id === bookingId);
-      if (!booking || !canUseBranch(s, booking.branchId) || getBookingIsoDate(booking) !== getLocalTodayIso() || booking.status !== 'APPROVED') return s;
+      if (!booking || !canUseBranch(s, booking.branchId) || getBookingIsoDate(booking) !== today || booking.status !== 'APPROVED') return s;
       const general = isWaitingGeneralWalkIn(booking);
       const barberId = general ? walkInBarberId : booking.barberId;
       if (!barberId || !canAssignStaffBooking(s.role, getStaffWorkspaceMember(s), booking.branchId, barberId)) return s;
-      if (s.bookings.some((item) => item.barberId === barberId && item.status === 'IN_CHAIR')) return s;
+      if (s.bookings.some((item) => item.barberId === barberId && isBookingInChairToday(item, today))) return s;
       if (general && !s.staff.some((member) => member.id === barberId && member.assignedBranchId === booking.branchId &&
         canTakeBookings(member) && coversBooking(member, booking, s.masterServices))) return s;
 
@@ -3365,7 +3166,6 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
       customerPhone: phone || undefined,
       dateKey: 'TODAY',
       isoDate: getLocalTodayIso(),
-      dateLabel: 'Today',
       timeSlot: 'Walk-In',
       serviceIds: pickedServices.map((service) => service.id),
       serviceNames: pickedServices.map((service) => service.name),
@@ -3381,18 +3181,6 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
     set((state) => ({
       bookings: [...state.bookings, newBooking],
       registeredUsers: customer && !matched ? [...state.registeredUsers, customer] : state.registeredUsers,
-      recentActivities: [
-        {
-          id: `act-${id}`,
-          text: `Walk-in "${newBooking.customerName}" added`,
-          branchId: branch.id,
-          branch: branch.name.replace('Velvet Blade — ', ''),
-          time: 'Just now',
-          icon: 'person-add',
-          tone: 'primary',
-        },
-        ...state.recentActivities,
-      ],
     }));
 
     return newBooking.customerName;
@@ -3440,14 +3228,16 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
     };
     if (!candidates.some((candidate) => coversBooking(candidate, updatedBooking, s.masterServices))) return false;
     if (booking.status === 'IN_CHAIR' && nextBarberId !== booking.barberId &&
-      s.bookings.some((item) => item.barberId === nextBarberId && item.status === 'IN_CHAIR')) return false;
+      s.bookings.some((item) => item.barberId === nextBarberId && isBookingInChairToday(item, today))) return false;
     if (booking.status === 'APPROVED' && booking.joinedAt === undefined && !booking.isWalkIn &&
       (nextBarberId !== booking.barberId || updatedBooking.timeSlot !== booking.timeSlot || updatedBooking.duration !== booking.duration)) {
-      const startMinutes = parseTimeSlotToMinutes(updatedBooking.timeSlot);
-      if (formatMinutesToTimeSlot(startMinutes) !== updatedBooking.timeSlot || checkBarberIntervalFit({
+      const startMinutes = readTimedSlot(updatedBooking.timeSlot);
+      if (startMinutes === undefined) return false;
+      const fit = checkBarberIntervalFit({
         startMinutes, durationMinutes: updatedBooking.duration, barberId: nextBarberId, branchId: branch.id,
-        bookings: s.bookings, ignoreBookingId: booking.id, todayIso: today, windows: getDeskBookingWindows(branch, now),
-      }).state !== 'FREE') return false;
+        bookings: s.bookings, ignoreBookingId: booking.id, todayIso: today, windows: getDeskBookingWindows(branch, now), allowShift: false,
+      });
+      if (fit.state === 'CONFLICT' || fit.overlapMinutes > 0) return false;
     }
 
     set({ bookings: s.bookings.map((item) => item.id === bookingId ? updatedBooking : item) });
@@ -3463,7 +3253,7 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
     return true;
   },
 
-  completeBookingWork: ({ bookingId, amount, paymentMethod }) => {
+  completeBookingWork: ({ bookingId, amount, paymentMethod = 'CASH', adjustmentReason }) => {
     const s = get();
     const target = s.bookings.find((b) => b.id === bookingId);
     if (!target || !canUseBranch(s, target.branchId) || isWaitingGeneralWalkIn(target) ||
@@ -3476,24 +3266,48 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
     const member = s.staff.find((item) => item.id === target.barberId);
     if (!member) return false;
     const finalAmount = roundMoney(amount);
+    const reason = adjustmentReason?.trim();
+    const changed = finalAmount !== roundMoney(target.amount);
+    if (changed && (!reason || (finalAmount === 0 && s.role !== 'owner' && s.role !== 'manager'))) return false;
+    const priceAdjustment = changed && reason ? { originalAmount: target.amount, reason, changedBy: auditActor(s) } : undefined;
     const completedAt = Date.now();
     set({
       staffWorkdays: saveWorkday(captureWorkdays(s, [member]), member, br, date),
       bookings: s.bookings.map((booking) => booking.id === bookingId
-        ? { ...booking, amount: finalAmount, status: 'COMPLETED', paymentMethod, completedAt } : booking),
-      recentActivities: [
-        {
-          id: `act-${Date.now()}`,
-          text: `Completed ${target.serviceNames[0] ?? 'Service'} (Rs. ${finalAmount.toLocaleString()} • ${paymentMethod}) for ${target.customerName}`,
-          branchId: br.id,
-          branch: br.name.replace('Velvet Blade — ', ''),
-          time: 'Just now',
-          icon: 'checkmark-circle',
-          tone: 'success',
-        },
-        ...s.recentActivities,
-      ],
+        ? { ...booking, amount: finalAmount, status: 'COMPLETED', paymentMethod, completedAt, priceAdjustment } : booking),
     });
     return true;
   },
 }));
+
+let demoDirectoryReady = false;
+let demoBootstrap: Promise<void> | undefined;
+
+export function restoreDemoAuth() {
+  demoBootstrap ??= (async () => {
+    const [directory, saved] = await Promise.all([
+      readDemoDirectory().catch(() => null),
+      readRememberedDemoSession().catch(() => null),
+    ]);
+    if (directory) useMockAppStore.setState(directory);
+    demoDirectoryReady = true;
+    if (!saved) return;
+    const state = useMockAppStore.getState();
+    const user = state.registeredUsers.find((item) => item.id === saved.userId && item.isRegistered);
+    if (!user) {
+      await saveRememberedDemoSession(null).catch(() => {});
+      return;
+    }
+    const demoSession = issueDemoSession(user.id, true);
+    await saveRememberedDemoSession(demoSession).catch(() => {});
+    useMockAppStore.setState({ ...accountWorkspace(state, user), demoSession });
+  })();
+  return demoBootstrap;
+}
+
+useMockAppStore.subscribe((state, previous) => {
+  if (demoDirectoryReady && (state.registeredUsers !== previous.registeredUsers || state.branches !== previous.branches ||
+    state.staff !== previous.staff || state.formerStaff !== previous.formerStaff || state.masterServices !== previous.masterServices)) {
+    void saveDemoDirectory(state).catch(() => {});
+  }
+});

@@ -1,102 +1,60 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useEffect, useRef } from 'react';
-import { ActivityIndicator, Animated, StyleSheet, View } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppText } from '../components/AppText';
-import { Screen } from '../components/Screen';
 import { appConfig } from '../config/app';
 import { useT } from '../i18n';
 import { useTheme } from '../theme/ThemeProvider';
-import { getShadow, radius, spacing } from '../ui/tokens';
+import { AppImage, AUTH_HERO_IMAGE } from '../ui/photos';
+import { radius, spacing } from '../ui/tokens';
+
+export function AuthBrandMark({ large = false }: { large?: boolean }) {
+  const { colors, gradients } = useTheme();
+  return (
+    <View style={[
+      styles.mark, large && styles.largeMark,
+      { backgroundColor: colors.primary, experimental_backgroundImage: gradients.brand },
+    ]}>
+      <Ionicons name="cut-outline" size={large ? 32 : 20} color={colors.onPrimary} accessible={false} />
+    </View>
+  );
+}
 
 export function SplashScreen() {
-  const { colors } = useTheme();
   const t = useT();
-  const scaleAnim = useRef(new Animated.Value(0.9)).current;
-  const opacityAnim = useRef(new Animated.Value(0)).current;
-
-  useEffect(() => {
-    Animated.parallel([
-      Animated.spring(scaleAnim, {
-        toValue: 1,
-        useNativeDriver: true,
-        speed: 16,
-        bounciness: 6,
-      }),
-      Animated.timing(opacityAnim, {
-        toValue: 1,
-        duration: 350,
-        useNativeDriver: true,
-      }),
-    ]).start();
-  }, [opacityAnim, scaleAnim]);
+  const { colors, gradients } = useTheme();
+  const insets = useSafeAreaInsets();
 
   return (
-    <Screen scroll={false}>
-      <View style={styles.center}>
-        <Animated.View
-          style={[
-            styles.brandCluster,
-            { opacity: opacityAnim, transform: [{ scale: scaleAnim }] },
-          ]}
-        >
-          <View
-            style={[
-              styles.logoBadge,
-              getShadow(colors, 'lg'),
-              { backgroundColor: colors.primary },
-            ]}
-          >
-            <Ionicons name="cut" size={38} color={colors.onPrimary} />
-          </View>
-          <View style={styles.titleBlock}>
-            <AppText variant="display" style={styles.centerText}>
-              {appConfig.name}
-            </AppText>
-            <AppText variant="bodySmall" style={[styles.centerText, { color: colors.textMuted }]}>
-              {t('splash.tagline')}
-            </AppText>
-          </View>
-        </Animated.View>
-
-        <View style={styles.loaderWrap}>
-          <ActivityIndicator size="small" color={colors.primary} />
-          <AppText variant="caption" style={{ color: colors.textMuted }}>
-            {t('app.loading')}
-          </AppText>
+    <View style={[styles.screen, { backgroundColor: colors.ink }]}>
+      <StatusBar style="light" />
+      <AppImage source={AUTH_HERO_IMAGE} scrim="strong" style={StyleSheet.absoluteFill} />
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { experimental_backgroundImage: gradients.photoScrim }]} />
+      <View style={[styles.content, { paddingTop: insets.top + spacing.xl, paddingBottom: insets.bottom + spacing.xl }]}>
+        <View style={styles.brand}>
+          <AuthBrandMark large />
+          <AppText variant="display" style={[styles.name, { color: colors.onInk }]}>{appConfig.name}</AppText>
+          <AppText variant="bodySmall" style={[styles.center, { color: colors.onInkMuted }]}>{t('ui.auth.brandDescription')}</AppText>
+        </View>
+        <View accessibilityRole="progressbar" accessibilityLabel={t('app.loading')}
+          style={[styles.loader, { backgroundColor: colors.glassStrong, borderColor: colors.highlightBorder }]}>
+          <ActivityIndicator size="small" color={colors.onInk} />
+          <AppText variant="caption" style={{ color: colors.onInk }}>{t('app.loading')}</AppText>
         </View>
       </View>
-    </Screen>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  center: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.xxl,
-  },
-  brandCluster: {
-    alignItems: 'center',
-    gap: spacing.lg,
-  },
-  logoBadge: {
-    width: 84,
-    height: 84,
-    borderRadius: radius.xxl,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  titleBlock: {
-    alignItems: 'center',
-    gap: spacing.xs,
-  },
-  centerText: {
-    textAlign: 'center',
-  },
-  loaderWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
+  screen: { flex: 1 },
+  content: { flex: 1, justifyContent: 'flex-end', alignItems: 'center', paddingHorizontal: spacing.xl, gap: spacing.xxl },
+  brand: { alignItems: 'center', gap: spacing.sm, width: '100%', maxWidth: 480, paddingVertical: spacing.xl },
+  name: { fontSize: 40, lineHeight: 48, textAlign: 'center' },
+  center: { textAlign: 'center' },
+  mark: { width: 36, height: 36, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
+  largeMark: { width: 64, height: 64, borderRadius: radius.xl, marginBottom: spacing.sm },
+  loader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.lg, paddingVertical: spacing.sm,
+    borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.full },
 });

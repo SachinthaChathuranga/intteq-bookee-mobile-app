@@ -48,7 +48,7 @@ export function parseTimeSlotToMinutes(slot: string): number {
   return readTimedSlot(slot) ?? 9 * 60;
 }
 
-function readTimedSlot(slot: string): number | undefined {
+export function readTimedSlot(slot: string): number | undefined {
   const match = slot.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
   if (!match) return undefined;
   let hours = parseInt(match[1]!, 10);
@@ -112,6 +112,7 @@ export function checkBarberIntervalFit(options: {
   ignoreBookingId?: string | null;
   todayIso?: string;
   windows?: BranchHoursWindow[];
+  allowShift?: boolean;
 }): {
   state: SlotMatchState;
   affectedBooking?: SalonBooking;
@@ -128,9 +129,14 @@ export function checkBarberIntervalFit(options: {
     ignoreBookingId,
     todayIso = getLocalTodayIso(),
     windows,
+    allowShift = true,
   } = options;
 
   const endMinutes = startMinutes + Math.max(15, durationMinutes);
+  if (!Number.isFinite(startMinutes) || !Number.isFinite(endMinutes) || startMinutes < 0 || endMinutes > 1440 ||
+    (windows && !windows.some((window) => startMinutes >= window.start && endMinutes <= window.end))) {
+    return { state: 'CONFLICT', overlapMinutes: 0, bufferMinutes: 0, shiftMinutes: 0 };
+  }
   const barberBookings = bookings
     .filter(
       (b) =>
@@ -166,13 +172,13 @@ export function checkBarberIntervalFit(options: {
     if (startMinutes < bEnd && bStart < endMinutes) {
       const overlap = Math.min(endMinutes, bEnd) - Math.max(startMinutes, bStart);
       // Small spill into the start of the next booking (<= 15m) -> TIGHT_GAP (can shift next booking slightly)
-      if (bStart <= startMinutes || endMinutes - bStart > 15 || shiftMinutes > 0) return conflict(booking, overlap);
+      if (!allowShift || bStart <= startMinutes || endMinutes - bStart > 15 || shiftMinutes > 0) return conflict(booking, overlap);
       worstState = 'TIGHT_GAP';
       affectedBooking = booking;
       overlapMinutes = overlap;
       bufferMinutes = 0;
       shiftMinutes = Math.ceil((endMinutes - bStart) / 5) * 5 + 5;
-    } else if (bStart >= endMinutes) {
+    } else if (allowShift && bStart >= endMinutes) {
       // Next booking starts right after our candidate ends
       const gap = bStart - endMinutes;
       if (gap < 10 && worstState === 'FREE') {
@@ -182,7 +188,7 @@ export function checkBarberIntervalFit(options: {
         bufferMinutes = gap;
         shiftMinutes = gap === 0 ? 10 : 5;
       }
-    } else if (startMinutes >= bEnd) {
+    } else if (allowShift && startMinutes >= bEnd) {
       // Previous booking ends just before candidate starts
       const gap = startMinutes - bEnd;
       if (gap < 5 && worstState === 'FREE') {

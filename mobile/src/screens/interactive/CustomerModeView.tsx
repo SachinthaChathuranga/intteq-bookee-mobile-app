@@ -55,10 +55,11 @@ import { SalonCardSkeleton } from '../../ui/InteractiveSkeletons';
 import { useMinuteClock } from '../../hooks/useMinuteClock';
 import { isPublishedBranch, isSameSalon } from '../../features/salon/onboarding';
 import { branchOpenNow, canRequestOnlineBooking, formatBranchHours, getBranchBookingWindows } from '../../utils/branchHours';
-import { bookingServiceIds, canTakeBookings } from '../../features/salon/staffScheduling';
+import { bookingServiceIds, canCustomerChangeBookingTime, canTakeBookings, CUSTOMER_BOOKING_CHANGE_MINUTES } from '../../features/salon/staffScheduling';
 import { useStaffHistoryName } from '../../features/salon/useStaffHistoryName';
-import { evaluateTodayCustomerSlots, getLocalTodayIso } from '../../utils/bookingSlots';
+import { evaluateTodayCustomerSlots, getLocalTodayIso, SCHEDULE_ACTIVE_STATUSES } from '../../utils/bookingSlots';
 import { formatCurrency } from '../../utils/format';
+import { formatBookingDate, getBookingIsoDate } from '../../utils/reportDates';
 import {
   fetchCurrentGpsLocation,
   formatDistanceKm,
@@ -274,15 +275,10 @@ export function CustomerModeView() {
 
   const isMyBooking = (booking: SalonBooking) => booking.customerId === currentUser.id;
 
-  // Next active booking/request banner for current customer
-  const nextBooking = bookings.find(
-    (b) =>
-      isMyBooking(b) &&
-      (b.status === 'PENDING' ||
-        b.status === 'SUGGESTED' ||
-        b.status === 'APPROVED' ||
-        b.status === 'IN_CHAIR'),
-  );
+  const today = getLocalTodayIso(now);
+  const isUpcoming = (booking: SalonBooking) =>
+    SCHEDULE_ACTIVE_STATUSES.has(booking.status) && getBookingIsoDate(booking) >= today;
+  const nextBooking = bookings.find((booking) => isMyBooking(booking) && isUpcoming(booking));
   const nextBranch = nextBooking
     ? branches.find((b) => b.id === nextBooking.branchId)
     : null;
@@ -311,20 +307,9 @@ export function CustomerModeView() {
       .sort((a, b) => a.distanceKm - b.distanceKm);
   }, [branches, custAudience, q, userLocation.lat, userLocation.lng]);
 
-  // Customer bookings list
-  const myBookings = bookings.filter(
-    (b) =>
-      isMyBooking(b) &&
-      (custBookingTab === 'UPCOMING'
-        ? b.status === 'PENDING' ||
-          b.status === 'SUGGESTED' ||
-          b.status === 'APPROVED' ||
-          b.status === 'IN_CHAIR'
-        : b.status === 'COMPLETED' ||
-          b.status === 'REJECTED' ||
-          b.status === 'CANCELLED' ||
-          b.status === 'NO_SHOW'),
-  );
+  const myBookings = bookings.filter((booking) => isMyBooking(booking) &&
+    (custBookingTab === 'UPCOMING' ? isUpcoming(booking) : !isUpcoming(booking)));
+  const bookingDateLabel = (booking: SalonBooking) => formatBookingDate(booking, t, now, language);
 
   const renderInviteRequestBanner = () => {
     if (!myPendingInvite) return null;
@@ -470,7 +455,7 @@ export function CustomerModeView() {
                       ellipsizeMode="head"
                       style={[styles.nextBannerTime, { color: colors.onInkMuted }]}
                     >
-                      {`${nextBooking.dateLabel} · ${nextBooking.timeSlot}`}
+                      {`${bookingDateLabel(nextBooking)} · ${nextBooking.timeSlot}`}
                     </AppText>
                   </View>
                 </View>
@@ -822,10 +807,7 @@ export function CustomerModeView() {
                 const suggestedBar = b.suggestedBarberId
                   ? staff.find((x) => x.id === b.suggestedBarberId)
                   : bar;
-                const canCancel =
-                  b.status === 'PENDING' ||
-                  b.status === 'SUGGESTED' ||
-                  b.status === 'APPROVED';
+                const canCancel = canCustomerChangeBookingTime(b, now);
 
                 const statusMeta: { tone: StatusTone; label: string } =
                   b.status === 'PENDING'
@@ -895,7 +877,7 @@ export function CustomerModeView() {
                       <View style={[styles.appointmentDate, { backgroundColor: colors.primaryLight }]}>
                         <Ionicons name="time-outline" size={15} color={colors.primary} />
                         <AppText variant="label" tone="primary" style={styles.shrink}>
-                          {`${b.dateLabel} • ${b.timeSlot}`}
+                          {`${bookingDateLabel(b)} • ${b.timeSlot}`}
                         </AppText>
                       </View>
                       <StatusDotLabel
@@ -1066,6 +1048,8 @@ export function CustomerModeView() {
                       <AppText variant="bodyBold">
                         {formatCurrency(b.amount)}
                       </AppText>
+                      {!canCancel && b.status === 'APPROVED' && isUpcoming(b) && !b.isWalkIn &&
+                        <AppText variant="caption" style={styles.flex}>{t('ui.booking.changeCutoff', { minutes: CUSTOMER_BOOKING_CHANGE_MINUTES })}</AppText>}
                       {canCancel && b.status !== 'SUGGESTED' ? (
                         <View style={styles.rowGapSm}>
                           {b.status === 'APPROVED' && !(b.isWalkIn && b.joinedAt !== undefined) ? (
@@ -1142,11 +1126,7 @@ export function CustomerModeView() {
               <Avatar name={currentUser.name} uri={currentUser.avatarUrl} size="lg" />
               <View style={styles.flex}>
                 <AppText variant="heading3">{currentUser.name}</AppText>
-                <AppText variant="caption">
-                  {currentUser.phone ||
-                    currentUser.email ||
-                    `@${currentUser.username}`}
-                </AppText>
+                {!!(currentUser.phone || currentUser.email) && <AppText variant="caption">{currentUser.phone || currentUser.email}</AppText>}
                 <View style={{ marginTop: 4 }}>
                   <StatusDotLabel
                     label={t('ui.cust.verifiedMember')}
@@ -1794,7 +1774,7 @@ export function CustomerModeView() {
                     variant="label"
                     style={{ color: colors.danger, fontSize: 9 }}
                   >
-                    {`${bookingToCancel.dateLabel} • ${bookingToCancel.timeSlot}`}
+                    {`${bookingDateLabel(bookingToCancel)} • ${bookingToCancel.timeSlot}`}
                   </AppText>
                 </View>
               </View>
@@ -2896,7 +2876,7 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
                 variant="bodyBold"
                 style={{ color: colors.primary, fontSize: 12 }}
               >
-                {`${bookingFlow.dateLabel} • ${bookingFlow.timeSlot}`}
+                {`${t('ui.owner.date.today')} • ${bookingFlow.timeSlot}`}
               </AppText>
             </View>
             <View
@@ -2914,7 +2894,7 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
                 {t('ui.booking.totalPayable')}
               </AppText>
               <AppText variant="heading3" style={{ color: colors.success }}>
-                {`${formatCurrency(totalAmount)} (${totalDuration}m)`}
+                {`${formatCurrency(totalAmount)} (${t('ui.booking.mins', { mins: totalDuration })})`}
               </AppText>
             </View>
           </View>

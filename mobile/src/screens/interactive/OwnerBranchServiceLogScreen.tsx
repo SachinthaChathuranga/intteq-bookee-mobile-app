@@ -10,7 +10,7 @@ import type { InteractiveStackParams } from '../../navigation/InteractiveNavigat
 import { useMockAppStore, type SalonBooking } from '../../store/mockAppStore';
 import { useTheme } from '../../theme/ThemeProvider';
 import { Card, spacing } from '../../ui';
-import { formatMinutesToTimeSlot, parseTimeSlotToMinutes } from '../../utils/bookingSlots';
+import { formatMinutesToTimeSlot, readTimedSlot } from '../../utils/bookingSlots';
 import { formatCurrency } from '../../utils/format';
 import { formatIsoDateReadable, formatIsoDateShort, getBookingIsoDate } from '../../utils/reportDates';
 import { WorkspacePage } from './OwnerBarberDetailModal';
@@ -21,9 +21,7 @@ function serviceTime(booking: SalonBooking) {
     const date = new Date(timestamp);
     return date.getHours() * 60 + date.getMinutes();
   }
-  return /^\d{1,2}:\d{2}\s*(AM|PM)$/i.test(booking.timeSlot.trim())
-    ? parseTimeSlotToMinutes(booking.timeSlot)
-    : null;
+  return readTimedSlot(booking.timeSlot) ?? null;
 }
 
 export function OwnerBranchServiceLogScreen({ route, navigation }: NativeStackScreenProps<InteractiveStackParams, 'BranchServiceLog'>) {
@@ -76,6 +74,11 @@ export function OwnerBranchServiceLogScreen({ route, navigation }: NativeStackSc
             <View style={styles.staffCell}>
               <AppText variant="bodyBold">{staffHistoryName(booking.barberId) ?? t('ui.owner.formerStaff')}</AppText>
               <AppText variant="caption" numberOfLines={2}>{booking.serviceNames.join(' · ')}</AppText>
+              {booking.priceAdjustment && <AppText variant="caption" tone="secondary">{t('ui.booking.priceAdjustmentLog', {
+                amount: formatCurrency(booking.priceAdjustment.originalAmount),
+                name: booking.priceAdjustment.changedBy.name,
+                reason: booking.priceAdjustment.reason,
+              })}</AppText>}
             </View>
             <AppText variant="bodySmall" style={styles.numberCell}>{formatCurrency(booking.amount)}</AppText>
             <AppText variant="bodySmall" style={styles.numberCell}>{formatWorkDuration(summarizeWorkDuration([booking]), t)}</AppText>
