@@ -1,40 +1,35 @@
 {
-  "name": "backend",
+  "name": "bookee-backend",
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
   "scripts": {
-    "dev": "tsx watch src/server.ts",
     "build": "tsc -p tsconfig.json",
-    "start": "node dist/server.js",
-    "typecheck": "tsc --noEmit",
-    "migrate": "node-pg-migrate -m migrations --migration-file-language sql",
-    "seed": "tsx src/db/seed.ts",
-    "test": "vitest run"
+    "start": "node --env-file-if-exists=.env dist/main.js",
+    "start:dev": "npm run build && node --env-file-if-exists=.env dist/main.js",
+    "db:migrate": "node --env-file-if-exists=.env dist/database/migrate.js",
+    "test": "npm run build && node --test tests/*.test.mjs"
   },
   "dependencies": {
-    "cors": "^2.8.6",
-    "dotenv": "^18.0.7",
-    "express": "^5.3.0",
-    "express-rate-limit": "^8.7.1",
-    "helmet": "^8.3.0",
-    "jsonwebtoken": "^9.0.3",
-    "node-pg-migrate": "^9.0.0",
+    "@nestjs/common": "^11.1.28",
+    "@nestjs/core": "^11.1.28",
+    "@nestjs/platform-express": "^11.1.28",
+    "@nestjs/swagger": "^11.4.6",
+    "class-transformer": "^0.5.1",
+    "class-validator": "^0.15.1",
+    "jose": "^6.1.0",
+    "nodemailer": "^8.0.0",
     "pg": "^8.23.1",
-    "ws": "^8.22.0",
-    "zod": "^4.6.6"
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2"
   },
   "devDependencies": {
-    "@types/cors": "^2.8.19",
-    "@types/express": "^5.0.6",
-    "@types/jsonwebtoken": "^9.0.10",
-    "@types/node": "^26.6.5",
+    "@types/node": "^22.20.7",
+    "@types/nodemailer": "^7.0.0",
     "@types/pg": "^8.23.1",
-    "@types/supertest": "^7.2.1",
-    "@types/ws": "^8.18.2",
-    "supertest": "^7.3.1",
-    "tsx": "^4.23.15",
-    "typescript": "^7.0.2",
-    "vitest": "^5.0.3"
+    "typescript": "~5.9.3"
   }
 }

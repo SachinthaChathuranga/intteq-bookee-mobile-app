@@ -1,21 +1,19 @@
 services:
-  db:
+  postgres:
     image: postgres:16-alpine
-    container_name: ${APP_SLUG:-bookee}-db
-    restart: unless-stopped
     environment:
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_DB: bookee_nest_dev
+      POSTGRES_USER: bookee
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - '127.0.0.1:5432:5432'
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - nest_postgres:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      test: ['CMD-SHELL', 'pg_isready -U bookee -d bookee_nest_dev']
       interval: 5s
-      timeout: 3s
+      timeout: 5s
       retries: 10
 
 volumes:
-  pgdata:
+  nest_postgres:

@@ -1,0 +1,8 @@
+# Cloudflare Worker secrets. Copy to .dev.vars and replace the placeholders.
+DATABASE_URL=postgresql://<user>:<password>@<host>:5432/<database>?sslmode=verify-full
+AUTH_TOKEN_SECRET=<generate-with-openssl-rand-hex-32>
+AUTH_CODE_SECRET=<generate-a-different-value-with-openssl-rand-hex-32>
+
+# Add these only for the delivery services in use.
+# SMTP_PASSWORD=
+# NOTIFY_LK_API_KEY=
