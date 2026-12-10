@@ -40,3 +40,6 @@ function resolveApiUrl(): string {
 
 // Not a secret. Automatically uses the Metro bundler's LAN IP in dev, or EXPO_PUBLIC_API_URL.
 export const API_URL = resolveApiUrl();
+const nestHost = (__DEV__ && getMetroHost()) || (Platform.OS === 'android' ? '10.0.2.2' : 'localhost');
+const emulatorHost = Platform.OS === 'android' && ['localhost', '127.0.0.1'].includes(nestHost) ? '10.0.2.2' : nestHost;
+export const BOOKEE_API_URL = (process.env.EXPO_PUBLIC_BOOKEE_API_URL || (__DEV__ ? `http://${emulatorHost}:3000/api/v1` : '')).replace(/\/$/, '');

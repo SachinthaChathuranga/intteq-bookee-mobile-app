@@ -27,8 +27,11 @@ Phase 1 only builds salon features, but the code must not assume the platform is
 
 **Problem it solves:** salons manage queues verbally, track income on paper, and can't tell customers how long they'll wait. Customers leave when they see a long queue. Owners can't see per-barber earnings. Barbers have no digital record of services or commissions.
 
-**Phase 1 surface:** one **mobile app** (Expo / React Native). Everyone uses the same app.
-Web pages (Live Salon Board for TV, SMS queue-tracking link) are **Phase 2**.
+**Phase 1 surface:** the **mobile app** (Expo / React Native) and a **customer web app**. Both use the same customer accounts and booking data. The Live Salon Board for TV and SMS queue-tracking page are **Phase 2**.
+
+**Customer web access:** guests can view preview cards for published salon branches. Guest responses include only card information and omit contact numbers and salon details. Signed-in customers and staff can browse salon details, book services, manage their own bookings, and use customer profile and favourites. A signed-in owner can also see the names of their salons as read-only profile information. Staff workspaces stay in the mobile app. Super Admin accounts cannot sign in on the web. Web sessions are scoped to customer API routes.
+
+**Web policies and account deletion:** privacy, terms and the deletion request form are publicly accessible. Visitors can submit their name and a phone number or email used to sign up, without signing in. A reason and a written explanation are both optional. The public acknowledgement does not disclose whether an account exists. Super Admin can see any submitted reason and explanation in the mobile review screen, confirms identity and handles retention and salon or staff dependencies before recording completion. A request does not change access or bookings by itself.
 
 ---
 
@@ -54,12 +57,13 @@ Web pages (Live Salon Board for TV, SMS queue-tracking link) are **Phase 2**.
 |---|---|---|
 | **Super Admin** (INTTEQ) | All accounts on the platform | Accounts list |
 | **Salon Owner** | Their own salons/branches | Income dashboard |
+| **Manager** | Assigned branches; reception and assigned cashier operations | Floor desk |
 | **Receptionist** | One branch; queue + walk-ins (no financials) | Live queue (all barbers) |
 | **Barber** | Own shift, queue, appointments, earnings | Own queue |
 | **Customer** | Own bookings, queue position, profile | Customer home |
 
 ### 3.1 Staff land on their dashboard; everyone can use the customer app
-- **Staff (super admin, owner, barber, receptionist) land on their workspace dashboard right after login** (decided 2026-11-20). If a user holds several roles, the first match in this order opens: Super Admin → Owner → Barber → Receptionist.
+- **Staff land on their workspace dashboard right after login**. If a user holds several roles, the first match in this order opens: Super Admin → Owner → Manager → Barber → Receptionist.
 - Plain customers (no staff role) land in the Customer app.
 - From any workspace, **"Customer App"** (header action) switches to the customer screens (search salons, book, join queue, etc.). Staff can book haircuts like anyone else.
 - From the Customer app, staff get back via the **dashboard button on Customer home** or **Profile → "My Workspaces"**, which lists every staff role the user holds, e.g.:
@@ -73,7 +77,7 @@ Web pages (Live Salon Board for TV, SMS queue-tracking link) are **Phase 2**.
 - One phone number can hold multiple roles (e.g. an owner who also cuts hair).
 - **Any barber can also perform receptionist actions** (add walk-in, view all queues, assign barber).
 - **One barber can be assigned to multiple branches/salons of the same owner.** If so, the barber workspace has a branch switcher.
-- No Manager or Supervisor roles.
+- Managers can operate the reception workflow and manage today's cashier and staff payments at the branches assigned to them. They can view yesterday's cashier figures and record yesterday's expenses. Owners control branch setup and team assignments.
 
 ---
 
@@ -119,7 +123,7 @@ Web pages (Live Salon Board for TV, SMS queue-tracking link) are **Phase 2**.
 - Top-earning barber (week / month).
 - Most popular services by volume and revenue.
 
-**Live floor** — moved to Phase 2 (decided 2026-11-20). The owner workspace has no live-floor tab in Phase 1; the owner dashboard shows who is on shift and today's per-barber earnings instead. (The receptionist's all-barbers live queue, §4.3, stays.)
+**Owner Floor Desk (Phase 1 mobile)** — view the live queue and booking requests across the owner's branches, switch branches, and perform the desk's booking and walk-in actions.
 
 ### 4.2 Barber
 
@@ -229,6 +233,7 @@ Web pages (Live Salon Board for TV, SMS queue-tracking link) are **Phase 2**.
 ### 4.5 Super Admin (INTTEQ)
 - Opened via Profile → My Workspaces like any other role.
 - View owners and their salons; activate / suspend accounts.
+- Review account deletion requests, record completion after handling the deletion, and reject requests that cannot be verified or fulfilled.
 - No subscription or billing in this phase.
 
 ---
@@ -345,6 +350,7 @@ Field types are indicative. All tables have `id`, `createdAt`, `updatedAt`.
 - **Review**: transactionId, barberId, customerId, rating (1–5), comment?
 - **Favourite**: customerId, type (`SALON | BARBER`), targetId
 - **DeviceToken**: userId, expoPushToken, platform
+- **AccountDeletionRequest**: userId (optional), requesterName, normalized signup contact, reason (optional), reasonDetails (optional), requestedAt, status (`PENDING | IN_REVIEW | COMPLETED | REJECTED`), reviewedBy, reviewedAt
 
 **Relationships:** Owner 1→N Salon · Salon 1→N Branch · Branch 1→N Service · Barber N↔N Branch (same owner only) · Barber 1→N Shift · Branch 1→N QueueEntry · QueueEntry 1→0..1 Transaction · Transaction 1→0..1 Review · Barber 1→N BarberPayout.
 
@@ -375,7 +381,7 @@ Field types are indicative. All tables have `id`, `createdAt`, `updatedAt`.
 - Use fonts that render Sinhala and Tamil correctly; check that long Sinhala/Tamil text doesn't break layouts (buttons, tabs).
 
 ### 9.2 Theme
-- Light and Dark themes, plus "System" (follows device setting). Default: System.
+- Light and Dark themes, plus "System" (follows device setting). Mobile defaults to System. The customer website defaults to Light.
 - All colours come from a theme tokens file (e.g. `src/theme/colors.ts` with `light` and `dark` sets) — **no hard-coded colours** in components.
 - Navigation theme, status bar and charts must follow the active theme.
 - **Brand colour: blue.** All colours live in **one palette file** so they can be adjusted later without touching components:
@@ -450,6 +456,7 @@ Design rule: each role sees only what it needs; **max 3 taps to any core feature
 
 **Super Admin workspace**
 - Owners & salons list, activate / suspend
+- Account deletion requests
 - Back to customer app
 
 ---
@@ -461,7 +468,8 @@ Design rule: each role sees only what it needs; **max 3 taps to any core feature
 
 ### Decided (2026-10-12 → 2026-12-01)
 - Shift end: no waiting customers → end freely. Waiting customers → reassign, or barber calls / requests the customer to cancel. Barber can't cancel for them.
-- (2026-11-20) Staff land on their dashboard after login (§3.1). Owner live floor moved to Phase 2.
+- (2026-11-20) Staff land on their dashboard after login (§3.1).
+- (2026-12-10) Existing mobile workflows are in Phase 1, including Owner Floor Desk and Manager workspaces. Preserve their screens and interactions when adding backend support.
 - (2026-12-01) **Today-only bookings with ≥ 1 hour lead time** + **Barber/Receptionist approval workflow** (replaces instant auto-confirm & future date booking): requests go to specific smartphone barber or receptionist/desk; staff can Accept (shifting next booking gently on tight gaps), Suggest another time, or Reject; customer cancellation syncs to salon side; bookings cannot be completed without prior approval.
 - (2026-12-01) **Signup & Salon Location:** Capture customer name, phone, and map/live GPS location; capture exact map location for salons; sort salons nearest-first with distance displayed.
 - (2026-12-01) **Fixed 3-tab service catalog:** `All / Special / Packages` (owner tags services as Standard, Special, or Package; no custom categories).
@@ -474,7 +482,6 @@ Design rule: each role sees only what it needs; **max 3 taps to any core feature
 
 ## 12. Phase 2 (do NOT build now)
 
-- **Owner: Live floor** — all barbers' queues and status at a glance for the selected branch, live (moved from Phase 1 on 2026-11-20).
 - **Web: Live Salon Board** — read-only TV/tablet page showing every barber's live status (e.g. `Kasun — Serving now (2 waiting)`).
 - **Web: Queue tracking page** — SMS link sent to verified walk-ins to follow their queue position in a browser.
 - Loyalty points (earn per Rs. spent, redeem for discounts, owner-set rates)

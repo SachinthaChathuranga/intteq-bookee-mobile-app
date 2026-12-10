@@ -1,0 +1,581 @@
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import type { PoolClient, QueryResult, QueryResultRow } from 'pg';
+import { Database } from '../../database/database.js';
+import { recordNotifications } from '../accounts/notifications.service.js';
+import { requireBranch } from './branch-access.js';
+import { requireOpenDrawer } from './cash-access.js';
+import { captureWorkday } from './payroll.service.js';
+import type { CompleteVisitInput } from './queue.inputs.js';
+import { SalonRealtime } from './realtime.service.js';
+
+const minute = 60_000;
+const slotLength = 15 * minute;
+const leadTime = 60 * minute;
+const changeCutoffMinutes = 15;
+interface Connection {
+  query<T extends QueryResultRow>(sql: string, values?: unknown[]): Promise<QueryResult<T>>;
+}
+type Status = 'PENDING' | 'SUGGESTED' | 'APPROVED' | 'CANCELLED' | 'REJECTED' | 'COMPLETED' | 'NO_SHOW';
+
+export interface BookingChoice {
+  serviceIds: string[];
+  barberId?: string;
+}
+
+interface Window {
+  opensAt: Date;
+  closesAt: Date;
+  now: Date;
+}
+
+interface Service {
+  id: string;
+  name: string;
+  priceLkr: number;
+  durationMinutes: number;
+}
+
+interface Barber {
+  id: string;
+  hasApp: boolean;
+  count: number;
+}
+
+interface Appointment {
+  id: string;
+  branchId: string;
+  barberId: string;
+  customerId: string;
+  requestTarget: 'BARBER' | 'DESK';
+  bookingMode: 'SPECIFIC' | 'ANY';
+  startAt: Date;
+  endAt: Date;
+  status: Status;
+  originalBarberId: string | null;
+}
+
+const appointmentFields = `id, branch_id AS "branchId", barber_id AS "barberId", customer_id AS "customerId",
+  start_at AS "startAt", end_at AS "endAt", booking_mode AS "bookingMode", status, request_target AS "requestTarget",
+  original_requested_barber_id AS "originalBarberId"`;
+const timingFields = `(a.start_at AT TIME ZONE br.time_zone)::date::text AS date,br.time_zone AS "timeZone",
+  a.suggested_from_start_at AS "suggestedFromStartAt",a.shifted_by_minutes AS "shiftedByMinutes",
+  CASE WHEN a.status='SUGGESTED' THEN a.start_at END AS "suggestedStartAt",
+  CASE WHEN a.status='SUGGESTED' THEN a.barber_id END AS "suggestedBarberId",
+  q.id AS "queueEntryId",q.status AS "queueStatus",COALESCE(q.no_show_flagged,false) AS "noShowFlagged",q.started_at AS "startedAt",
+  p.completed_at AS "completedAt",p.amount_lkr::float AS "amountLkr",p.original_lkr::float AS "originalLkr"`;
+const overlap = (start: number, end: number, item: Appointment) => start < +item.endAt && end > +item.startAt;
+
+function fit(window: Window, branchId: string, start: number, end: number, intervals: Appointment[]) {
+  if (!Number.isFinite(start) || start < +window.opensAt || end > +window.closesAt) return null;
+  const conflicts = intervals.filter((item) => overlap(start, end, item));
+  if (conflicts.length === 0) return { shift: null };
+  const [next] = conflicts;
+  if (conflicts.length !== 1 || next.branchId !== branchId || +next.startAt <= start ||
+      end - +next.startAt > slotLength || !['PENDING', 'APPROVED'].includes(next.status)) return null;
+  const shiftedEnd = end + (+next.endAt - +next.startAt);
+  if (shiftedEnd > +window.closesAt || intervals.some((item) => item.id !== next.id && overlap(end, shiftedEnd, item))) return null;
+  return { shift: { id: next.id, startAt: new Date(end), endAt: new Date(shiftedEnd) } };
+}
+
+@Injectable()
+export class BookingService {
+  constructor(private readonly database: Database, private readonly realtime: SalonRealtime) {}
+
+  async slots(branchId: string, choice: BookingChoice) {
+    const services = await this.readServices(this.database, branchId, choice.serviceIds);
+    const duration = Math.max(15, services.reduce((sum, service) => sum + service.durationMinutes, 0)) * minute;
+    return this.availableSlots(branchId, choice, duration);
+  }
+
+  async rescheduleSlots(userId: string, bookingId: string) {
+    const result = await this.database.query<Appointment & { now: Date }>(
+      `SELECT ${appointmentFields}, now() AS now FROM appointments WHERE id = $1 AND customer_id = $2`, [bookingId, userId],
+    );
+    const booking = result.rows[0];
+    if (!booking) throw new NotFoundException({ code: 'BOOKING_UNAVAILABLE' });
+    this.checkChangeWindow(booking, +booking.now);
+    const choice = {
+      serviceIds: await this.bookedServices(this.database, booking.id),
+      barberId: booking.bookingMode === 'SPECIFIC' ? booking.originalBarberId ?? booking.barberId : undefined,
+    };
+    return this.availableSlots(booking.branchId, choice, +booking.endAt - +booking.startAt, booking);
+  }
+
+  async staffSlots(userId: string, bookingId: string) {
+    const booking = (await this.database.query<Appointment>(
+      `SELECT ${appointmentFields} FROM appointments WHERE id=$1`, [bookingId],
+    )).rows[0];
+    if (!booking) throw new NotFoundException({ code:'BOOKING_UNAVAILABLE' });
+    if (!await this.canReview(this.database,userId,booking.branchId,booking)) throw new ForbiddenException();
+    return this.availableSlots(booking.branchId, { barberId:booking.barberId,serviceIds:await this.bookedServices(this.database,booking.id) },
+      +booking.endAt - +booking.startAt,booking,false);
+  }
+
+  async branchAvailability(actorId: string, branchId: string, input: BookingChoice) {
+    await requireBranch(this.database,actorId,branchId,['OWNER','MANAGER','RECEPTIONIST','BARBER']);
+    const services = await this.readServices(this.database,branchId,input.serviceIds);
+    return this.availableSlots(branchId,input,Math.max(15,services.reduce((sum,svc) => sum+svc.durationMinutes,0))*minute,undefined,false);
+  }
+
+  private async availableSlots(branchId: string, choice: BookingChoice, duration: number, booking?: Appointment, online = true) {
+    const window = await this.readWindow(this.database, branchId, online);
+    if (!window) return [];
+    const barbers = await this.readBarbers(this.database, window, branchId, choice);
+    if (!barbers.length) return [];
+    const intervals = await this.readIntervals(this.database, window, barbers.map((barber) => barber.id), booking?.id);
+    const first = +window.opensAt + Math.max(0, Math.ceil((+window.now + (online ? leadTime : 0) - +window.opensAt) / slotLength)) * slotLength;
+    const slots: { startAt: Date; tightGap: boolean }[] = [];
+    for (let start = first; start + duration <= +window.closesAt; start += slotLength) {
+      const best = this.pick(window, branchId, start, start + duration, barbers, intervals);
+      if (best && (!booking || start !== +booking.startAt)) slots.push({ startAt: new Date(start), tightGap: Boolean(best.fit.shift) });
+    }
+    return slots;
+  }
+
+  async create(userId: string, branchId: string, choice: BookingChoice, requestedStart: string, requestId: string) {
+    const result = await this.transaction(async (client) => {
+      await this.lockBranch(client, branchId);
+      await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [userId]);
+      const duplicate = await client.query<Appointment>(
+        `SELECT ${appointmentFields} FROM appointments WHERE customer_id = $1 AND request_id = $2`, [userId, requestId],
+      );
+      if (duplicate.rows[0]) {
+        if (duplicate.rows[0].branchId !== branchId) throw new ConflictException({ code: 'BOOKING_RETRY_CONFLICT' });
+        return { id: duplicate.rows[0].id, status: duplicate.rows[0].status };
+      }
+
+      const date = await this.branchDate(client, branchId);
+      await requireOpenDrawer(client, branchId, date);
+      const services = await this.readServices(client, branchId, choice.serviceIds);
+      const duration = Math.max(15, services.reduce((sum, service) => sum + service.durationMinutes, 0)) * minute;
+      const assignment = await this.assignment(client, branchId, choice, requestedStart, duration);
+      await this.checkCustomerTime(client, userId, assignment.startAt, assignment.endAt);
+      const result = await client.query<{ id: string; status: Status }>(
+        `INSERT INTO appointments (customer_id, branch_id, barber_id, request_id, booking_mode, request_target, start_at, end_at, tight_gap, original_requested_barber_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id, status`,
+        [userId, branchId, assignment.barber.id, requestId, choice.barberId ? 'SPECIFIC' : 'ANY', assignment.target,
+          assignment.startAt, assignment.endAt, Boolean(assignment.fit.shift), choice.barberId ?? null],
+      );
+      const booking = result.rows[0];
+      for (const service of services) {
+        await client.query(
+          `INSERT INTO appointment_services (appointment_id, service_id, service_name, price_lkr, duration_minutes)
+           VALUES ($1, $2, $3, $4, $5)`, [booking.id, service.id, service.name, service.priceLkr, service.durationMinutes],
+        );
+      }
+      await this.notifyDesk(client,branchId,booking.id,assignment.barber.id,assignment.target,'booking-request');
+      return booking;
+    });
+    this.realtime.publish({ type:'appointments.changed',branchId,customerIds:[userId] });
+    return result;
+  }
+
+  async list(userId: string) {
+    const result = await this.database.query(
+      `SELECT a.id, a.status, a.start_at AS "startAt", a.end_at AS "endAt", a.tight_gap AS "tightGap",
+         a.branch_id AS "branchId", a.barber_id AS "barberId", br.name AS "branchName", b.name AS "salonName", u.name AS "barberName",
+         a.booking_mode AS "bookingMode",a.request_target AS "requestTarget",a.original_requested_barber_id AS "requestedBarberId",
+         ${timingFields},
+         a.decision_note AS "suggestedNote", a.rejection_reason AS "rejectionReason",
+         (a.status IN ('PENDING','SUGGESTED','APPROVED') AND q.status IS DISTINCT FROM 'IN_SERVICE' AND a.start_at > now()
+          AND (a.status <> 'APPROVED' OR a.start_at >= now() + $2 * interval '1 minute')) AS "canChange",
+         COALESCE(json_agg(json_build_object('id', s.service_id, 'name', s.service_name, 'priceLkr', s.price_lkr,
+           'durationMinutes', s.duration_minutes) ORDER BY s.service_name) FILTER (WHERE s.service_id IS NOT NULL), '[]') AS services
+       FROM appointments a JOIN branches br ON br.id = a.branch_id JOIN businesses b ON b.id = br.business_id
+       JOIN users u ON u.id = a.barber_id LEFT JOIN appointment_services s ON s.appointment_id = a.id
+       LEFT JOIN salon_queue q ON q.appointment_id=a.id LEFT JOIN salon_visit_payments p ON p.appointment_id=a.id
+       WHERE a.customer_id = $1 GROUP BY a.id,br.id,b.id,u.id,q.id,p.id
+       ORDER BY a.start_at DESC, a.id LIMIT 200`, [userId, changeCutoffMinutes],
+    );
+    return result.rows;
+  }
+
+  async change(userId: string, bookingId: string, action: 'cancel' | 'reschedule' | 'accept', startAt?: string) {
+    const result = await this.transaction(async (client) => {
+      const booking = await this.lockAppointment(client, bookingId, userId);
+      const now = +(await client.query<{ now: Date }>('SELECT now() AS now')).rows[0].now;
+      this.checkChangeWindow(booking, now);
+      await requireOpenDrawer(client,booking.branchId,await this.branchDate(client,booking.branchId));
+      let updated;
+      if (action === 'cancel') {
+        await this.finishWaitingAppointment(client,booking,'CANCELLED');
+        await this.notifyDesk(client,booking.branchId,booking.id,booking.barberId,booking.requestTarget,'booking-cancelled');
+        updated = await this.setStatus(client, booking.id, 'CANCELLED');
+      } else if (action === 'accept') {
+        if (booking.status !== 'SUGGESTED') throw new ConflictException({ code: 'BOOKING_CHANGE_CLOSED' });
+        await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [booking.customerId]);
+        updated = await this.approve(client, booking);
+        await this.notifyDesk(client,booking.branchId,booking.id,booking.barberId,booking.requestTarget,'booking-approved');
+      } else {
+        const serviceIds = await this.bookedServices(client, booking.id);
+        const choice = { serviceIds, barberId: booking.bookingMode === 'SPECIFIC' ? booking.originalBarberId ?? booking.barberId : undefined };
+        const assignment = await this.assignment(client, booking.branchId, choice, startAt ?? '', +booking.endAt - +booking.startAt, booking.id);
+        await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [booking.customerId]);
+        await this.checkCustomerTime(client, userId, assignment.startAt, assignment.endAt, booking.id);
+        await this.finishWaitingAppointment(client,booking,'CANCELLED',true);
+        await client.query(
+          `UPDATE appointments SET start_at = $2, end_at = $3, status = 'PENDING', barber_id = $4,
+             request_target = $5, tight_gap = $6, decision_note=NULL,rejection_reason=NULL,
+             suggested_from_start_at=NULL,shifted_by_minutes=0,updated_at = now() WHERE id = $1`,
+          [booking.id, assignment.startAt, assignment.endAt, assignment.barber.id, assignment.target, Boolean(assignment.fit.shift)],
+        );
+        await this.notifyDesk(client,booking.branchId,booking.id,assignment.barber.id,assignment.target,'booking-request');
+        updated = { id: booking.id, status: 'PENDING' };
+      }
+      return { updated,branchId:booking.branchId };
+    });
+    this.realtime.publish({ type:'appointments.changed',branchId:result.branchId,customerIds:[userId] });
+    return result.updated;
+  }
+
+  async staffList(userId: string, branchId: string) {
+    if (!await this.canReview(this.database, userId, branchId)) throw new ForbiddenException();
+    return (await this.database.query(
+      `SELECT a.id, a.status, a.start_at AS "startAt", a.end_at AS "endAt", a.request_target AS "requestTarget",
+         a.branch_id AS "branchId",a.customer_id AS "customerId",a.barber_id AS "barberId",a.booking_mode AS "bookingMode",
+         u.name AS "customerName",u.phone AS "customerPhone",a.tight_gap AS "tightGap",
+         a.original_requested_barber_id AS "requestedBarberId", a.decision_note AS "suggestedNote", a.rejection_reason AS "rejectionReason",
+         ${timingFields},p.adjustment_reason AS "adjustmentReason",p.completed_by AS "completedById",
+         COALESCE((SELECT json_agg(json_build_object('id',s.service_id,'name',s.service_name,'priceLkr',s.price_lkr,
+           'durationMinutes',s.duration_minutes) ORDER BY s.service_name) FROM appointment_services s WHERE s.appointment_id=a.id),'[]') AS services
+       FROM appointments a JOIN users u ON u.id = a.customer_id JOIN branches br ON br.id = a.branch_id
+       LEFT JOIN salon_queue q ON q.appointment_id=a.id LEFT JOIN salon_visit_payments p ON p.appointment_id=a.id
+       WHERE a.branch_id = $1
+         AND (a.start_at AT TIME ZONE br.time_zone)::date = (now() AT TIME ZONE br.time_zone)::date
+         AND (EXISTS (SELECT 1 FROM role_assignments r WHERE r.user_id = $2 AND
+           ((r.role = 'OWNER' AND r.business_id = br.business_id) OR
+            (r.role IN ('MANAGER','RECEPTIONIST') AND r.branch_id = br.id)))
+           OR (a.barber_id = $2 AND a.request_target = 'BARBER'))
+       ORDER BY a.start_at, a.id`, [branchId, userId],
+    )).rows;
+  }
+
+  async staffUpdate(userId: string, bookingId: string, input: CompleteVisitInput & {
+    action: 'approve' | 'suggest' | 'reject' | 'complete' | 'cancel' | 'no-show'; startAt?: string; barberId?: string; note?: string;
+  }) {
+    const result = await this.transaction(async (client) => {
+      const booking = await this.lockAppointment(client, bookingId);
+      if (!await this.canReview(client, userId, booking.branchId, booking)) throw new ForbiddenException();
+      const context = { branchId:booking.branchId,customerId:booking.customerId };
+      if (input.action === 'complete' && booking.status === 'COMPLETED') return { ...context,updated:{ id:booking.id,status:'COMPLETED' } };
+      const date = await this.branchDate(client,booking.branchId,booking.startAt);
+      await requireOpenDrawer(client,booking.branchId,date);
+      if (input.action === 'complete') {
+        if (booking.status !== 'APPROVED' || date !== await this.branchDate(client,booking.branchId)) {
+          throw new ConflictException({ code:'BOOKING_CHANGE_CLOSED' });
+        }
+        const payment = await this.completeVisit(client,userId,booking,date,input);
+        return { ...context,updated:{ ...await this.setStatus(client,booking.id,'COMPLETED'),payment } };
+      }
+      if (input.action === 'cancel' || input.action === 'no-show') {
+        if (booking.status !== 'APPROVED') throw new ConflictException({ code:'BOOKING_CHANGE_CLOSED' });
+        if (input.action === 'cancel') await requireBranch(client,userId,booking.branchId,['OWNER','MANAGER','RECEPTIONIST']);
+        const status = input.action === 'cancel' ? 'CANCELLED' : 'NO_SHOW';
+        await this.finishWaitingAppointment(client,booking,status);
+        await recordNotifications(client,[booking.customerId],'booking-cancelled',status+':'+booking.id,{ bookingId,branchId:booking.branchId });
+        return { ...context,updated:await this.setStatus(client,booking.id,status) };
+      }
+      if (!['PENDING','SUGGESTED'].includes(booking.status)) throw new ConflictException({ code: 'BOOKING_CHANGE_CLOSED' });
+      const notification = { bookingId,branchId:booking.branchId };
+      if (input.action === 'reject') {
+        await client.query('UPDATE appointments SET rejection_reason=$2 WHERE id=$1',[bookingId,input.note?.trim() || null]);
+        await recordNotifications(client,[booking.customerId],'booking-rejected','reject:'+bookingId,notification);
+        return { ...context,updated:await this.setStatus(client,booking.id,'REJECTED') };
+      }
+      const barberId = input.barberId ?? booking.barberId;
+      if (barberId !== booking.barberId) await requireBranch(client,userId,booking.branchId,['OWNER','MANAGER','RECEPTIONIST']);
+      await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [booking.customerId]);
+      if (input.action === 'approve') {
+        if (barberId !== booking.barberId) await client.query('UPDATE appointments SET barber_id=$2 WHERE id=$1',[bookingId,barberId]);
+        const updated = await this.approve(client, { ...booking,barberId });
+        await recordNotifications(client,[booking.customerId],'booking-approved','approve:'+bookingId+':'+(+booking.startAt),notification);
+        return { ...context,updated };
+      }
+      const choice = { serviceIds:await this.bookedServices(client,booking.id),barberId };
+      const assignment = await this.assignment(client,booking.branchId,choice,input.startAt ?? '',+booking.endAt - +booking.startAt,booking.id,false);
+      await this.checkCustomerTime(client,booking.customerId,assignment.startAt,assignment.endAt,booking.id);
+      await client.query(
+        `UPDATE appointments SET suggested_from_start_at=COALESCE(suggested_from_start_at,start_at),
+           start_at=$2,end_at=$3,status='SUGGESTED',tight_gap=$4,barber_id=$5,decision_note=$6,shifted_by_minutes=0,updated_at=now()
+         WHERE id=$1`,
+        [booking.id,assignment.startAt,assignment.endAt,Boolean(assignment.fit.shift),barberId,input.note?.trim() || null],
+      );
+      await recordNotifications(client,[booking.customerId],'booking-suggested','suggest:'+bookingId+':'+(+assignment.startAt),notification);
+      return { ...context,updated:{ id:booking.id,status:'SUGGESTED' } };
+    });
+    this.realtime.publish({ type:'appointments.changed',branchId:result.branchId,customerIds:[result.customerId] });
+    return result.updated;
+  }
+
+  async editApproved(userId: string, bookingId: string, input: BookingChoice & { startAt?: string }) {
+    const edited = await this.transaction(async (client) => {
+      const booking = await this.lockAppointment(client,bookingId);
+      if (!await this.canReview(client,userId,booking.branchId,booking)) throw new ForbiddenException();
+      if (booking.status !== 'APPROVED') throw new ConflictException({ code:'BOOKING_CHANGE_CLOSED' });
+      const today = await this.branchDate(client,booking.branchId);
+      if (today !== await this.branchDate(client,booking.branchId,booking.startAt)) throw new ConflictException({ code:'BOOKING_CHANGE_CLOSED' });
+      await requireOpenDrawer(client,booking.branchId,today);
+      const barberId = input.barberId ?? booking.barberId;
+      if (barberId !== booking.barberId) await requireBranch(client,userId,booking.branchId,['OWNER','MANAGER','RECEPTIONIST']);
+      const services = await this.readServices(client,booking.branchId,input.serviceIds);
+      const previous = await this.bookedServices(client,bookingId);
+      const different = previous.length !== services.length || previous.some((id) => !input.serviceIds.includes(id));
+      const queued = (await client.query<{ id:string;status:string }>('SELECT id,status FROM salon_queue WHERE appointment_id=$1 FOR UPDATE',[bookingId])).rows[0];
+      if (queued && !['WAITING','CALLED','IN_SERVICE'].includes(queued.status)) throw new ConflictException({ code:'BOOKING_CHANGE_CLOSED' });
+      if (queued && input.startAt) throw new ConflictException({ code:'BOOKING_CHANGE_CLOSED' });
+      const start = input.startAt ? new Date(input.startAt) : booking.startAt;
+      const duration = different ? Math.max(15,services.reduce((sum,svc) => sum+svc.durationMinutes,0))*minute : +booking.endAt-+booking.startAt;
+      const end = new Date(+start+duration);
+      const window = await this.readWindow(client,booking.branchId);
+      if (!window || !Number.isFinite(+start) || (input.startAt && +start <= +window.now)) throw new ConflictException({ code:'SLOT_UNAVAILABLE' });
+      const eligible = await this.readBarbers(client,window,booking.branchId,{ ...input,barberId });
+      if (!eligible.length) throw new ConflictException({ code:'SLOT_UNAVAILABLE' });
+      const intervals = await this.readIntervals(client,window,[barberId],booking.id);
+      const availability = fit(window,booking.branchId,+start,+end,intervals);
+      if (!availability || (availability.shift && !queued)) throw new ConflictException({ code:'SLOT_UNAVAILABLE' });
+      await client.query('SELECT id FROM users WHERE id=$1 FOR UPDATE',[booking.customerId]);
+      await this.checkCustomerTime(client,booking.customerId,start,end,booking.id);
+      await client.query(
+        'UPDATE appointments SET barber_id=$2,start_at=$3,end_at=$4,updated_at=now() WHERE id=$1', [bookingId,barberId,start,end],
+      );
+      if (different) {
+        await client.query('DELETE FROM appointment_services WHERE appointment_id=$1',[bookingId]);
+        await client.query(`INSERT INTO appointment_services (appointment_id,service_id,service_name,price_lkr,duration_minutes)
+          SELECT $1,id,name,price_lkr,duration_minutes FROM services WHERE id=ANY($2::uuid[])`,[bookingId,input.serviceIds]);
+      }
+      if (queued) {
+        await client.query(`UPDATE salon_queue SET started_at=CASE WHEN status='IN_SERVICE' AND barber_id<>$2 THEN now() ELSE started_at END,
+          barber_id=$2 WHERE id=$1`,[queued.id,barberId]);
+        if (different) {
+          await client.query('DELETE FROM salon_queue_services WHERE entry_id=$1',[queued.id]);
+          await client.query(`INSERT INTO salon_queue_services (entry_id,service_id,name,price_lkr,duration_minutes)
+            SELECT $1,service_id,service_name,price_lkr,duration_minutes FROM appointment_services WHERE appointment_id=$2`,[queued.id,bookingId]);
+        }
+      }
+      if (barberId !== booking.barberId || +start !== +booking.startAt) await recordNotifications(client,[booking.customerId],
+        'booking-shifted','edit:'+booking.id+':'+barberId+':'+(+start),{ bookingId,branchId:booking.branchId });
+      return { id:booking.id,barberId,startAt:start,endAt:end,branchId:booking.branchId,customerId:booking.customerId };
+    });
+    this.realtime.publish({ type:'appointments.changed',branchId:edited.branchId,customerIds:[edited.customerId] });
+    return edited;
+  }
+
+  private async finishWaitingAppointment(client:PoolClient,booking:Appointment,status:'CANCELLED'|'NO_SHOW',reschedule=false) {
+    const entry = (await client.query<{ id:string; status:string }>('SELECT id,status FROM salon_queue WHERE appointment_id=$1 FOR UPDATE',[booking.id])).rows[0];
+    if (!entry) return;
+    if (entry.status === 'IN_SERVICE' || entry.status === 'COMPLETED') throw new ConflictException({ code:'BOOKING_CHANGE_CLOSED' });
+    await client.query(`UPDATE salon_queue SET status=$2,closed_at=now(),appointment_id=CASE WHEN $3 THEN NULL ELSE appointment_id END WHERE id=$1`,
+      [entry.id,status === 'NO_SHOW' ? 'NO_SHOW' : 'LEFT',reschedule]);
+  }
+
+  private async completeVisit(client:PoolClient,actorId:string,booking:Appointment,date:string,input:CompleteVisitInput) {
+    const original = (await client.query<{ total:number }>(
+      'SELECT COALESCE(sum(price_lkr),0)::float AS total FROM appointment_services WHERE appointment_id=$1',[booking.id],
+    )).rows[0].total;
+    const amount = input.amountLkr ?? original;
+    const reason = input.adjustmentReason?.trim() || null;
+    if (amount !== original && !reason) throw new BadRequestException({ code:'PRICE_ADJUSTMENT_REASON_REQUIRED' });
+    if (amount === 0 && amount !== original) await requireBranch(client,actorId,booking.branchId,['OWNER','MANAGER']);
+    const queue = (await client.query<{ id:string; status:string }>(
+      'SELECT id,status FROM salon_queue WHERE appointment_id=$1 FOR UPDATE',[booking.id],
+    )).rows[0];
+    if (queue && !['WAITING','CALLED','IN_SERVICE'].includes(queue.status)) throw new ConflictException({ code:'BOOKING_CHANGE_CLOSED' });
+    const payment = (await client.query<{ id:string; staff_id:string|null }>(
+      `INSERT INTO salon_visit_payments (queue_entry_id,appointment_id,branch_id,barber_id,customer_id,staff_id,service_date,
+        original_lkr,amount_lkr,tip_lkr,method,adjustment_reason,completed_by,commission_type,commission_value)
+       SELECT $1,$2,$3,$4,$5,s.id,$6,$7,$8,$9,$10,$11,$12,COALESCE(s.commission_type,'PERCENT'),COALESCE(s.commission_value,0)
+       FROM branches br JOIN businesses b ON b.id=br.business_id LEFT JOIN salon_staff s
+         ON s.owner_id=b.owner_id AND s.user_id=$4 AND s.archived_at IS NULL WHERE br.id=$3 RETURNING id,staff_id`,
+      [queue?.id ?? null,booking.id,booking.branchId,booking.barberId,booking.customerId,date,original,amount,input.tipLkr ?? 0,input.method ?? 'CASH',reason,actorId],
+    )).rows[0];
+    if (payment.staff_id) await captureWorkday(client,payment.staff_id,booking.branchId,date,actorId);
+    if (queue) await client.query("UPDATE salon_queue SET status='COMPLETED',closed_at=now() WHERE id=$1",[queue.id]);
+    await recordNotifications(client,[booking.customerId],'visit-completed','visit:'+payment.id,{ paymentId:payment.id,branchId:booking.branchId });
+    return { id:payment.id,amountLkr:amount };
+  }
+
+  private async branchDate(client:PoolClient,branchId:string,timestamp?:Date) {
+    return (await client.query<{ date:string }>(`SELECT to_char(COALESCE($2::timestamptz,now()) AT TIME ZONE time_zone,'YYYY-MM-DD') AS date
+      FROM branches WHERE id=$1`,[branchId,timestamp ?? null])).rows[0].date;
+  }
+
+  private async notifyDesk(client:PoolClient,branchId:string,bookingId:string,barberId:string,target:'BARBER'|'DESK',
+    kind:'booking-request'|'booking-approved'|'booking-cancelled') {
+    const recipients = target === 'BARBER' ? [barberId] : (await client.query<{ user_id:string }>(
+      `SELECT DISTINCT r.user_id FROM role_assignments r JOIN branches br ON br.business_id=r.business_id
+       WHERE br.id=$1 AND (r.role='OWNER' OR (r.branch_id=br.id AND r.role IN ('MANAGER','RECEPTIONIST')))`,[branchId],
+    )).rows.map(({ user_id }) => user_id);
+    const key = (await client.query<{ key:string }>("SELECT txid_current()::text AS key")).rows[0].key;
+    await recordNotifications(client,recipients,kind,kind+':'+bookingId+':'+key,{ bookingId,branchId });
+  }
+
+  private async approve(client: PoolClient, booking: Appointment) {
+    const window = await this.readWindow(client, booking.branchId);
+    if (!window || +booking.startAt <= +window.now) throw new ConflictException({ code: 'SLOT_UNAVAILABLE' });
+    const eligible = await this.readBarbers(client, window, booking.branchId, {
+      barberId: booking.barberId, serviceIds: await this.bookedServices(client, booking.id),
+    });
+    if (!eligible.length) throw new ConflictException({ code: 'SLOT_UNAVAILABLE' });
+    const intervals = await this.readIntervals(client, window, [booking.barberId], booking.id);
+    const result = fit(window, booking.branchId, +booking.startAt, +booking.endAt, intervals);
+    if (!result) throw new ConflictException({ code: 'SLOT_UNAVAILABLE' });
+    await this.checkCustomerTime(client, booking.customerId, booking.startAt, booking.endAt, booking.id);
+    if (result.shift) {
+      const shifted = intervals.find((appointment) => appointment.id === result.shift?.id);
+      if (!shifted) throw new ConflictException({ code: 'SLOT_UNAVAILABLE' });
+      if (shifted.customerId === booking.customerId) throw new ConflictException({ code: 'SLOT_UNAVAILABLE' });
+      await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [shifted.customerId]);
+      await this.checkCustomerTime(client, shifted.customerId, result.shift.startAt, result.shift.endAt, shifted.id);
+      await client.query(`UPDATE appointments SET start_at=$2,end_at=$3,
+        shifted_by_minutes=shifted_by_minutes+ceil(extract(epoch FROM ($2::timestamptz-start_at))/60)::int,
+        updated_at=now() WHERE id=$1`,
+        [result.shift.id, result.shift.startAt, result.shift.endAt]);
+      await recordNotifications(client,[shifted.customerId],'booking-shifted','shift:'+shifted.id+':'+(+result.shift.startAt),
+        { bookingId:shifted.id,branchId:shifted.branchId });
+    }
+    return this.setStatus(client, booking.id, 'APPROVED');
+  }
+
+  private async assignment(client: PoolClient, branchId: string, choice: BookingChoice, start: string, duration: number,
+    ignoreId?: string, enforceLead = true) {
+    const window = await this.readWindow(client, branchId, enforceLead);
+    const startAt = new Date(start);
+    const endAt = new Date(+startAt + duration);
+    if (!window || +startAt < +window.now + (enforceLead ? leadTime : 0) || (+startAt - +window.opensAt) % slotLength !== 0) {
+      throw new ConflictException({ code: 'SLOT_UNAVAILABLE' });
+    }
+    const barbers = await this.readBarbers(client, window, branchId, choice);
+    const intervals = await this.readIntervals(client, window, barbers.map((barber) => barber.id), ignoreId);
+    const best = this.pick(window, branchId, +startAt, +endAt, barbers, intervals);
+    if (!best) throw new ConflictException({ code: 'SLOT_UNAVAILABLE' });
+    return { ...best, startAt, endAt, target: choice.barberId && best.barber.hasApp ? 'BARBER' as const : 'DESK' as const };
+  }
+
+  private pick(window: Window, branchId: string, start: number, end: number, barbers: Barber[], intervals: Appointment[]) {
+    let tightMatch: { barber: Barber; fit: NonNullable<ReturnType<typeof fit>> } | null = null;
+    for (const barber of barbers) {
+      const result = fit(window, branchId, start, end, intervals.filter((item) => item.barberId === barber.id));
+      if (result) {
+        if (!result.shift) return { barber, fit: result };
+        tightMatch ??= { barber, fit: result };
+      }
+    }
+    return tightMatch;
+  }
+
+  private async readWindow(client: Connection, branchId: string, online = false) {
+    const result = await client.query<Window>(
+      `SELECT ((now() AT TIME ZONE br.time_zone)::date + h.opens_at) AT TIME ZONE br.time_zone AS "opensAt",
+         ((now() AT TIME ZONE br.time_zone)::date + h.closes_at) AT TIME ZONE br.time_zone AS "closesAt", now() AS now
+       FROM branches br JOIN businesses b ON b.id = br.business_id JOIN branch_hours h ON h.branch_id = br.id
+       WHERE br.id = $1 AND b.status = 'PUBLISHED' AND br.archived_at IS NULL
+         AND h.day_of_week = extract(dow from now() AT TIME ZONE br.time_zone)
+         AND (br.manual_open IS DISTINCT FROM false OR br.manual_status_date <> (now() AT TIME ZONE br.time_zone)::date)
+         AND (NOT $2 OR NOT br.online_bookings_paused)`, [branchId, online],
+    );
+    return result.rows[0];
+  }
+
+  private async readServices(client: Connection, branchId: string, ids: string[]) {
+    const result = await client.query<Service>(
+      `SELECT id, name, price_lkr AS "priceLkr", duration_minutes AS "durationMinutes"
+       FROM services WHERE branch_id = $1 AND id = ANY($2::uuid[]) AND is_active`, [branchId, ids],
+    );
+    if (!ids.length || result.rowCount !== ids.length) throw new BadRequestException({ code: 'SERVICE_UNAVAILABLE' });
+    return result.rows;
+  }
+
+  private async readBarbers(client: Connection, window: Window, branchId: string, choice: BookingChoice) {
+    const result = await client.query<Barber>(
+      `SELECT s.barber_id AS id, s.has_app AS "hasApp", (
+         SELECT count(*)::int FROM appointments a WHERE a.barber_id = s.barber_id
+           AND a.start_at >= $4 AND a.start_at < $5 AND a.status NOT IN ('CANCELLED','REJECTED','NO_SHOW')
+       ) AS count
+       FROM barber_booking_settings s JOIN role_assignments r
+         ON r.role = 'BARBER' AND r.branch_id = s.branch_id AND r.user_id = s.barber_id
+       WHERE s.branch_id = $1 AND s.accepts_appointments AND ($2::uuid IS NULL OR s.barber_id = $2)
+         AND NOT EXISTS (SELECT 1 FROM unnest($3::uuid[]) as wanted(id) WHERE NOT EXISTS (
+           SELECT 1 FROM barber_services m WHERE m.barber_id = s.barber_id AND m.service_id = wanted.id
+         ))
+       ORDER BY count, s.barber_id`,
+       [branchId, choice.barberId ?? null, choice.serviceIds, window.opensAt, window.closesAt],
+    );
+    return result.rows;
+  }
+
+  private async readIntervals(client: Connection, window: Window, barberIds: string[], ignoreId?: string) {
+    return (await client.query<Appointment>(
+      `SELECT ${appointmentFields} FROM appointments WHERE barber_id = ANY($1::uuid[])
+       AND status IN ('PENDING','SUGGESTED','APPROVED','COMPLETED') AND start_at < $2 AND end_at > $3
+       AND ($4::uuid IS NULL OR id <> $4)`, [barberIds, window.closesAt, window.opensAt, ignoreId ?? null],
+    )).rows;
+  }
+
+  private async checkCustomerTime(client: PoolClient, userId: string, start: Date, end: Date, ignoreId?: string) {
+    const result = await client.query(
+      `SELECT 1 FROM appointments WHERE customer_id = $1 AND start_at < $3 AND end_at > $2
+       AND status IN ('PENDING','SUGGESTED','APPROVED','COMPLETED') AND ($4::uuid IS NULL OR id <> $4) LIMIT 1`,
+      [userId, start, end, ignoreId ?? null],
+    );
+    if (result.rowCount) throw new ConflictException({ code: 'CUSTOMER_TIME_CONFLICT' });
+  }
+
+  private async lockBranch(client: PoolClient, branchId: string) {
+    const result = await client.query('SELECT id FROM branches WHERE id = $1 FOR UPDATE', [branchId]);
+    if (!result.rowCount) throw new NotFoundException({ code: 'SALON_UNAVAILABLE' });
+  }
+
+  private async lockAppointment(client: PoolClient, id: string, userId?: string) {
+    const first = await client.query<{ branch_id: string }>(
+      'SELECT branch_id FROM appointments WHERE id = $1 AND ($2::uuid IS NULL OR customer_id = $2)', [id, userId ?? null],
+    );
+    if (!first.rows[0]) throw new NotFoundException({ code: 'BOOKING_UNAVAILABLE' });
+    await this.lockBranch(client, first.rows[0].branch_id);
+    const result = await client.query<Appointment>(
+      `SELECT ${appointmentFields} FROM appointments WHERE id = $1 AND ($2::uuid IS NULL OR customer_id = $2) FOR UPDATE`,
+      [id, userId ?? null],
+    );
+    if (!result.rows[0]) throw new NotFoundException({ code: 'BOOKING_UNAVAILABLE' });
+    return result.rows[0];
+  }
+
+  private async bookedServices(client: Connection, bookingId: string) {
+    return (await client.query<{ service_id: string }>(
+      'SELECT service_id FROM appointment_services WHERE appointment_id = $1', [bookingId],
+    )).rows.map(({ service_id }) => service_id);
+  }
+
+  private checkChangeWindow(booking: Appointment, now: number) {
+    const cutoff = booking.status === 'APPROVED' ? changeCutoffMinutes * minute : 0;
+    if (!['PENDING', 'SUGGESTED', 'APPROVED'].includes(booking.status) || +booking.startAt <= now || +booking.startAt < now + cutoff) {
+      throw new ConflictException({ code: 'BOOKING_CHANGE_CLOSED' });
+    }
+  }
+
+  private async canReview(client: Connection, userId: string, branchId: string, booking?: Appointment) {
+    const barberAllowed = !booking || (booking.barberId === userId && booking.requestTarget === 'BARBER');
+    const result = await client.query(
+      `SELECT 1 FROM role_assignments r JOIN branches br ON br.id = $2 WHERE r.user_id = $1 AND (
+         (r.role = 'OWNER' AND r.business_id = br.business_id)
+         OR (r.branch_id = br.id AND (r.role IN ('MANAGER','RECEPTIONIST') OR (r.role = 'BARBER' AND $3)))
+       ) LIMIT 1`, [userId, branchId, barberAllowed],
+    );
+    return Boolean(result.rowCount);
+  }
+
+  private async setStatus(client: PoolClient, id: string, status: Status) {
+    await client.query('UPDATE appointments SET status = $2, updated_at = now(), tight_gap = false WHERE id = $1', [id, status]);
+    return { id, status };
+  }
+
+  private async transaction<T>(run: (client: PoolClient) => Promise<T>) {
+    try {
+      return await this.database.transaction(run);
+    } catch (error) {
+      if (typeof error === 'object' && error !== null && 'code' in error && ['23P01', '40P01', '23505'].includes(String(error.code))) {
+        throw new ConflictException({ code: 'SLOT_UNAVAILABLE' });
+      }
+      throw error;
+    }
+  }
+}

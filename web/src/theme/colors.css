@@ -1,0 +1,34 @@
+:root {
+  color-scheme: light;
+  --background: light-dark(#f5faff, #111c2d);
+  --surface: light-dark(#ffffff, #19263a);
+  --surface-muted: light-dark(#ebf3fc, #243750);
+  --hero-surface: light-dark(#e8f3ff, #223858);
+  --ink: light-dark(#0b2a50, #f2f7ff);
+  --text-muted: light-dark(#445f81, #b4c6e4);
+  --border: light-dark(#d5e4f4, #374d6e);
+  --primary: light-dark(#0758bc, #93c7ff);
+  --primary-hover: light-dark(#064995, #b3d8ff);
+  --primary-soft: light-dark(#e3f1ff, #284870);
+  --primary-border: light-dark(#a8cef8, #527ba8);
+  --hero-sweep: light-dark(#d7eaff, #2a4670);
+  --hero-ribbon: light-dark(#8fc7ff, #436e9e);
+  --banner-start: #0759ba;
+  --banner-end: #1674d2;
+  --banner-ink: #ffffff;
+  --footer-surface: #0d2e54;
+  --footer-ink: #f0f6ff;
+  --footer-border: #476584;
+  --on-primary: light-dark(#ffffff, #152244);
+  --focus: light-dark(#3154e4, #a2b5ff);
+  --danger: light-dark(#a7283b, #ffa3b4);
+  --danger-soft: light-dark(#fff0f1, #482b3a);
+  --success: light-dark(#176242, #8fdfb7);
+  --success-soft: light-dark(#e9f7f0, #253f36);
+  --warning: light-dark(#825315, #ffd798);
+  --warning-soft: light-dark(#fff3da, #483921);
+  --shadow: 0 13px 27px -17px light-dark(#18467750, #000000a6);
+}
+
+:root[data-theme='dark'] { color-scheme: dark; }
+:root[data-theme='system'] { color-scheme: light dark; }

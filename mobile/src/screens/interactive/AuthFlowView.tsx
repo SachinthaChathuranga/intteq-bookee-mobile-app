@@ -1,11 +1,15 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState, type ComponentRef, type Ref } from 'react';
 import { BackHandler, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppText } from '../../components/AppText';
 import { appConfig } from '../../config/app';
+import { BOOKEE_API_URL } from '../../config/api';
 import { SUPPORTED_LANGUAGES, useT, type TranslationKey } from '../../i18n';
+import type { InteractiveStackParams } from '../../navigation/InteractiveNavigator';
 import { useMockAppStore, type AppRole, type SignupAccountRole } from '../../store/mockAppStore';
 import { DEMO_ACCOUNT_PASSWORD, DEMO_PASSWORD_MAX_LENGTH, DEMO_PASSWORD_MIN_LENGTH } from '../../store/demoAuthStorage';
 import { demoProviderIdentities, type DemoProvider, type DemoProviderIdentity } from '../../store/demoIdentityProviders';
@@ -84,6 +88,7 @@ function PasswordField({ label, value, onChange, creating = false, helperText, o
 
 export function AuthFlowView() {
   const t = useT();
+  const navigation = useNavigation<NativeStackNavigationProp<InteractiveStackParams>>();
   const { colors } = useTheme();
   const { showToast } = useToast();
   const insets = useSafeAreaInsets();
@@ -335,6 +340,8 @@ export function AuthFlowView() {
                   <View style={[styles.dividerLine, { backgroundColor: colors.border }]} />
                 </View>
                 <DemoProviderButtons fill disabled={busy} onChoose={openProvider} />
+                {!!BOOKEE_API_URL && <TextButton label={t('ui.role.superAdmin')} size="sm" disabled={busy}
+                  onPress={() => navigation.navigate('AccountDeletionReview')} />}
                 <View style={styles.signInFooter}>
                   <View style={styles.signupEntry}>
                     <AppText variant="bodySmall" tone="secondary">{t('ui.auth.newHere')}</AppText>

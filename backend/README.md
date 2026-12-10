@@ -1,6 +1,6 @@
 # Bookee NestJS backend
 
-NestJS serves the authentication and branch-workspace foundation under `/api/v1`. PostgreSQL stores users, linked identities, sessions, permissions, and owner applications.
+NestJS serves the customer web and mobile contracts under `/api/v1`. PostgreSQL stores accounts, salon operations, bookings, queues, cashier records, payroll, and notifications.
 
 ## Run locally
 
@@ -20,7 +20,22 @@ Run the commands from `backend/` with Node.js 22.18 or later.
 
 Open [Swagger UI](http://127.0.0.1:3000/docs), [OpenAPI JSON](http://127.0.0.1:3000/docs-json), or [PostgreSQL readiness](http://127.0.0.1:3000/api/v1/health).
 
+If port 5432 is in use, set `POSTGRES_PORT` to a free port and set the same port in `DATABASE_URL` before starting PostgreSQL.
+
+Swagger shows the controllers in the running NestJS build. After changing the backend, run `npm run build` and restart that process to see the updated routes. Use the API host and port for `/docs`. The customer website has a separate origin. Browser tests of customer web mutations require that origin in `WEB_ORIGINS`.
+
 ## Test signup and sign-in
+
+To seed local demo accounts, set `DEMO_WEB_PASSWORD` in `backend/.env` to a password of 8–128 characters and run `npm run db:seed:web` after migrating. In Swagger, sign in at `POST /api/v1/auth/login`, then use the `accessToken` in **Authorize**. The seed preserves existing account passwords by default. To apply a new `DEMO_WEB_PASSWORD` to the existing local demo accounts, run `npm run db:seed:web -- --reset-passwords`. This revokes sessions for the demo accounts whose passwords changed.
+
+| Development role | Login | Assignment |
+| --- | --- | --- |
+| Customer | `web-customer@example.test` | Customer bookings and reviews |
+| Owner | `web-owner@example.test` | Three fictional salons |
+| Barber | `web-barber@example.test` | Assigned to the three demo branches |
+| Receptionist | `demo-receptionist@example.test` | First demo branch |
+| Manager | `demo-manager@example.test` | First and second demo branches |
+| Super Admin | `deletion-admin@example.test` | Salon decisions and deletion-request review |
 
 - For email, run Mailpit on SMTP port 1025 and open its inbox on port 8025. In Swagger, call `POST /api/v1/auth/otp/request` with `channel: email` and `purpose: signup`. Verify the delivered code and send the returned proof as `emailProof` to `POST /api/v1/auth/signup`. Customer signup also requires a name, password, and location. [Mailpit setup](https://mailpit.axllent.org/docs/install/)
 - Phone signup follows the same verification flow with `channel: phone`. Owner signup requires a `phoneProof`, the business name, and at least one branch with a map location. The business begins in `PENDING`. Use an approved sender ID for real OTP delivery. [Notify.lk send API](https://developer.notify.lk/api-endpoints/)
@@ -47,6 +62,61 @@ Set `GOOGLE_CLIENT_IDS` and `APPLE_CLIENT_IDS` to the allowed audiences for the 
 | `SWAGGER_ENABLED` | Enable the API reference where intended. The default is off in production. |
 | `SMTP_*`, `EMAIL_FROM` | Local Mailpit settings for development or company SMTP settings for delivery. |
 | `SMS_PROVIDER`, `NOTIFY_LK_*` | Set the provider to `notifylk` when the company credentials and sender ID are available. |
+| `EXPO_PUSH_ENABLED`, `EXPO_PUSH_ACCESS_TOKEN` | Enable delivery after configuring the Expo project and device credentials. Store the access token as a Worker secret when enhanced push security is enabled. |
+
+## Mobile API coverage
+
+Mobile calls use a Bearer token from `/auth/login`. The customer website retains its separate cookie session. Both use the same booking, discovery, favourites, and visit data.
+
+| Mobile workflow | API path under `/api/v1` |
+| --- | --- |
+| Sign-in, signup, OTP, OAuth exchange, session refresh, workspace assignments | `/auth/*`, `/workspaces/*` |
+| Profile preferences, verified contact changes, camera/gallery avatar | `/profile`, `/profile/contact/*`, `/profile/avatar`, `/profile/avatar/data` |
+| Find salons, branch portfolio, barber profiles, favourites | `/customer/salons/*`, `/customer/favourites/*` |
+| Customer slots, create/reschedule/cancel/accept and history | `/customer/salons/:branchId/slots`, `/customer/salons/:branchId/bookings`, `/customer/bookings/:bookingId/*`, `/appointments/mine` |
+| Staff requests, availability, approve with a barber, suggest, reject, edit, complete | `/appointments/branches/:branchId/*`, `/appointments/staff/:bookingId/*`, `PATCH /appointments/staff/:bookingId` |
+| Owner branches, hours, public contact, manual status, online booking controls, cover, gallery | `/owner/branches/*`, `/owner/businesses/:businessId/branches` |
+| Master services and branch assignments, team, manager branches, staff invites and bonus rates | `/owner/service-templates/*`, `/owner/team/*`, `/owner/bonus-tiers`, `/staff-invitations/*` |
+| Owner/manager/reception Floor Desk, barber shifts, walk-in lookup/add/edit, call next, seat, no-show, reassign and complete | `/salon/branches/:branchId/*` |
+| Customer live queue, estimated wait, switch barber, leave, and past walk-ins | `/customer/queue/*`, `/customer/queue/history` |
+| Cashier, expense attribution, closing and next-day opening, historical corrections | `/salon/branches/:branchId/finance/*` |
+| Staff memberships, work history, attendance, advances, individual or batch settlements and payout corrections | `/salon/staff/me`, `/salon/staff/:staffId/work-history`, `/salon/branches/:branchId/staff/*`, `/salon/branches/:branchId/payouts/*` |
+| Income and expenses by day or range, all or one branch, transactions, CSV and PDF | `/owner/reports`, `/owner/reports/transactions.csv`, `/owner/reports/transactions.pdf` |
+| Visit history, reviews, barber notes | `/customer/visits/*`, `/salon/customer-notes/*` |
+| Device registration, notification inbox and read state | `/notifications/*` |
+| Create, accept, hold, resume, reject and rename salons, review deletion requests | `/admin/salons/*`, `/admin/account-deletion-requests/*` |
+
+For device live updates, open `/api/v1/realtime` with the app's `Authorization: Bearer …` header. Set `branchId` in the query string for a staff branch subscription. Customers can connect without a branch ID for their personal events. Events identify the affected branch and the data to refetch. Reconnect using the latest access token after a session refresh.
+
+Uploaded images use `/api/v1/media/:id`. Connect the existing Expo picker to the JSON `imageData` endpoints or send a multipart file. These APIs store the image bytes in PostgreSQL. Report PDF fonts include Noto Sans Sinhala and Noto Sans Tamil with their licenses in `backend/fonts/`.
+
+### Screen field mapping
+
+This mapping follows the screens registered by the Expo root and interactive navigators. Paths are relative to `/api/v1`.
+
+| Screen or view | Fields displayed or submitted | API |
+| --- | --- | --- |
+| Splash and sign-in | Saved session, role and workspace assignments, phone or email, password, Remember me | `POST /auth/login`, `POST /auth/refresh`, `GET /auth/me`. Store refresh tokens on the device when Remember me is selected. |
+| Customer and owner signup | Name, verified phone or email, password, OAuth ticket, location label and coordinates. Owner signup also submits the business name and each branch's location. | `POST /auth/signup`, `/auth/otp/*`, `/auth/oauth/*`. The client validates password confirmation and collects the branch count. |
+| Customer Explore and favourites | Name, area, map coordinates, cover, audience, rating, barber and service counts, open status, saved branch and barber IDs | `GET /customer/salons`, `GET /customer/favourites`, and the favourite PUT routes. Distances are calculated using the customer's location on the device. |
+| Salon portfolio and booking sheets | Address, public phone, hours, gallery titles and URLs, other branches, barber name, specialty, photo and app status, covered services, price, duration, slot and tight-gap flag | `GET /customer/salons/:branchId`, `GET /customer/salons/:branchId/barbers/:barberId`, and the slots and booking POST routes. |
+| Customer Bookings and queue | Branch and staff names, local date and time zone, assigned and requested barber, service snapshots, suggestion and original time, shifted minutes, no-show flag, seated state, final amount, change eligibility, queue position and estimated wait | `GET /appointments/mine`, `GET /customer/queue`, `GET /customer/queue/history?from&to`, and `GET /customer/visits`. Use one row per appointment or unlinked queue entry. Accept, rebook and cancel via `/customer/bookings/:bookingId/*` and `/customer/queue/*`. |
+| Customer profile and staff settings | Name, avatar, verified contacts, language, theme, location, workspace roles, branch assignments, invitations | `GET /auth/me`, `PATCH /profile`, `/profile/avatar/*`, `/profile/contact/*`, `GET /salon/staff/me`, and `/staff-invitations/*`. |
+| Owner Dashboard and Branch Analytics | Branch identity, hours and open/booking state, date filters, completed income and counts, drawer cash, expenses, assigned and past staff, worker name and photo, pay and bonus | `GET /owner/branches`, `GET /owner/branches/:branchId`, `GET /owner/reports?from&to&branchId`, `GET /owner/team`, `GET /salon/branches/:branchId/finance/cashier?date`, and work history. Report `bookings` counts completed visits and `bookingCount` includes other eligible bookings. |
+| Owner Floor Desk and manager, receptionist, barber workspace | Branch details, hours, service coverage, queue order and source, requested or actual worker, phone for staff workflow, chair state and timestamps, and assigned roster including workers without phones or shifts | `GET /salon/branches/:branchId/live-floor`, `GET /appointments/branches/:branchId/requests`, and the branch's walk-in, shift and queue mutations. Match roster `barberId` with shifts and queue entries, and use `staffId` for payroll. |
+| Requests and live alert | Booking ID, customer contact, request target, service snapshots, current and suggested slots, barber, note, tight gap and chair status | `GET /appointments/branches/:branchId/requests`, slots and availability, booking decision and edit routes, realtime events, and `/notifications/*`. The foreground ring and popup are app behavior. |
+| Branch Summary | Opening and counted cash, completed income and count, total and itemized expenses, staff payouts, adjustments, pending visits, next-day carry and close status | `GET /salon/branches/:branchId/finance/summary?from&to`, plus the cashier mutations. Managers can read today or yesterday as a single day and close today's drawer. |
+| Branch Service Log | Visit ID and source, branch and date, scheduled/started/completed time, former staff name and status, service names, original/final amount and price-change actor and reason | `GET /owner/reports?from&to&branchId` returns these fields in `transactions`. |
+| Daily Expenses | Branch and date, category, amount, note, total, drawer amount for authorized roles, add and void availability and actor attribution | `GET` and `POST /salon/branches/:branchId/finance/expenses`, and the expense DELETE route. Owners and managers can add today or yesterday, and barbers and receptionists can add today. |
+| Staff Work History, My Earnings, and Past Work History | Dates, branch names, total and completed booking counts, unfinished bookings, duration, commission rule, base salary, bonus rate and amount, payer and corrections, paid status, cash due, and advances with deductions and remaining balances | `GET /salon/staff/:staffId/work-history?from&to&branchId` plus attendance, advance, settlement, and payout correction routes. The cards and table use the same response. Read multiple date ranges for history longer than one year. |
+| Team and Staff Details | Name, avatar, role, contact, invite status, specialty, service IDs, branches, salary rule, bonus eligibility, and archived status | `GET`, `POST`, `PATCH`, and `DELETE /owner/team/*`, and invite renewal. Historical staff can be read by ID after removal. Enable the owner's chair through the owner-barber route. |
+| Staff Branch Assignment and Services | Selected branch IDs, multiple branches for managers, master service ID, branch service ID, category, price, duration and active state | Team PATCH, `/owner/service-templates/*`, and the branch service assignment routes. Select all and clear selection operate on the service IDs in the app. |
+| Branches and Branch Details | Name, address and map pin, public phone, description, audience, days and hours, open and online-booking states, cover photo and titled gallery assets | `/owner/branches/*` and `POST /owner/businesses/:businessId/branches`. The app formats hours and handles the clock, camera and gallery pickers. |
+| Bonus Settings | Lower/upper income bounds, rate and overlap validation | `GET` and `PUT /owner/bonus-tiers`. Per-member enablement uses the team endpoint. |
+| Monthly Finances | All or one branch, dates, income, expenses, advances, wages and export format | `GET /owner/reports?from&to&branchId` returns daily per-branch values. The client totals the displayed dates and branches. Archived branches remain readable in historical reports. CSV and PDF use the transactions export routes. |
+| Super Admin Salons and Account Deletion Review | Business name, owner, branch locations, publication state and decisions. Deletion contact, selected reason, free-text explanation, identity match and decision history. | `/admin/salons/*` and `/admin/account-deletion-requests/*`. |
+
+The interactive mobile screens still use the demo store outside the existing account deletion review. The backend contract tests run against PostgreSQL, including roles and date limits. Interactive demonstration actions such as accepting an invitation as another user do not have a production API. The invite recipient can accept or decline from their own account. Google/Apple, SMS, push, and Cloudflare WebSocket forwarding still require verification with the configured providers and an app build.
 
 ## Cloudflare Containers
 

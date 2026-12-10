@@ -10,7 +10,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppText } from '../components/AppText';
 import { useT } from '../i18n';
 import { useTheme } from '../theme/ThemeProvider';
@@ -78,61 +78,63 @@ export function BottomSheet({
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={dismissBackdrop}>
-      {/* Android's native modal already resizes its window for the keyboard. */}
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={[styles.backdrop, { backgroundColor: colors.overlay }]}>
-        <Pressable style={styles.backdropDismiss} onPress={dismissBackdrop} accessible={false} />
-        <View
-          style={[
-            styles.sheet,
-            getShadow(colors, 'lg'),
-            {
-              backgroundColor: colors.surface,
-              borderColor: colors.border,
-              paddingBottom: Math.max(insets.bottom, spacing.lg),
-            },
-          ]}
-        >
-          <View style={[styles.handleWrapper, !title && styles.untitledHeader]}>
-            <View style={[styles.handle, { backgroundColor: colors.border }]} />
-          </View>
-          <IconButton icon="close" size="md" variant="subtle" style={styles.close}
-            accessibilityLabel={t('common.close')} onPress={() => {
-              Keyboard.dismiss();
-              onClose();
-            }} />
-          {title ? (
-            <View style={styles.header}>
-              <AppText variant="heading2">{title}</AppText>
-              {subtitle ? (
-                <AppText variant="caption" style={{ color: colors.textMuted }}>{subtitle}</AppText>
-              ) : null}
-            </View>
-          ) : null}
-          <ScrollView
-            ref={scrollView}
-            style={styles.scroll}
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={styles.body}
-            keyboardShouldPersistTaps="handled"
-            keyboardDismissMode="on-drag"
-            scrollEventThrottle={16}
-            onScroll={(event) => { scrollOffset.current = event.nativeEvent.contentOffset.y; }}
-            onLayout={(event) => {
-              const height = event.nativeEvent.layout.height;
-              const shrank = height < viewportHeight.current;
-              viewportHeight.current = height;
-              if (shrank || Keyboard.isVisible()) revealFocusedInput();
-            }}
+      <SafeAreaProvider>
+        {/* Android's native modal already resizes its window for the keyboard. */}
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={[styles.backdrop, { backgroundColor: colors.overlay }]}>
+          <Pressable style={styles.backdropDismiss} onPress={dismissBackdrop} accessible={false} />
+          <View
+            style={[
+              styles.sheet,
+              getShadow(colors, 'lg'),
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+                paddingBottom: Math.max(insets.bottom, spacing.lg),
+              },
+            ]}
           >
-            {children}
-          </ScrollView>
-          {footer ? (
-            <View style={[styles.footer, { borderTopColor: colors.divider }]}>{footer}</View>
-          ) : null}
-        </View>
+            <View style={[styles.handleWrapper, !title && styles.untitledHeader]}>
+              <View style={[styles.handle, { backgroundColor: colors.border }]} />
+            </View>
+            <IconButton icon="close" size="md" variant="subtle" style={styles.close}
+              accessibilityLabel={t('common.close')} onPress={() => {
+                Keyboard.dismiss();
+                onClose();
+              }} />
+            {title ? (
+              <View style={styles.header}>
+                <AppText variant="heading2">{title}</AppText>
+                {subtitle ? (
+                  <AppText variant="caption" style={{ color: colors.textMuted }}>{subtitle}</AppText>
+                ) : null}
+              </View>
+            ) : null}
+            <ScrollView
+              ref={scrollView}
+              style={styles.scroll}
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={styles.body}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
+              scrollEventThrottle={16}
+              onScroll={(event) => { scrollOffset.current = event.nativeEvent.contentOffset.y; }}
+              onLayout={(event) => {
+                const height = event.nativeEvent.layout.height;
+                const shrank = height < viewportHeight.current;
+                viewportHeight.current = height;
+                if (shrank || Keyboard.isVisible()) revealFocusedInput();
+              }}
+            >
+              {children}
+            </ScrollView>
+            {footer ? (
+              <View style={[styles.footer, { borderTopColor: colors.divider }]}>{footer}</View>
+            ) : null}
+          </View>
+        </KeyboardAvoidingView>
         <ModalToastViewport visible={visible} />
-      </KeyboardAvoidingView>
+      </SafeAreaProvider>
     </Modal>
   );
 }

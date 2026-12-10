@@ -79,6 +79,14 @@ export function readEnvironment(env: NodeJS.ProcessEnv = process.env) {
     },
     swaggerEnabled: boolean('SWAGGER_ENABLED', env.SWAGGER_ENABLED ?? String(nodeEnv !== 'production')),
     trustCloudflareClientIp: boolean('TRUST_CLOUDFLARE_CLIENT_IP', env.TRUST_CLOUDFLARE_CLIENT_IP ?? 'false'),
+    webOrigins: (env.WEB_ORIGINS ?? (nodeEnv === 'production' ? '' : 'http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173'))
+      .split(',').map((origin) => origin.trim()).filter(Boolean).map((origin) => {
+        const parsed = url('WEB_ORIGINS', origin, nodeEnv === 'production' ? ['https:'] : ['http:', 'https:']);
+        if (parsed.pathname !== '/' || parsed.search || parsed.hash || parsed.username || parsed.password) {
+          throw new Error('WEB_ORIGINS must contain only origins');
+        }
+        return parsed.origin;
+      }),
     smtp: env.SMTP_HOST ? {
       host: env.SMTP_HOST,
       port: port('SMTP_PORT', env.SMTP_PORT ?? '587'),
@@ -87,6 +95,7 @@ export function readEnvironment(env: NodeJS.ProcessEnv = process.env) {
       password: smtpPassword,
       from: required(env, 'EMAIL_FROM'),
     } : null,
+    push: { enabled: boolean('EXPO_PUSH_ENABLED', env.EXPO_PUSH_ENABLED ?? 'false'), accessToken: env.EXPO_PUSH_ACCESS_TOKEN?.trim() },
     sms: smsProvider === 'notifylk' ? {
       userId: required(env, 'NOTIFY_LK_USER_ID'),
       apiKey: required(env, 'NOTIFY_LK_API_KEY'),

@@ -24,6 +24,7 @@ interface ProfileRow {
   email: string | null;
   language: string;
   theme: string;
+  avatarUrl: string | null;
   location_label: string | null;
   latitude: number | null;
   longitude: number | null;
@@ -50,6 +51,22 @@ export class AuthService {
   ) {}
 
   async signIn(input: SignInInput, clientIp: string) {
+    return this.withVerifiedPassword(input, clientIp, (client, userId) => this.sessions.issue(client, userId, Boolean(input.rememberMe)));
+  }
+
+  async signInWeb(input: SignInInput, clientIp: string) {
+    return this.withVerifiedPassword(input, clientIp, (client, userId) => this.sessions.issueWeb(client, userId, Boolean(input.rememberMe)));
+  }
+
+  async signInAdmin(input: SignInInput, clientIp: string) {
+    return this.withVerifiedPassword(input, clientIp, async (client, userId) => {
+      const role = await client.query("SELECT 1 FROM role_assignments WHERE user_id = $1 AND role = 'SUPER_ADMIN'", [userId]);
+      if (!role.rowCount) throw new ForbiddenException();
+      return this.sessions.issue(client, userId, false);
+    });
+  }
+
+  private async withVerifiedPassword<T>(input: SignInInput, clientIp: string, onVerified: (client: PoolClient, id: string) => Promise<T>) {
     const phone = normalizeContact('phone', input.identifier);
     const email = normalizeContact('email', input.identifier);
     if (!phone && !email) throw new UnauthorizedException('Invalid sign-in credentials');
@@ -68,21 +85,28 @@ export class AuthService {
       // A password reset between verification and session creation invalidates this attempt.
       const current = await client.query('SELECT id FROM users WHERE id = $1 AND password_hash = $2 FOR UPDATE', [user.id, user.password_hash]);
       if (!current.rowCount) throw new UnauthorizedException('Invalid sign-in credentials');
-      return this.sessions.issue(client, user.id, Boolean(input.rememberMe));
+      return onVerified(client, user.id);
     });
   }
 
   async signUp(input: SignupInput, clientIp: string) {
+    return this.register(input, clientIp, (client, userId) => this.sessions.issue(client, userId, Boolean(input.rememberMe)));
+  }
+
+  async signUpWeb(input: SignupInput, clientIp: string) {
+    if (input.role !== 'CUSTOMER') throw new ForbiddenException('Website signup creates a customer account');
+    return this.register(input, clientIp, (client, userId) => this.sessions.issueWeb(client, userId, Boolean(input.rememberMe)));
+  }
+
+  private async register<T>(input: SignupInput, clientIp: string, issue: (client: PoolClient, userId: string) => Promise<T>) {
     if (!isValidPassword(input.password)) throw new BadRequestException('Enter a valid password');
     if (!input.phoneProof && !input.emailProof && !input.oauthTicket) throw new BadRequestException('A verified contact is required');
-    if (input.role === 'OWNER' && (!input.business || !input.phoneProof)) {
+    if (input.role === 'OWNER' && !input.phoneProof) {
       throw new BadRequestException('Owner signup requires a verified phone and business details');
     }
     if (input.role === 'CUSTOMER' && (!input.location || input.business)) {
       throw new BadRequestException('Customer signup requires a location');
     }
-    const location = input.role === 'OWNER' ? input.business?.branches[0] : input.location;
-    if (!location) throw new BadRequestException('A location is required');
     await this.rateLimit.hit(`signup:${clientIp}`, 15, 600);
     const password = await hashPassword(input.password);
 
@@ -98,6 +122,18 @@ export class AuthService {
       ) : null;
       const walkIn = existing?.rows[0];
       if (walkIn?.registered_at) throw new ConflictException('Sign in to your existing account');
+      if (input.role === 'OWNER' && walkIn && input.business) {
+        const assigned = await client.query("SELECT 1 FROM role_assignments WHERE user_id = $1 AND role = 'OWNER' LIMIT 1",[walkIn.id]);
+        if (assigned.rowCount) throw new ConflictException({ code:'OWNER_ALREADY_PROVISIONED' });
+      }
+      const existingLocation = input.role === 'OWNER' && walkIn && !input.business
+        ? (await client.query<{ label: string; latitude: number; longitude: number }>(
+          `SELECT br.address AS label,br.latitude,br.longitude FROM branches br JOIN businesses b ON b.id=br.business_id
+           JOIN role_assignments r ON r.business_id=b.id AND r.role='OWNER' AND r.user_id=$1
+           WHERE b.owner_id=$1 AND br.archived_at IS NULL ORDER BY br.created_at,br.id LIMIT 1`,[walkIn.id],
+        )).rows[0] : undefined;
+      const location = input.role === 'OWNER' ? input.business?.branches[0] ?? existingLocation : input.location;
+      if (!location) throw new BadRequestException('A location or a provisioned business is required');
       const result = await (walkIn ? client.query<{ id: string }>(
         `UPDATE users SET name = $1, email = $3, password_hash = $4, location_label = $5, latitude = $6, longitude = $7,
            phone_verified_at = now(), email_verified_at = CASE WHEN $3::text IS NOT NULL THEN now() ELSE NULL END, registered_at = now()
@@ -121,7 +157,7 @@ export class AuthService {
       if (!userId) throw new ConflictException('Sign in to your existing account');
       if (identity) await this.oauth.attach(client, userId, identity);
       if (input.role === 'OWNER' && input.business) await this.createBusiness(client, userId, input.business);
-      return this.sessions.issue(client, userId, Boolean(input.rememberMe));
+      return issue(client, userId);
     });
   }
 
@@ -151,7 +187,8 @@ export class AuthService {
 
   async profile(userId: string) {
     const result = await this.database.query<ProfileRow>(
-      'SELECT id, name, phone, email, language, theme, location_label, latitude, longitude FROM users WHERE id = $1 AND registered_at IS NOT NULL',
+      `SELECT id, name, phone, email, language, theme, '/api/v1/media/' || avatar_id AS "avatarUrl", location_label, latitude, longitude
+       FROM users WHERE id = $1 AND registered_at IS NOT NULL`,
       [userId],
     );
     const user = result.rows[0];
@@ -161,7 +198,7 @@ export class AuthService {
          b.name AS "businessName", b.status AS "businessStatus", br.name AS "branchName"
        FROM role_assignments r LEFT JOIN businesses b ON b.id = r.business_id
        LEFT JOIN branches br ON br.id = r.branch_id
-       WHERE r.user_id = $1 ORDER BY r.role, b.name, br.name`, [userId],
+       WHERE r.user_id = $1 AND br.archived_at IS NULL ORDER BY r.role, b.name, br.name`, [userId],
     );
     const workspaces = resultWorkspaces.rows;
     const roles = [...new Set(['CUSTOMER' as const, ...workspaces.map((workspace) => workspace.role)])];
@@ -176,7 +213,7 @@ export class AuthService {
     const result = await this.database.query(
       `SELECT br.id, br.business_id AS "businessId", br.name, br.address, br.latitude, br.longitude
        FROM branches br
-       WHERE br.id = $1 AND EXISTS (
+       WHERE br.id = $1 AND br.archived_at IS NULL AND EXISTS (
          SELECT 1 FROM role_assignments r WHERE r.user_id = $2 AND (
            r.role = 'SUPER_ADMIN'
            OR (r.role = 'OWNER' AND r.business_id = br.business_id)
@@ -188,9 +225,9 @@ export class AuthService {
     return result.rows[0];
   }
 
-  private async createBusiness(client: PoolClient, userId: string, business: BusinessInput) {
+  async createBusiness(client: PoolClient, userId: string, business: BusinessInput, status: 'PENDING' | 'PUBLISHED' = 'PENDING') {
     const result = await client.query<{ id: string }>(
-      'INSERT INTO businesses (owner_id, name) VALUES ($1, $2) RETURNING id', [userId, business.name.trim()],
+      'INSERT INTO businesses (owner_id, name, status) VALUES ($1, $2, $3) RETURNING id', [userId, business.name.trim(), status],
     );
     const id = result.rows[0].id;
     await client.query("INSERT INTO role_assignments (user_id, role, business_id) VALUES ($1, 'OWNER', $2)", [userId, id]);
@@ -200,5 +237,6 @@ export class AuthService {
         [id, branch.name.trim(), branch.label.trim(), branch.latitude, branch.longitude],
       );
     }
+    return id;
   }
 }

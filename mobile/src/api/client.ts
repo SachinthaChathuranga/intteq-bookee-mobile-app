@@ -14,16 +14,18 @@ interface RequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
   body?: unknown;
   auth?: boolean;
+  baseUrl?: string;
+  bearer?: string;
 }
 
-async function rawRequest(path: string, { method = 'GET', body, auth = true }: RequestOptions) {
+async function rawRequest(path: string, { method = 'GET', body, auth = true, baseUrl = API_URL, bearer }: RequestOptions) {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   const token = useAuthStore.getState().accessToken;
-  if (auth && token) headers.Authorization = `Bearer ${token}`;
+  if (bearer || (auth && token)) headers.Authorization = `Bearer ${bearer || token}`;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 10000);
   try {
-    return await fetch(`${API_URL}${path}`, {
+    return await fetch(`${baseUrl}${path}`, {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -63,7 +65,7 @@ export async function apiRequest<T = void>(path: string, options: RequestOptions
   }
   if (!res.ok) {
     const data = await res.json().catch(() => null);
-    throw new ApiError(res.status, data?.error?.code ?? 'UNKNOWN_ERROR');
+    throw new ApiError(res.status, data?.code ?? data?.error?.code ?? 'UNKNOWN_ERROR');
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;

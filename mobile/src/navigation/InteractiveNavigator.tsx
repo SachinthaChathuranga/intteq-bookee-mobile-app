@@ -1,6 +1,7 @@
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { InteractiveAppShell } from '../screens/interactive/InteractiveAppShell';
 import { EditAccountProfileScreen } from '../screens/interactive/EditAccountProfileScreen';
+import { AccountDeletionReview } from '../screens/interactive/AccountDeletionReview';
 import { OwnerBonusSettingsScreen } from '../screens/interactive/OwnerBonusSettingsScreen';
 import { OwnerMonthlyFinancesScreen } from '../screens/interactive/OwnerMonthlyFinancesScreen';
 import { OwnerBranchAnalyticsScreen } from '../screens/interactive/OwnerBranchAnalyticsModal';
@@ -16,6 +17,7 @@ import { useTheme } from '../theme/ThemeProvider';
 export type InteractiveStackParams = {
   Home: undefined;
   EditProfile: undefined;
+  AccountDeletionReview: undefined;
   BranchAnalytics: { branchId: string };
   BranchSummary: { branchId: string; startIso: string; endIso: string };
   BranchServiceLog: { branchId: string; startIso: string; endIso: string };
@@ -41,6 +43,9 @@ export function InteractiveNavigator() {
   return (
     <Stack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
       <Stack.Screen name="Home" component={InteractiveAppShell} />
+      <Stack.Screen name="AccountDeletionReview">
+        {({ navigation }) => <AccountDeletionReview onClose={navigation.goBack} />}
+      </Stack.Screen>
       {signedIn && <Stack.Screen name="EditProfile" component={EditAccountProfileScreen} />}
       {signedIn && role === 'owner' && (
         <Stack.Group>

@@ -8,10 +8,11 @@ import { Database } from '../../database/database.js';
 import { SmsService } from '../../services/sms/sms.service.js';
 import { digestCredential, makeOpaqueToken, makeVerificationCode, normalizeContact } from './credentials.js';
 import type { ContactChannel } from './credentials.js';
-import type { OtpPurpose, OtpRequestInput, OtpVerifyInput } from './inputs.js';
+import type { OtpPurpose, OtpVerifyInput } from './inputs.js';
 import { AuthRateLimit } from './rate-limit.js';
 
 type Proof = { channel: ContactChannel; destination: string };
+type VerificationPurpose = OtpPurpose | 'contact_change';
 
 @Injectable()
 export class OtpService {
@@ -32,7 +33,7 @@ export class OtpService {
     }) : null;
   }
 
-  async request(input: OtpRequestInput, clientIp: string) {
+  async request(input: Proof & { purpose: VerificationPurpose }, clientIp: string, requestedBy?: string) {
     const { channel, purpose } = input;
     const destination = normalizeContact(channel, input.destination);
     if (!destination) throw new BadRequestException('Enter a valid contact');
@@ -46,15 +47,15 @@ export class OtpService {
     const code = makeVerificationCode();
     const hash = this.codeDigest(id, code);
     const result = await this.database.query<{ id: string }>(
-      `INSERT INTO auth_otps (id, channel, destination, purpose, code_digest, expires_at)
-       VALUES ($1, $2, $3, $4, $5, now() + interval '5 minutes')
+      `INSERT INTO auth_otps (id, channel, destination, purpose, code_digest, expires_at, requested_by)
+       VALUES ($1, $2, $3, $4, $5, now() + interval '5 minutes', $6)
        ON CONFLICT (channel, destination, purpose) DO UPDATE SET
-         id = EXCLUDED.id, code_digest = EXCLUDED.code_digest, expires_at = EXCLUDED.expires_at,
+         id = EXCLUDED.id, code_digest = EXCLUDED.code_digest, expires_at = EXCLUDED.expires_at, requested_by = EXCLUDED.requested_by,
          attempts = 0, delivery_ready = false, sent_at = now(), verified_at = NULL,
          proof_digest = NULL, proof_expires_at = NULL, proof_used_at = NULL
        WHERE auth_otps.sent_at < now() - interval '60 seconds'
          AND (auth_otps.proof_expires_at IS NULL OR auth_otps.proof_expires_at <= now() OR auth_otps.proof_used_at IS NOT NULL)
-       RETURNING id`, [id, channel, destination, purpose, hash],
+       RETURNING id`, [id, channel, destination, purpose, hash, requestedBy ?? null],
     );
     if (!result.rowCount) {
       throw new HttpException({ code: 'OTP_ALREADY_ISSUED', message: 'Use the outstanding code or request a new one later' }, HttpStatus.TOO_MANY_REQUESTS);
@@ -72,14 +73,15 @@ export class OtpService {
     return { challengeId: id, expiresIn: 300, resendAfter: 60 };
   }
 
-  async verify(input: OtpVerifyInput, clientIp: string) {
+  async verify(input: OtpVerifyInput, clientIp: string, requestedBy?: string) {
     await this.rateLimit.hit(`otp:verify:${clientIp}`, 40, 600);
     const proof = makeOpaqueToken();
     const verified = await this.database.transaction(async (client) => {
       const result = await client.query<{ code_digest: Buffer }>(
         `SELECT code_digest FROM auth_otps
-         WHERE id = $1 AND delivery_ready AND expires_at > now() AND verified_at IS NULL AND attempts < 5
-         FOR UPDATE`, [input.challengeId],
+         WHERE id = $1 AND requested_by IS NOT DISTINCT FROM $2::uuid
+           AND delivery_ready AND expires_at > now() AND verified_at IS NULL AND attempts < 5
+         FOR UPDATE`, [input.challengeId, requestedBy ?? null],
       );
       const row = result.rows[0];
       if (!row) return false;
@@ -97,12 +99,12 @@ export class OtpService {
     return { proof, expiresIn: 600 };
   }
 
-  async consume(client: PoolClient, proof: string, purpose: OtpPurpose, channel?: ContactChannel): Promise<Proof> {
+  async consume(client: PoolClient, proof: string, purpose: VerificationPurpose, channel?: ContactChannel, requestedBy?: string): Promise<Proof> {
     const result = await client.query<Proof>(
       `UPDATE auth_otps SET proof_used_at = now()
        WHERE proof_digest = $1 AND purpose = $2 AND ($3::text IS NULL OR channel = $3)
-         AND proof_used_at IS NULL AND proof_expires_at > now()
-       RETURNING channel, destination`, [this.proofDigest(proof), purpose, channel ?? null],
+         AND requested_by IS NOT DISTINCT FROM $4::uuid AND proof_used_at IS NULL AND proof_expires_at > now()
+       RETURNING channel, destination`, [this.proofDigest(proof), purpose, channel ?? null, requestedBy ?? null],
     );
     if (!result.rows[0]) throw new UnauthorizedException('Invalid or expired verification proof');
     return result.rows[0];

@@ -62,6 +62,8 @@ export function SuperAdminWorkspace() {
             onPress={() => setCreating(true)} />
           <Button label={t('ui.account.editProfile')} leftIcon="person-outline" variant="secondary" size="sm" fullWidth={false}
             onPress={() => navigation.push('EditProfile')} />
+          <Button label={t('ui.deletion.title')} leftIcon="shield-checkmark-outline" variant="secondary" size="sm" fullWidth={false}
+            onPress={() => navigation.push('AccountDeletionReview')} />
         </View>
         <SegmentedControl value={view} onChange={setView} options={[
           { key: 'requests', label: t('ui.salon.salonRequests') },

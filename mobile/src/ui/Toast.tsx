@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from 'react';
 import { Animated, Easing, Pressable, StyleSheet, View } from 'react-native';
-import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppText } from '../components/AppText';
 import { useT } from '../i18n';
 import { useTheme } from '../theme/ThemeProvider';
@@ -106,11 +106,8 @@ export function ModalToastViewport({ visible }: { visible: boolean }) {
   useLayoutEffect(() => {
     if (visible) return registerLayer?.(id);
   }, [id, visible, registerLayer]);
-  return visible && display?.layerId === id ? (
-    <SafeAreaProvider pointerEvents="box-none" style={styles.modalViewport}>
-      <ToastCard />
-    </SafeAreaProvider>
-  ) : null;
+  // The modal provides its safe area. A full-screen provider here intercepts Android taps.
+  return visible && display?.layerId === id ? <ToastCard /> : null;
 }
 
 function ToastCard() {
@@ -169,10 +166,6 @@ export function useToast() {
 }
 
 const styles = StyleSheet.create({
-  modalViewport: {
-    ...StyleSheet.absoluteFill,
-    zIndex: 9999,
-  },
   wrapper: {
     position: 'absolute',
     alignItems: 'center',
