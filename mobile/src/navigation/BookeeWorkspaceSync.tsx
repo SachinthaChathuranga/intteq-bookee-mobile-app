@@ -5,7 +5,7 @@ import { ApiError } from '../api/client';
 import { refreshBookeeMoney, refreshBookeeReviews } from '../api/queries';
 import { APP_NAME } from '../config/app';
 import { BOOKEE_API_URL } from '../config/api';
-import { loadCustomerBookings, loadFloor, refreshWorkspace } from '../features/salon/bookeeWorkspace';
+import { loadBranch, loadCustomerBookings, loadFavouriteBarbers, loadFloor, refreshWorkspace } from '../features/salon/bookeeWorkspace';
 import { getStaffWorkspaceBranch } from '../features/salon/staffScheduling';
 import { useInteractiveStore } from '../store/interactiveStore';
 import { useSettingsStore } from '../store/settingsStore';
@@ -30,6 +30,9 @@ export function BookeeWorkspaceSync() {
   const branchId = owner ? ownerBranchId : staffBranch?.id;
   const staffRole = useInteractiveStore((state) => state.role === 'manager' || state.role === 'barber' || state.role === 'receptionist');
   const userId = useInteractiveStore((state) => state.currentUser.id);
+  const customerBranchId = useInteractiveStore((state) => state.role === 'customer' && (state.bookingOverlayOpen || state.portfolioOverlayOpen)
+    ? state.bookingFlow.branchId : undefined);
+  const showFavourites = useInteractiveStore((state) => state.role === 'customer' && state.customerTab === 'profile');
 
   useEffect(() => {
     if (!session || !signedIn) return;
@@ -42,6 +45,8 @@ export function BookeeWorkspaceSync() {
           void refreshWorkspace().catch(() => {});
         }
       });
+      if (customerBranchId) void loadBranch(customerBranchId).catch(() => {});
+      else if (showFavourites) void loadFavouriteBarbers().catch(() => {});
       void loadCustomerBookings().catch(() => {});
       void refreshBookeeReviews();
     };
@@ -71,7 +76,7 @@ export function BookeeWorkspaceSync() {
       clearInterval(timer);
       appState.remove();
     };
-  }, [session, signedIn, branchId, staffRole]);
+  }, [session, signedIn, branchId, staffRole, customerBranchId, showFavourites]);
 
   useEffect(() => {
     const projectId = process.env.EXPO_PUBLIC_EAS_PROJECT_ID;

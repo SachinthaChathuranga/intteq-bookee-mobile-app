@@ -54,7 +54,7 @@ import { SalonCardSkeleton } from '../../ui/InteractiveSkeletons';
 import { useMinuteClock } from '../../hooks/useMinuteClock';
 import { isPublishedBranch, isSameSalon } from '../../features/salon/onboarding';
 import { branchOpenNow, canRequestOnlineBooking, formatBranchHours, getBranchBookingWindows } from '../../utils/branchHours';
-import { bookingServiceIds, canCustomerChangeBookingTime, canTakeBookings, CUSTOMER_BOOKING_CHANGE_MINUTES } from '../../features/salon/staffScheduling';
+import { bookingServiceIds, canCustomerChangeBookingTime, canTakeBookings, customerBarbersForServices, CUSTOMER_BOOKING_CHANGE_MINUTES } from '../../features/salon/staffScheduling';
 import { useStaffHistoryName } from '../../features/salon/useStaffHistoryName';
 import { evaluateTodayCustomerSlots, getLocalTodayIso, SCHEDULE_ACTIVE_STATUSES } from '../../utils/bookingSlots';
 import { formatCurrency } from '../../utils/format';
@@ -148,15 +148,26 @@ export function getBranchCover(branchId: string, coverIndex?: number, coverUri?:
   return SALON_COVERS[2]!;
 }
 
-function CustomerBarberIdentity({ member }: { member: StaffMember }) {
+const barberStatuses = {
+  AVAILABLE: { label: 'ui.booking.barberAvailableNow', tone: 'success' },
+  SERVING: { label: 'ui.booking.barberServing', tone: 'warning' },
+  PAUSED: { label: 'shift.paused', tone: 'warning' },
+  ON_SHIFT: { label: 'owner.status.onShift', tone: 'info' },
+  OFF_SHIFT: { label: 'owner.status.off', tone: 'muted' },
+  UNAVAILABLE: { label: 'ui.booking.barberUnavailable', tone: 'muted' },
+} as const;
+
+function CustomerBarberIdentity({ member, branchName }: { member: StaffMember; branchName?: string }) {
   const t = useT();
+  const status = member.liveStatus ? barberStatuses[member.liveStatus]
+    : member.onShift === undefined ? undefined : barberStatuses[member.onShift ? 'AVAILABLE' : 'OFF_SHIFT'];
   return <View style={[styles.rowGapSm, styles.flex]}>
     <Avatar name={member.name} uri={member.avatarUrl} size="sm" />
     <View style={styles.flex}>
       <AppText variant="bodyBold">{member.name}</AppText>
       {member.specialty ? <AppText variant="caption">{member.specialty}</AppText> : null}
-      {member.onShift !== undefined && <StatusDotLabel size="xs" tone={member.onShift ? 'success' : 'muted'}
-        label={t(member.onShift ? 'owner.status.onShift' : 'owner.status.off')} />}
+      {branchName && <AppText variant="caption" tone="primary">{branchName}</AppText>}
+      {status && <StatusDotLabel size="xs" tone={status.tone} label={t(status.label)} />}
       {member.rating != null && member.rating > 0 && <AppText variant="caption">{`★ ${member.rating.toFixed(1)}`}</AppText>}
     </View>
   </View>;
@@ -1406,36 +1417,7 @@ export function CustomerModeView() {
                         },
                       ]}
                     >
-                      <View style={[styles.rowGapSm, styles.flex]}>
-                        <View
-                          style={[
-                            styles.initialSquare,
-                            { backgroundColor: colors.primaryLight },
-                          ]}
-                        >
-                          <AppText
-                            variant="label"
-                            style={{ color: colors.primary }}
-                          >
-                            {bar.name.charAt(0)}
-                          </AppText>
-                        </View>
-                        <View style={styles.flex}>
-                          <AppText variant="bodyBold" numberOfLines={1}>
-                            {bar.name}
-                          </AppText>
-                          <AppText variant="caption" numberOfLines={1}>
-                            {bar.specialty}
-                          </AppText>
-                          <AppText
-                            variant="label"
-                            style={{ color: colors.primary, fontSize: 10 }}
-                            numberOfLines={1}
-                          >
-                            {br ? br.name : t('ui.header.unassigned')}
-                          </AppText>
-                        </View>
-                      </View>
+                      <CustomerBarberIdentity member={bar} branchName={br?.name} />
                       <View style={styles.rowGapSm}>
                         <Pressable
                           onPress={() => handleToggleBarberFav(bar.id)}
@@ -1953,6 +1935,12 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
     [branchServices, bookingFlow.selectedServiceIds],
   );
   const previous = bookings.find((booking) => booking.id === bookingFlow.reschedulingBookingId);
+  const branchBarbers = [...(demo ? staff.filter((s) => canTakeBookings(s) && s.inviteStatus !== 'PENDING' && s.assignedBranchId === branch?.id)
+    : detail?.barbers ?? [])].sort((a, b) => Number(!!favoriteStaff?.includes(b.id)) - Number(!!favoriteStaff?.includes(a.id)));
+  const chosenBarbers = customerBarbersForServices(branchBarbers, bookingFlow.barberId, []);
+  const selectedBarberUnavailable = !bookingFlow.reschedulingBookingId && bookingFlow.barberId !== 'ANY' && !chosenBarbers.length;
+  const canContinue = onlineBookingAvailable && (Boolean(bookingFlow.reschedulingBookingId) || chosenBarbers.length > 0);
+  const hasMatchingServices = customerBarbersForServices(chosenBarbers, bookingFlow.barberId, bookingFlow.selectedServiceIds).length > 0;
   const originalIds = previous ? bookingServiceIds(previous, pickedServices) : [];
   const keepOriginal = previous && (!demo || (pickedServices.length > 0 && originalIds.length === pickedServices.length));
   const totalAmount = keepOriginal ? previous.amount : pickedServices.reduce((sum, service) => sum + service.price, 0);
@@ -1993,16 +1981,20 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
 
   const slots = useQuery({
     queryKey: ['bookee-slots', bookingFlow.branchId, bookingFlow.barberId, bookingFlow.selectedServiceIds, bookingFlow.reschedulingBookingId],
-    enabled: !demo && visible && bookingFlow.step >= 3 && (pickedServices.length > 0 || Boolean(bookingFlow.reschedulingBookingId)),
+    enabled: !demo && visible && bookingFlow.step >= 3 && (Boolean(bookingFlow.reschedulingBookingId) || (pickedServices.length > 0 && hasMatchingServices)),
     queryFn: () => customerSlots(bookingFlow),
     refetchInterval: 30_000,
   });
-  const evaluatedSlots = demo ? demoEvaluatedSlots : slots.data ?? [];
+  const evaluatedSlots = demo ? demoEvaluatedSlots : (hasMatchingServices || bookingFlow.reschedulingBookingId ? slots.data ?? [] : []);
 
   const selectedEvaluatedSlot =
     evaluatedSlots.find((s) => s.slot === bookingFlow.timeSlot) ?? null;
 
   // Ensure a valid today slot is selected when entering Step 3
+  useEffect(() => {
+    if (visible && selectedBarberUnavailable && bookingFlow.step !== 1) goToBookingStep(1);
+  }, [visible, selectedBarberUnavailable, bookingFlow.step, goToBookingStep]);
+
   useEffect(() => {
     if (!visible || bookingFlow.step !== 3 || evaluatedSlots.length === 0) return;
     const stillValid = evaluatedSlots.some(
@@ -2032,9 +2024,6 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
     branch.lng,
   );
 
-  const branchBarbers = [...(demo ? staff.filter((s) => canTakeBookings(s) && s.assignedBranchId === branch.id)
-    : detail?.barbers ?? [])].sort((a, b) => Number(!!favoriteStaff?.includes(b.id)) - Number(!!favoriteStaff?.includes(a.id)));
-
   // Fixed 3 catalog tabs: All / Special / Packages
   const fixedCatalogTabs: { id: 'ALL' | FixedCategoryId; label: string }[] = [
     { id: 'ALL', label: t('ui.catalog.tabAll') },
@@ -2048,8 +2037,8 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
       : 'ALL';
   const visibleServices = branchServices.filter((service) =>
     (activeCatId === 'ALL' || service.categoryId === activeCatId) &&
-    branchBarbers.some((member) => (bookingFlow.barberId === 'ANY' || member.id === bookingFlow.barberId) &&
-      (!member.assignedServiceIds || member.assignedServiceIds.includes(service.id))));
+    (bookingFlow.selectedServiceIds.includes(service.id) ||
+      customerBarbersForServices(chosenBarbers, bookingFlow.barberId, [...bookingFlow.selectedServiceIds, service.id]).length > 0));
 
 
   const selectedBarberObj =
@@ -2065,7 +2054,12 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
       : t('ui.role.receptionist');
 
   const handleNext = () => {
-    if (!onlineBookingAvailable) return;
+    if (!canContinue) return;
+    if (bookingFlow.step > 1 && !bookingFlow.reschedulingBookingId && !hasMatchingServices) {
+      showToast({ title: t('ui.booking.noMatchingBarber'), tone: 'warning' });
+      goToBookingStep(2);
+      return;
+    }
     haptics.light();
     if (bookingFlow.step === 1) {
       goToBookingStep(2);
@@ -2289,6 +2283,7 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
           {/* STEP 1: SELECT BARBER */}
           {bookingFlow.step === 1 ? (
             <View style={styles.subStack}>
+              {selectedBarberUnavailable && <AppText variant="caption" tone="warning">{t('ui.booking.chooseAnotherBarber')}</AppText>}
               <View style={styles.rowBetween}>
                 <AppText variant="bodyBold" style={{ fontSize: 13 }}>
                   {t('ui.booking.selectBarber')}
@@ -2351,7 +2346,7 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
               </Pressable>
 
               {/* Branch Barbers */}
-              {branchBarbers.length === 0 && <AppText variant="caption">{t('barber.noBarbers')}</AppText>}
+              {branchBarbers.length === 0 && <AppText variant="caption">{t('ui.booking.noMatchingBarber')}</AppText>}
               {branchBarbers.map((b) => {
                 const selected = bookingFlow.barberId === b.id;
                 return (
@@ -2803,14 +2798,14 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
             </View>
           ) : null}
           <Pressable
-            disabled={!onlineBookingAvailable}
+            disabled={!canContinue}
             accessibilityRole="button"
-            accessibilityState={{ disabled: !onlineBookingAvailable }}
+            accessibilityState={{ disabled: !canContinue }}
             onPress={handleNext}
             style={[
               styles.footerNextBtn,
               pickedServices.length === 0 && styles.flex,
-              { backgroundColor: colors.primary, opacity: onlineBookingAvailable ? 1 : 0.5 },
+              { backgroundColor: colors.primary, opacity: canContinue ? 1 : 0.5 },
             ]}
           >
             <AppText
@@ -2840,9 +2835,9 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
           })}
           footer={
             <Pressable
-              disabled={!onlineBookingAvailable}
+              disabled={!canContinue || !selectedEvaluatedSlot}
               accessibilityRole="button"
-              accessibilityState={{ disabled: !onlineBookingAvailable }}
+              accessibilityState={{ disabled: !canContinue || !selectedEvaluatedSlot }}
               onPress={async () => {
                 setConfirmSheetOpen(false);
                 const result = (await confirmCustomerAppointment(selectedEvaluatedSlot && 'startAt' in selectedEvaluatedSlot ? selectedEvaluatedSlot.startAt : undefined));
@@ -2863,7 +2858,7 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
               }}
               style={[
                 styles.confirmSheetBtn,
-                { backgroundColor: colors.primary, opacity: onlineBookingAvailable ? 1 : 0.5 },
+                { backgroundColor: colors.primary, opacity: canContinue && selectedEvaluatedSlot ? 1 : 0.5 },
               ]}
             >
               <AppText
@@ -3241,10 +3236,8 @@ function SalonPortfolioContent({ now }: { now: Date }) {
                     haptics.light();
                     const added = (await toggleBarberFav(b.id));
                     showToast({
-                      title: added
-                        ? t('ui.toast.addedFav')
-                        : t('ui.toast.removedFav'),
-                      tone: 'success',
+                      title: t(added === null ? 'ui.action.saveFailed' : added ? 'ui.toast.addedFav' : 'ui.toast.removedFav'),
+                      tone: added === null ? 'warning' : 'success',
                     });
                   }}
                   style={[

@@ -1,14 +1,13 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Database } from '../../database/database.js';
+import { assignedBarber, barberLiveStatus, bookableBarber } from './customer-barbers.js';
 
 const cardColumns = `br.id, b.name, br.name AS "branchName", br.public_area AS area, COALESCE('/api/v1/media/' || br.cover_media_id, br.cover_url) AS "coverUrl"`;
 const mobileColumns = `, br.business_id AS "businessId", br.latitude, br.longitude, br.description, br.audience,
   br.time_zone AS "timeZone",br.manual_status_date::text AS "manualStatusDate",br.manual_open AS "manualOpen",
   br.online_bookings_paused AS "onlineBookingsPaused",
   (SELECT count(*)::int FROM services svc WHERE svc.branch_id=br.id AND svc.is_active) AS "serviceCount",
-  (SELECT count(*)::int FROM barber_booking_settings settings JOIN role_assignments r
-    ON r.branch_id=settings.branch_id AND r.user_id=settings.barber_id AND r.role='BARBER'
-    WHERE settings.branch_id=br.id AND settings.accepts_appointments) AS "barberCount",
+  (SELECT count(*)::int FROM barber_booking_settings s WHERE s.branch_id=br.id AND ${bookableBarber}) AS "barberCount",
   (SELECT avg(stars)::float FROM salon_reviews r WHERE r.branch_id=br.id) AS rating,
   CASE WHEN br.manual_status_date=(now() AT TIME ZONE br.time_zone)::date THEN br.manual_open
     ELSE EXISTS (SELECT 1 FROM branch_hours h WHERE h.branch_id=br.id AND h.day_of_week=extract(dow FROM now() AT TIME ZONE br.time_zone))
@@ -18,6 +17,7 @@ const mobileColumns = `, br.business_id AS "businessId", br.latitude, br.longitu
       AND (now() AT TIME ZONE br.time_zone)::time>=h.opens_at AND (now() AT TIME ZONE br.time_zone)::time<h.closes_at)
   END AS "isOpenNow"`;
 const barberMobileColumns = `s.has_app AS "hasApp",'/api/v1/media/' || u.avatar_id AS "avatarUrl",COALESCE(staff.specialty,'') AS specialty,
+  ${barberLiveStatus},
   EXISTS (SELECT 1 FROM salon_shifts sh WHERE sh.barber_id=u.id AND sh.branch_id=br.id
     AND sh.service_date=(now() AT TIME ZONE br.time_zone)::date AND sh.status='ACTIVE') AS "onShift",
   (SELECT avg(stars)::float FROM salon_reviews r WHERE r.barber_id=u.id) AS rating,
@@ -51,10 +51,9 @@ export class CustomerCatalogService {
       this.database.query(
         `SELECT u.id,${mobile ? 'COALESCE(staff.name,u.name) AS name, '+barberMobileColumns : 'u.name'}
          FROM barber_booking_settings s JOIN users u ON u.id = s.barber_id
-         JOIN role_assignments r ON r.user_id = u.id AND r.branch_id = s.branch_id AND r.role = 'BARBER'
          ${mobile ? `JOIN branches br ON br.id=s.branch_id JOIN businesses b ON b.id=br.business_id
            LEFT JOIN salon_staff staff ON staff.owner_id=b.owner_id AND staff.user_id=u.id AND staff.archived_at IS NULL` : ''}
-         WHERE s.branch_id = $1 AND s.accepts_appointments ORDER BY name, u.id`, [branchId],
+         WHERE s.branch_id = $1 AND ${bookableBarber} ORDER BY name, u.id`, [branchId],
       ),
       this.database.query(
         `SELECT day_of_week AS day, to_char(opens_at, 'HH24:MI') AS opens, to_char(closes_at, 'HH24:MI') AS closes
@@ -84,10 +83,11 @@ export class CustomerCatalogService {
            ${mobile ? ', '+barberMobileColumns : ''}
          FROM favourite_barbers f JOIN users u ON u.id = f.barber_id
          JOIN branches br ON br.id = f.branch_id JOIN businesses b ON b.id = br.business_id
-         ${mobile ? `JOIN barber_booking_settings s ON s.branch_id=br.id AND s.barber_id=u.id AND s.accepts_appointments
-           JOIN role_assignments r ON r.branch_id=br.id AND r.user_id=u.id AND r.role='BARBER'
+         JOIN barber_booking_settings s ON s.branch_id=br.id AND s.barber_id=u.id
+         ${mobile ? `
            LEFT JOIN salon_staff staff ON staff.owner_id=b.owner_id AND staff.user_id=u.id AND staff.archived_at IS NULL` : ''}
-         WHERE f.user_id = $1 AND b.status = 'PUBLISHED' AND br.archived_at IS NULL ORDER BY name, br.id, u.id`, [userId],
+         WHERE f.user_id = $1 AND b.status = 'PUBLISHED' AND br.archived_at IS NULL AND ${assignedBarber}
+         ORDER BY name, br.id, u.id`, [userId],
       ),
     ]);
     return { branches: branches.rows, barbers: barbers.rows };
@@ -110,12 +110,14 @@ export class CustomerCatalogService {
       await this.database.query('DELETE FROM favourite_barbers WHERE user_id = $1 AND branch_id = $2 AND barber_id = $3', [userId, branchId, barberId]);
       return;
     }
-    await this.database.query(
+    const result = await this.database.query(
       `INSERT INTO favourite_barbers (user_id, branch_id, barber_id)
        SELECT $1, s.branch_id, s.barber_id FROM barber_booking_settings s
        JOIN branches br ON br.id = s.branch_id JOIN businesses b ON b.id = br.business_id
-       WHERE s.branch_id = $2 AND s.barber_id = $3 AND b.status = 'PUBLISHED' AND br.archived_at IS NULL ON CONFLICT DO NOTHING`,
+       WHERE s.branch_id = $2 AND s.barber_id = $3 AND b.status = 'PUBLISHED' AND br.archived_at IS NULL AND ${assignedBarber}
+       ON CONFLICT (user_id,branch_id,barber_id) DO UPDATE SET barber_id=EXCLUDED.barber_id`,
       [userId, branchId, barberId],
     );
+    if (!result.rowCount) throw new NotFoundException({ code: 'BARBER_UNAVAILABLE' });
   }
 }

@@ -48,7 +48,7 @@ const { isPublishedBranch } = require('../src/features/salon/onboarding.ts');
 const { summarizeBranchPeriod, summarizeMonthlyFinances } = require('../src/features/salon/branchReports.ts');
 const { getStaffAdvances, getStaffPayBalances, payWorkdayKey, summarizeStaffWorkdays } = require('../src/features/salon/payroll.ts');
 const { summarizePettyCash } = require('../src/features/salon/pettyCash.ts');
-const { isAssignedBranchBarber } = require('../src/features/salon/staffScheduling.ts');
+const { customerBarbersForServices, isAssignedBranchBarber } = require('../src/features/salon/staffScheduling.ts');
 const { getLocalTodayIso } = require('../src/utils/bookingSlots.ts');
 const { formatBookingDate, getBookingIsoDate, shiftIsoDate } = require('../src/utils/reportDates.ts');
 
@@ -79,6 +79,19 @@ beforeEach(async () => {
   setState(initial);
   state().quickDemoLogin('owner');
   setState({ bookings: [], barberPayouts: [], dailyExpenses: [], openingPettyCash: {}, closingPettyCashAdjustments: {} });
+});
+
+test('customer barber selection requires a current barber who covers the full service combination', () => {
+  const barbers = [
+    { id:'first',userId:'first-user',assignedServiceIds:['haircut'],liveStatus:'OFF_SHIFT' },
+    { id:'second',userId:'second-user',assignedServiceIds:['beard'],liveStatus:'SERVING' },
+    { id:'elsewhere',assignedServiceIds:['haircut','beard'],liveStatus:'UNAVAILABLE' },
+  ];
+  assert.deepEqual(customerBarbersForServices(barbers,'missing',['haircut']),[]);
+  assert.deepEqual(customerBarbersForServices(barbers,'elsewhere',['haircut']),[]);
+  assert.deepEqual(customerBarbersForServices(barbers,'ANY',['haircut','beard']),[]);
+  assert.deepEqual(customerBarbersForServices(barbers,'first-user',['haircut']),[barbers[0]]);
+  assert.deepEqual(customerBarbersForServices(barbers,'ANY',['beard']),[barbers[1]]);
 });
 
 test('a barber service enables their branch menu, and a manager works as a barber at one assigned branch', () => {

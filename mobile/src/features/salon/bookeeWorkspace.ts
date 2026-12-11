@@ -32,6 +32,10 @@ interface CustomerBranch {
   barbers: StaffMember[];
   services: MasterService[];
 }
+interface CustomerFavourites {
+  branches: { id: string }[];
+  barbers: (BarberRecord & { id: string; branchId: string })[];
+}
 const emptyCustomerData = {
   directory: [] as SalonBranch[],
   branches: {} as Record<string, CustomerBranch>,
@@ -41,9 +45,8 @@ const emptyCustomerData = {
 export const useCustomerData = create(() => emptyCustomerData);
 
 export function customerBarber(branchId: string, id?: string | null) {
-  const { branches, favouriteBarbers } = useCustomerData.getState();
-  return branches[branchId]?.barbers.find((member) => member.id === id || member.userId === id) ??
-    favouriteBarbers.find((member) => member.assignedBranchId === branchId && (member.id === id || member.userId === id));
+  if (!id || id === 'ANY') return undefined;
+  return useCustomerData.getState().branches[branchId]?.barbers.find((member) => member.id === id || member.userId === id);
 }
 
 export function customerBarberById(id: string) {
@@ -81,6 +84,7 @@ const chairsByBranch = new Map<string, Floor['shifts']>();
 const floorBookings = new Map<string, SalonBooking[]>();
 let customerLoad = 0;
 let appliedCustomerLoad = 0;
+let favouriteBarberLoad = 0;
 
 export function resetWorkspace() {
   activeProfile = undefined;
@@ -121,6 +125,33 @@ export function rememberCustomerBooking(booking: SalonBooking) {
   publishBookings();
 }
 
+function favouriteBarberModels(records: CustomerFavourites['barbers'], branches: Map<string, SalonBranch>) {
+  return records.flatMap((record) => {
+    const branch = branches.get(record.branchId);
+    return branch ? [barberModel({ ...record, staffId: null }, branch)] : [];
+  });
+}
+
+function setFavouriteBarbers(favouriteBarbers: StaffMember[]) {
+  useCustomerData.setState({ favouriteBarbers });
+  bookeeWorkspace.setState(({ currentUser }) => ({ currentUser: { ...currentUser, favoriteStaffIds: favouriteBarbers.map(({ id }) => id) } }));
+}
+
+export function rememberFavouriteBarber(member: StaffMember, saved: boolean) {
+  favouriteBarberLoad++;
+  const remaining = useCustomerData.getState().favouriteBarbers.filter(({ id }) => id !== member.id);
+  setFavouriteBarbers(saved ? [...remaining, member] : remaining);
+}
+
+export async function loadFavouriteBarbers() {
+  const revision = useBookeeSession.getState().revision;
+  const request = ++favouriteBarberLoad;
+  const { barbers } = await bookee<CustomerFavourites>('/customer/favourites');
+  if (request !== favouriteBarberLoad || useBookeeSession.getState().revision !== revision) return;
+  const branches = new Map(useCustomerData.getState().directory.map((branch) => [branch.id, branch]));
+  setFavouriteBarbers(favouriteBarberModels(barbers, branches));
+}
+
 function rememberOwnerBranch(record: BranchRecord, ownerId?: string) {
   const existing = liveState().branches.find((item) => item.id === record.id);
   const branch = branchModel(record, ownerId ?? existing?.ownerId);
@@ -139,11 +170,15 @@ export async function loadBranch(branchId: string, kind: 'customer' | 'owner' = 
   if (useBookeeSession.getState().revision !== revision) throw new ApiError(401, 'SESSION_EXPIRED');
   if (kind === 'owner') return rememberOwnerBranch(record, activeProfile?.id);
   const branch = branchModel(record);
-  useCustomerData.setState((state) => ({ branches: { ...state.branches, [branchId]: {
-    branch,
-    services: (record.services ?? []).map((item) => serviceModel(item, branchId)),
-    barbers: (record.barbers ?? []).map((barber) => barberModel({ ...barber, staffId: null }, branch)),
-  } } }));
+  const barbers = (record.barbers ?? []).map((barber) => barberModel({ ...barber, staffId: null }, branch));
+  useCustomerData.setState((state) => ({
+    branches: { ...state.branches, [branchId]: { branch, barbers,
+      services: (record.services ?? []).map((item) => serviceModel(item, branchId)) } },
+    directory: state.directory.map((item) => item.id === branchId
+      ? { ...item, barberCount: branch.barberCount, serviceCount: branch.serviceCount } : item),
+    favouriteBarbers: state.favouriteBarbers.map((member) => member.assignedBranchId === branchId
+      ? barbers.find(({ id }) => id === member.id) ?? { ...member, liveStatus: 'UNAVAILABLE' } : member),
+  }));
   return branch;
 }
 
@@ -226,11 +261,12 @@ export async function loadCustomerBookings() {
 export async function refreshWorkspace(enter = false) {
   const revision = useBookeeSession.getState().revision;
   const profile = await bookee<BookeeProfile>('/auth/me');
+  const favouritesRequest = ++favouriteBarberLoad;
   const owner = profile.roles.includes('OWNER');
   const admin = profile.roles.includes('SUPER_ADMIN');
   const [publicBranches, favourites, memberships, invitations, owned, team, templates, salons, bonusTiers] = await Promise.all([
     bookee<BranchRecord[]>('/customer/salons'),
-    bookee<{ branches: { id: string }[]; barbers: (BarberRecord & { id: string; branchId: string })[] }>('/customer/favourites'),
+    bookee<CustomerFavourites>('/customer/favourites'),
     bookee<StaffRecord[]>('/salon/staff/me'), bookee<Invitation[]>('/staff-invitations'),
     owner ? bookee<BranchRecord[]>('/owner/branches') : [],
     owner ? bookee<StaffRecord[]>('/owner/team') : [],
@@ -241,10 +277,8 @@ export async function refreshWorkspace(enter = false) {
   if (useBookeeSession.getState().revision !== revision) return;
   activeProfile = profile;
   const catalogueBranches = new Map(publicBranches.map((record) => [record.id, branchModel(record)]));
-  const favouriteBarbers = favourites.barbers.flatMap((barber) => {
-    const branch = catalogueBranches.get(barber.branchId);
-    return branch ? [barberModel({ ...barber, staffId: null }, branch)] : [];
-  });
+  const favouriteBarbers = favouritesRequest === favouriteBarberLoad ? favouriteBarberModels(favourites.barbers, catalogueBranches)
+    : useCustomerData.getState().favouriteBarbers;
   useCustomerData.setState({ directory: [...catalogueBranches.values()], favouriteBarbers });
   if (bonusTiers) useBonusSettingsStore.getState().setTiers(profile.id, bonusTiers);
   const currentUser = { ...fromProfile(profile), favoriteBranchIds: favourites.branches.map(({ id }) => id),

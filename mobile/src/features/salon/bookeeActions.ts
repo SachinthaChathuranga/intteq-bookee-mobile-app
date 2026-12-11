@@ -10,10 +10,10 @@ import { useBonusSettingsStore } from './bonusSettingsStore';
 import { readTimedSlot } from '../../utils/bookingSlots';
 import { normalizeProfileContact, type ProfileContactField } from '../../utils/profileContact';
 import { validateSalonLocations } from './onboarding';
-import { getManagedBranchIds, isAssignedBranchBarber } from './staffScheduling';
+import { customerBarbersForServices, getManagedBranchIds, isAssignedBranchBarber } from './staffScheduling';
 import { appRoles, branchDate, fromProfile, localTime, serviceCategories, type StaffRecord } from './bookeeModels';
 import { activeProfile, bookeeWorkspace, branchServiceIds, customerBarber, customerBarberById, liveState, loadBranch,
-  loadCustomerBookings, loadFloor, openLiveBooking, refreshWorkspace, rememberCustomerBooking, useCustomerData, userBarberId } from './bookeeWorkspace';
+  loadCustomerBookings, loadFloor, openLiveBooking, refreshWorkspace, rememberCustomerBooking, rememberFavouriteBarber, useCustomerData, userBarberId } from './bookeeWorkspace';
 
 type Params<K extends keyof MockAppState> = MockAppState[K] extends (...args: infer P) => unknown ? P : never;
 const findBooking = (id: string) => liveState().bookings.find((item) => item.id === id);
@@ -62,13 +62,17 @@ async function success(run: () => Promise<unknown>, revalidate?: () => Promise<u
 }
 
 export async function customerSlots(flow: BookingFlowState) {
-  const branch = useCustomerData.getState().branches[flow.branchId]?.branch;
+  const detail = useCustomerData.getState().branches[flow.branchId];
+  const candidates = customerBarbersForServices(detail?.barbers ?? [], flow.barberId, flow.selectedServiceIds);
+  if (!flow.reschedulingBookingId && !candidates.length) return [];
+  const barberId = flow.barberId === 'ANY' ? undefined : candidates[0]?.userId;
+  if (!flow.reschedulingBookingId && flow.barberId !== 'ANY' && !barberId) return [];
   const result = flow.reschedulingBookingId
     ? await bookee<{ startAt: string; tightGap: boolean }[]>(`/customer/bookings/${flow.reschedulingBookingId}/slots`)
     : await bookee<{ startAt: string; tightGap: boolean }[]>(`/customer/salons/${flow.branchId}/slots`, 'POST', {
-      serviceIds: flow.selectedServiceIds, barberId: customerBarber(flow.branchId, flow.barberId)?.userId,
+      serviceIds: flow.selectedServiceIds, barberId,
     });
-  return result.map((slot) => ({ ...slot, slot: localTime(slot.startAt, branch?.timeZone),
+  return result.map((slot) => ({ ...slot, slot: localTime(slot.startAt, detail?.branch.timeZone),
     state: slot.tightGap ? 'TIGHT_GAP' as const : 'FREE' as const }));
 }
 
@@ -157,12 +161,7 @@ export const bookeeActions = {
     if (!member?.assignedBranchId || !member.userId) return null;
     const saved = !liveState().currentUser.favoriteStaffIds?.includes(id);
     if (!await success(() => bookee(`/customer/favourites/branches/${member.assignedBranchId}/barbers/${member.userId}`, 'PUT', { saved }))) return null;
-    useCustomerData.setState(({ favouriteBarbers }) => ({ favouriteBarbers: saved
-      ? [...favouriteBarbers.filter((item) => item.id !== id), member]
-      : favouriteBarbers.filter((item) => item.id !== id) }));
-    bookeeWorkspace.setState(({ currentUser }) => ({ currentUser: { ...currentUser, favoriteStaffIds: saved
-      ? [...new Set([...(currentUser.favoriteStaffIds ?? []), id])]
-      : currentUser.favoriteStaffIds?.filter((item) => item !== id) } }));
+    rememberFavouriteBarber(member, saved);
     return saved;
   },
   acceptMyStaffInvite: async (id: string) => success(() => bookee(`/staff-invitations/${id}/accept`, 'POST'), refreshWorkspace),
@@ -176,7 +175,7 @@ export const bookeeActions = {
   openFullScreenSalonBooking: async (branchId: string, barberId?: string) => {
     try {
       await loadBranch(branchId);
-      openLiveBooking(branchId, customerBarber(branchId, barberId)?.id);
+      openLiveBooking(branchId, customerBarber(branchId, barberId)?.id ?? barberId);
       return true;
     } catch { return false; }
   },
@@ -191,9 +190,11 @@ export const bookeeActions = {
   },
   setBookingBarber: (barberId: string) => {
     bookeeWorkspace.setState(({ bookingFlow }) => {
+      const detail = useCustomerData.getState().branches[bookingFlow.branchId];
       const coverage = customerBarber(bookingFlow.branchId, barberId)?.assignedServiceIds;
       return { bookingFlow: { ...bookingFlow, barberId, timeSlot: '',
-        selectedServiceIds: coverage ? bookingFlow.selectedServiceIds.filter((id) => coverage.includes(id)) : bookingFlow.selectedServiceIds } };
+        selectedServiceIds: bookingFlow.selectedServiceIds.filter((id) => detail?.services.some((service) => service.id === id) &&
+          (!coverage || coverage.includes(id))) } };
     });
   },
   confirmCustomerAppointment: async (selectedStartAt?: string) => {
@@ -201,7 +202,8 @@ export const bookeeActions = {
     const detail = useCustomerData.getState().branches[flow.branchId];
     if (!detail) return null;
     const barber = customerBarber(flow.branchId, flow.barberId);
-    if (flow.barberId !== 'ANY' && !barber && !flow.reschedulingBookingId) return null;
+    if (!flow.reschedulingBookingId && (!customerBarbersForServices(detail.barbers, flow.barberId, flow.selectedServiceIds).length ||
+        (flow.barberId !== 'ANY' && !barber?.userId))) return null;
     const barberId = barber?.userId;
     let startAt: string;
     try { startAt = selectedStartAt ?? bookingTime(flow.timeSlot, detail.branch); } catch { return null; }

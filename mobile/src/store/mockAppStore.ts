@@ -150,6 +150,7 @@ export interface StaffMember {
   bonusEnabled?: boolean;
   userId?: string;
   onShift?: boolean;
+  liveStatus?: 'AVAILABLE' | 'SERVING' | 'PAUSED' | 'ON_SHIFT' | 'OFF_SHIFT' | 'UNAVAILABLE';
   rating?: number | null;
   name: string;
   phone: string;

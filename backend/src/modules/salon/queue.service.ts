@@ -13,6 +13,7 @@ import type { RangeInput } from './finance.inputs.js';
 import { validateRange } from './cashier.service.js';
 import { SalonRealtime } from './realtime.service.js';
 import { requireOpenDrawer } from './cash-access.js';
+import { bookableBarber } from './customer-barbers.js';
 import { captureBarberWorkday, captureWorkday } from './payroll.service.js';
 import { claimWorkBranch, requireDailyWorkBranch, requireManagerWorkBranch } from './work-branch.js';
 
@@ -84,6 +85,7 @@ export class QueueService {
 
   async mine(userId: string) {
     return (await this.database.query(`SELECT ${entrySelect},
+      br.name AS "branchName",br.time_zone AS "timeZone",COALESCE(staff.name,barber.name) AS "barberName",
       (SELECT count(*)::int FROM salon_queue ahead WHERE ahead.branch_id = q.branch_id AND ahead.service_date = q.service_date
         AND ahead.barber_id IS NOT DISTINCT FROM q.barber_id AND ahead.status = 'WAITING'
         AND (COALESCE(ahead.manual_position,2147483647),ahead.joined_at,ahead.id) <
@@ -91,8 +93,9 @@ export class QueueService {
       CASE WHEN q.status = 'WAITING' THEN (
         WITH eligible AS (
           SELECT q.barber_id AS barber_id WHERE q.barber_id IS NOT NULL
-          UNION ALL SELECT sh.barber_id FROM salon_shifts sh WHERE q.barber_id IS NULL AND sh.branch_id=q.branch_id
-            AND sh.service_date=q.service_date AND sh.status='ACTIVE' AND NOT EXISTS (
+          UNION ALL SELECT sh.barber_id FROM salon_shifts sh JOIN barber_booking_settings s ON s.branch_id=sh.branch_id AND s.barber_id=sh.barber_id
+            WHERE q.barber_id IS NULL AND sh.branch_id=q.branch_id
+            AND sh.service_date=q.service_date AND sh.status='ACTIVE' AND ${bookableBarber} AND NOT EXISTS (
               SELECT 1 FROM salon_queue_services required WHERE required.entry_id=q.id AND NOT EXISTS (
                 SELECT 1 FROM barber_services coverage WHERE coverage.barber_id=sh.barber_id AND coverage.service_id=required.service_id
               )
@@ -109,7 +112,9 @@ export class QueueService {
           GROUP BY other.id
         ) SELECT (ceil(COALESCE(sum(minutes),0)/NULLIF((SELECT count(*) FROM eligible),0)/5)*5)::int FROM workload
       ) END AS "estimatedWaitMinutes"
-      FROM salon_queue q JOIN branches br ON br.id = q.branch_id
+      FROM salon_queue q JOIN branches br ON br.id = q.branch_id JOIN businesses b ON b.id=br.business_id
+      LEFT JOIN users barber ON barber.id=q.barber_id
+      LEFT JOIN salon_staff staff ON staff.user_id=q.barber_id AND staff.owner_id=b.owner_id AND staff.archived_at IS NULL
       WHERE q.customer_id = $1 AND q.service_date = (now() AT TIME ZONE br.time_zone)::date
       ORDER BY q.joined_at DESC`, [userId])).rows;
   }
@@ -232,11 +237,7 @@ export class QueueService {
       await requireOpenDrawer(client, branchId, branch.today);
       const user = (await client.query<{ name: string }>('SELECT name FROM users WHERE id=$1 AND registered_at IS NOT NULL', [customerId])).rows[0];
       if (!user) throw new ForbiddenException();
-      const active = await client.query(`SELECT 1 FROM salon_shifts WHERE branch_id=$1 AND service_date=$2 AND status='ACTIVE'
-        AND ($3::uuid IS NULL OR barber_id=$3) AND NOT EXISTS (SELECT 1 FROM unnest($4::uuid[]) AS wanted(id)
-          WHERE NOT EXISTS (SELECT 1 FROM barber_services bs WHERE bs.barber_id=salon_shifts.barber_id AND bs.service_id=wanted.id))
-        LIMIT 1`, [branchId, branch.today, input.barberId ?? null, input.serviceIds]);
-      if (!active.rowCount) throw new ConflictException({ code: 'NO_AVAILABLE_BARBER' });
+      await this.requireCustomerQueueBarber(client,branchId,branch.today,input.serviceIds,input.barberId);
       return this.add(client, customerId, branch, input, 'APP', customerId, user.name, null);
     }).then((entry) => {
       this.realtime.publish({ type: 'queue.changed', branchId, customerIds: [customerId] });
@@ -556,12 +557,9 @@ export class QueueService {
       const entry = (await client.query<Entry>(`SELECT * FROM salon_queue WHERE id=$1 AND service_date=$2 AND status='WAITING' FOR UPDATE`,
         [entryId,state.today])).rows[0];
       if (!entry) throw new ConflictException({ code:'QUEUE_CHANGE_CLOSED' });
-      await this.checkServiceChoice(client,row.branch_id,await this.entryServices(client,entryId),barberId ?? undefined);
-      const eligible = await client.query(`SELECT 1 FROM salon_shifts sh WHERE sh.branch_id=$1 AND sh.service_date=$2 AND sh.status='ACTIVE'
-        AND ($3::uuid IS NULL OR sh.barber_id=$3) AND NOT EXISTS (SELECT 1 FROM salon_queue_services s WHERE s.entry_id=$4 AND NOT EXISTS (
-          SELECT 1 FROM barber_services m WHERE m.barber_id=sh.barber_id AND m.service_id=s.service_id
-        )) LIMIT 1`,[row.branch_id,state.today,barberId ?? null,entryId]);
-      if (!eligible.rowCount) throw new ConflictException({ code:'NO_AVAILABLE_BARBER' });
+      const serviceIds = await this.entryServices(client,entryId);
+      await this.checkServiceChoice(client,row.branch_id,serviceIds,barberId ?? undefined);
+      await this.requireCustomerQueueBarber(client,row.branch_id,state.today,serviceIds,barberId);
       await client.query('UPDATE salon_queue SET barber_id=$2,manual_position=NULL WHERE id=$1',[entryId,barberId ?? null]);
       return { branchId:row.branch_id,entry:await this.readEntry(client,entryId) };
     });
@@ -609,6 +607,16 @@ export class QueueService {
         )) LIMIT 1`, [branchId,serviceIds]);
       if (!eligible.rowCount) throw new ConflictException({ code: 'NO_AVAILABLE_BARBER' });
     }
+  }
+
+  private async requireCustomerQueueBarber(client:PoolClient,branchId:string,date:string,serviceIds:string[],barberId?:string|null) {
+    const eligible = await client.query(`SELECT 1 FROM barber_booking_settings s
+      JOIN salon_shifts sh ON sh.branch_id=s.branch_id AND sh.barber_id=s.barber_id AND sh.service_date=$2 AND sh.status='ACTIVE'
+      WHERE s.branch_id=$1 AND ($3::uuid IS NULL OR s.barber_id=$3) AND ${bookableBarber}
+        AND NOT EXISTS (SELECT 1 FROM unnest($4::uuid[]) AS wanted(id) WHERE NOT EXISTS (
+          SELECT 1 FROM barber_services m WHERE m.barber_id=s.barber_id AND m.service_id=wanted.id
+        )) LIMIT 1`, [branchId,date,barberId ?? null,serviceIds]);
+    if (!eligible.rowCount) throw new ConflictException({ code:'NO_AVAILABLE_BARBER' });
   }
 
   private async copyServices(client: PoolClient, entryId: string, serviceIds: string[]) {

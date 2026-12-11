@@ -77,6 +77,7 @@ export interface BarberRecord {
   specialty?: string;
   hasApp: boolean;
   onShift?: boolean;
+  liveStatus?: StaffMember['liveStatus'];
   rating?: number | null;
   serviceIds: string[];
   avatarUrl?: string | null;
@@ -195,7 +196,7 @@ export function barberModel(record: BarberRecord, branch: SalonBranch): StaffMem
     role: record.role ?? 'BARBER', specialty: record.specialty ?? '', hasSmartphone: record.hasApp,
     inviteStatus: record.hasApp ? 'ACCEPTED' : 'NO_PHONE', assignedBranchId: branch.id, isFavorite: false,
     commissionType: 'PERCENT', commissionValue: 0, assignedServiceIds: record.serviceIds,
-    avatarUrl: mediaUri(record.avatarUrl), canPerformServices: true, onShift: record.onShift, rating: record.rating,
+    avatarUrl: mediaUri(record.avatarUrl), canPerformServices: true, onShift: record.onShift, liveStatus: record.liveStatus, rating: record.rating,
   };
 }
 

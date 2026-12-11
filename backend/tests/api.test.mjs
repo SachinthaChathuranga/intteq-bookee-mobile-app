@@ -359,6 +359,10 @@ test('customer web protects salon details and deletion requests and shares appoi
     assert.ok(mobileSalon.barbers.some(({ id, serviceIds }) => id === selection.barberId && serviceIds.includes(selection.serviceIds[0])));
     assert.equal(typeof mobileSalon.services[0].priceLkr, 'number');
     assert.ok(mobileSalon.barbers.every((row) => typeof row.onShift === 'boolean'));
+    assert.equal(mobileSalon.barbers.find(({ id }) => id === selection.barberId).liveStatus,'OFF_SHIFT');
+    const favouriteOtherBarber = `/customer/favourites/branches/${secondCashierBranch}/barbers/${selection.barberId}`;
+    assert.ok((await mobileCall(favouriteOtherBarber,mobileCustomer.accessToken,'PUT',{ saved:true })).ok);
+    assert.ok((await mobileCall(favouriteOtherBarber,mobileCustomer.accessToken,'PUT',{ saved:true })).ok);
     const ownHistory = '/appointments/mine/history';
     const deskBookings = [];
     for (const slot of [slots[1], slots[5]]) {
@@ -414,6 +418,17 @@ test('customer web protects salon details and deletion requests and shares appoi
     const arrive = (id) => mobileCall(`${branchPath}/appointments/${id}/arrive`, managerToken, 'POST');
     const firstEntry = await read(await arrive(firstVisit));
     await read(await mobileCall(`${branchPath}/queue/${firstEntry.id}/seat`, managerToken, 'POST', {}));
+    const readRoster = (id) => mobileCall(`/customer/salons/${id}`,customerToken).then((response) => read(response));
+    assert.equal((await readRoster(branchId)).barbers.find(({ id }) => id === selection.barberId).liveStatus,'SERVING');
+    const otherRoster = await readRoster(secondCashierBranch);
+    assert.equal(otherRoster.barberCount,otherRoster.barbers.length);
+    assert.ok(!otherRoster.barbers.some(({ id }) => id === selection.barberId));
+    const favouriteRoster = await read(await mobileCall('/customer/favourites',customerToken));
+    assert.equal(favouriteRoster.barbers.find(({ id,branchId }) => id === selection.barberId && branchId === secondCashierBranch).liveStatus,'UNAVAILABLE');
+    const wrongBranchSlots = await read(await mobileCall(`/customer/salons/${secondCashierBranch}/slots`,customerToken,'POST',{
+      barberId:selection.barberId,serviceIds:[otherRoster.services[0].id],
+    }));
+    assert.deepEqual(wrongBranchSlots,[]);
     const blockedArrival = await arrive(secondVisit);
     assert.equal(blockedArrival.status, 409);
     assert.equal((await blockedArrival.json()).code, 'CUSTOMER_ALREADY_IN_QUEUE');
@@ -498,9 +513,13 @@ test('customer web protects salon details and deletion requests and shares appoi
     assert.equal((await mobileCall(`${shiftPath}?${shiftRange}`, mobileCustomer.accessToken)).status, 403);
     assert.equal((await mobileCall(`${branchPath}/barbers/${customer.id}/shifts?${shiftRange}`, mobile.accessToken)).status, 403);
     assert.equal((await mobileCall(`${shiftPath}?from=${branchDate}&to=${previousShiftDate}`, mobile.accessToken)).status, 400);
+    assert.ok(['AVAILABLE','ON_SHIFT'].includes((await readRoster(branchId)).barbers.find(({ id }) => id === selection.barberId).liveStatus));
+    await read(await mobileCall(`${branchPath}/shifts/pause`,mobile.accessToken,'POST',{}));
+    assert.equal((await readRoster(branchId)).barbers.find(({ id }) => id === selection.barberId).liveStatus,'PAUSED');
     await read(await mobileCall(`${branchPath}/shifts/end`, mobile.accessToken, 'POST', {}));
     const [ended] = await readShifts(mobile.accessToken);
     assert.equal(ended.status, 'ENDED');
+    assert.equal((await readRoster(branchId)).barbers.find(({ id }) => id === selection.barberId).liveStatus,'OFF_SHIFT');
     assert.ok(ended.endedAt);
     assert.ok(ended.durationSeconds >= 0);
     const priorOnly = await read(await mobileCall(`${shiftPath}?from=${previousShiftDate}&to=${previousShiftDate}`, mobile.accessToken));

@@ -1,6 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import type { QueryResultRow } from 'pg';
 import { Database } from '../../database/database.js';
+import { assignedBarber, barberLiveStatus } from './customer-barbers.js';
 import { historyPage } from './customer-history.js';
 import type { CustomerHistoryQuery } from './customer-history.js';
 
@@ -51,14 +52,14 @@ export class VisitProfileService {
   }
 
   async barber(branchId:string,barberId:string) {
-    const member = (await this.database.query(`SELECT u.id,u.name,'/api/v1/media/' || u.avatar_id AS "avatarUrl",
-      s.has_app AS "hasApp",COALESCE(staff.specialty,'') AS specialty,br.name AS "branchName",b.name AS "salonName",
+    const member = (await this.database.query(`SELECT u.id,COALESCE(staff.name,u.name) AS name,'/api/v1/media/' || u.avatar_id AS "avatarUrl",
+      s.has_app AS "hasApp",COALESCE(staff.specialty,'') AS specialty,br.name AS "branchName",b.name AS "salonName",${barberLiveStatus},
       EXISTS (SELECT 1 FROM salon_shifts sh WHERE sh.barber_id=u.id AND sh.branch_id=br.id
         AND sh.service_date=(now() AT TIME ZONE br.time_zone)::date AND sh.status='ACTIVE') AS "onShift"
       FROM barber_booking_settings s JOIN users u ON u.id=s.barber_id JOIN branches br ON br.id=s.branch_id
       JOIN businesses b ON b.id=br.business_id LEFT JOIN salon_staff staff ON staff.user_id=u.id
         AND staff.owner_id=b.owner_id AND staff.archived_at IS NULL
-      WHERE s.branch_id=$1 AND s.barber_id=$2 AND s.accepts_appointments AND b.status='PUBLISHED' AND br.archived_at IS NULL`,
+      WHERE s.branch_id=$1 AND s.barber_id=$2 AND ${assignedBarber} AND b.status='PUBLISHED' AND br.archived_at IS NULL`,
     [branchId,barberId])).rows[0];
     if (!member) throw new NotFoundException({ code:'BARBER_UNAVAILABLE' });
     const [rating,reviews] = await Promise.all([

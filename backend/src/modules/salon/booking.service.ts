@@ -5,6 +5,7 @@ import { recordNotifications } from '../accounts/notifications.service.js';
 import { requireBranch, type BranchAccess } from './branch-access.js';
 import { requireOpenDrawer } from './cash-access.js';
 import { historyPage } from './customer-history.js';
+import { bookableBarber } from './customer-barbers.js';
 import type { CustomerHistoryQuery } from './customer-history.js';
 import { captureBarberWorkday, captureWorkday } from './payroll.service.js';
 import type { CompleteVisitInput } from './queue.inputs.js';
@@ -539,11 +540,8 @@ export class BookingService {
          SELECT count(*)::int FROM appointments a WHERE a.barber_id = s.barber_id
            AND a.start_at >= $4 AND a.start_at < $5 AND a.status NOT IN ('CANCELLED','REJECTED','NO_SHOW')
        ) AS count
-       FROM barber_booking_settings s JOIN role_assignments r
-         ON r.role = 'BARBER' AND r.branch_id = s.branch_id AND r.user_id = s.barber_id
-       WHERE s.branch_id = $1 AND s.accepts_appointments AND ($2::uuid IS NULL OR s.barber_id = $2)
-         AND NOT EXISTS (SELECT 1 FROM salon_work_branch_days w JOIN branches br ON br.id=w.branch_id
-           WHERE w.user_id=s.barber_id AND w.branch_id<>s.branch_id AND w.service_date=(now() AT TIME ZONE br.time_zone)::date)
+       FROM barber_booking_settings s
+       WHERE s.branch_id = $1 AND ${bookableBarber} AND ($2::uuid IS NULL OR s.barber_id = $2)
          AND NOT EXISTS (SELECT 1 FROM unnest($3::uuid[]) as wanted(id) WHERE NOT EXISTS (
            SELECT 1 FROM barber_services m WHERE m.barber_id = s.barber_id AND m.service_id = wanted.id
          ))

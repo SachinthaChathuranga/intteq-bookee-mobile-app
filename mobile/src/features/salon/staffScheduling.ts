@@ -70,6 +70,12 @@ export function canTakeBookings(member: StaffMember) {
     (member.canPerformServices ?? Boolean(member.assignedServiceIds?.length));
 }
 
+export function customerBarbersForServices(barbers: StaffMember[], choice: string, serviceIds: string[]) {
+  return barbers.filter((member) => member.liveStatus !== 'UNAVAILABLE' &&
+    (choice === ANY_WALK_IN_BARBER || member.id === choice || member.userId === choice) &&
+    (!member.assignedServiceIds || serviceIds.every((id) => member.assignedServiceIds?.includes(id))));
+}
+
 export function isAssignedBranchBarber(member: StaffMember, branchId: string) {
   return member.assignedBranchId === branchId && canTakeBookings(member);
 }

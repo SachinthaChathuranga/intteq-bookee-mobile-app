@@ -202,6 +202,7 @@ Phase 1 only builds salon features, but the code must not assume the platform is
 **Booking & queue** — see §5.1.
 - Live queue view: "2 people ahead of you", "Estimated wait: 18 minutes".
 - See which barbers are free / serving.
+- Customer branch rosters, booking slots and queue joins use the current branch assignment and service coverage. Live status distinguishes available, serving, paused and off shift. If a selected barber becomes unavailable at the branch, the customer chooses another barber or Any Barber explicitly.
 - Choose a specific barber **or** "Any barber".
 - Leave the queue any time before being called.
 
