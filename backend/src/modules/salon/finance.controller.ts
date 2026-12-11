@@ -6,7 +6,8 @@ import type { Environment } from '../../config/environment.js';
 import { AuthGuard, CurrentUser } from '../auth/auth.guard.js';
 import type { SignedInUser } from '../auth/session.service.js';
 import { CashierService } from './cashier.service.js';
-import { AddExpenseInput, AdvanceInput, CashCloseInput, ClosingInput, DayInput, OpeningInput, RangeInput, SettlementInput } from './finance.inputs.js';
+import { AddExpenseInput, AdvanceInput, CashCloseInput, ClosingInput, DayInput, OpeningInput, RangeInput,
+  SettlementInput, SettlementPreviewInput } from './finance.inputs.js';
 import { PayrollService } from './payroll.service.js';
 import { renderTransactionPdf } from './report-pdf.js';
 import type { ReportLanguage } from './report-pdf.js';
@@ -111,6 +112,13 @@ export class PayrollController {
   @Post('branches/:branchId/staff/:staffId/settlements')
   settle(@CurrentUser() user:SignedInUser,@Param('branchId',uuid) branchId:string,@Param('staffId',uuid) staffId:string,@Body() input:SettlementInput) {
     return this.payroll.settle(user.userId,branchId,staffId,input);
+  }
+
+  @Post('branches/:branchId/staff/:staffId/settlements/preview')
+  @HttpCode(200)
+  previewSettlement(@CurrentUser() user:SignedInUser,@Param('branchId',uuid) branchId:string,
+    @Param('staffId',uuid) staffId:string,@Body() input:SettlementPreviewInput) {
+    return this.payroll.previewSettlement(user.userId,branchId,staffId,input.dates);
   }
 
   @Delete('branches/:branchId/payouts/:paymentId')

@@ -84,7 +84,8 @@ export function OwnerBranchAnalyticsScreen({ route, navigation }: NativeStackScr
   const pastPaymentStaffIds = new Set(payouts.filter((payment) => payment.branchId === branchId &&
     payment.date >= startIso && payment.date <= endIso).map((payment) => payment.barberId));
   const barbers = [
-    ...staff.filter((member) => (member.assignedBranchId === branchId && canTakeBookings(member)) || workStaffIds.has(member.id)),
+    ...staff.filter((member) => ((member.assignedBranchId === branchId || member.managedBranchIds?.includes(branchId)) &&
+      canTakeBookings(member)) || workStaffIds.has(member.id)),
     ...Object.values(formerStaff).filter((member) => member.ownerId === ownerId &&
       (workStaffIds.has(member.id) || pastPaymentStaffIds.has(member.id))),
   ];
@@ -283,7 +284,9 @@ function BarberPerformance({ member, branchId, today, from, to, demoDays, former
   const paid = total > 0 && days.every((day) => day.paidOff || day.base + day.bonus === 0);
   return <Card padding="md" onPress={onPress}>
     <View style={styles.person}>
-      <StaffIdentity member={member} former={former} paymentStatus={demo || history.data ? paid ? 'paid' : 'unpaid' : undefined} />
+      <StaffIdentity member={member} former={former} paymentStatus={demo || history.data
+        ? paid ? 'paid' : total > 0 ? 'unpaid' : 'none'
+        : undefined} />
       <AppText variant="bodyBold" style={styles.payAmount}>
         {demo || history.data ? formatCurrency(total) : t(history.isError ? 'ui.expenses.saveUnavailable' : 'app.loading')}
       </AppText>

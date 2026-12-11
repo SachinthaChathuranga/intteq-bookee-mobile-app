@@ -1,16 +1,17 @@
 import { useMutation } from '@tanstack/react-query';
-import { recordBookeeAttendance } from '../../features/salon/bookeeActions';
+import { payoutErrorKey, previewStaffPayment, recordBookeeAttendance } from '../../features/salon/bookeeActions';
 import { payrollModel, useBookeePayroll } from '../../features/salon/bookeeMoney';
 import { useInteractiveMode } from '../../store/interactiveStore';
 import { Ionicons } from '@expo/vector-icons';
 import { useIsFocused } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppText } from '../../components/AppText';
 import { useBonusSettingsStore } from '../../features/salon/bonusSettingsStore';
-import { canSettleStaffBalance, formatWorkDuration, getStaffAdvances, getStaffPayBalances, payWorkdayKey, planStaffPayments, roundMoney, summarizeStaffWorkdays, type StaffPayBalance } from '../../features/salon/payroll';
+import { amountDue, canSettleStaffBalance, formatWorkDuration, getStaffAdvances, getStaffPayBalances, isPercentagePay,
+  payWorkdayKey, planStaffPayments, roundMoney, summarizeStaffWorkdays, type StaffPayBalance } from '../../features/salon/payroll';
 import { parseCashAmount } from '../../features/salon/pettyCash';
 import { canPayStaffAtBranch, getStaffWorkspaceMember } from '../../features/salon/staffScheduling';
 import { useT } from '../../i18n';
@@ -50,7 +51,7 @@ export function StaffIdentity({ member, owner = false, former = false, roleLabel
   owner?: boolean;
   former?: boolean;
   roleLabel?: string;
-  paymentStatus?: 'paid' | 'unpaid';
+  paymentStatus?: 'paid' | 'unpaid' | 'none';
 }) {
   const t = useT();
   const photo = useInteractiveStore((s) => s.registeredUsers.find((user) => user.id === member.userId)?.avatarUrl);
@@ -62,8 +63,9 @@ export function StaffIdentity({ member, owner = false, former = false, roleLabel
       <View style={styles.flex}>
         <AppText variant="bodyBold" numberOfLines={2}>{name}</AppText>
         {paymentStatus
-          ? <StatusDotLabel size="xs" tone={paymentStatus === 'paid' ? 'success' : 'warning'}
-              label={t(paymentStatus === 'paid' ? 'ui.payroll.salaryPaid' : 'ui.payroll.salaryUnpaid')} />
+          ? <StatusDotLabel size="xs" tone={paymentStatus === 'paid' ? 'success' : paymentStatus === 'unpaid' ? 'warning' : 'muted'}
+              label={t(paymentStatus === 'paid' ? 'ui.payroll.salaryPaid'
+                : paymentStatus === 'unpaid' ? 'ui.payroll.salaryUnpaid' : 'ui.payroll.noSalaryDue')} />
           : !former && <AppText variant="caption">{roleLabel ?? (member.phone || t('ui.payroll.noPhone'))}</AppText>}
       </View>
     </View>
@@ -111,7 +113,9 @@ function usePayroll(member: StaffMember | undefined, branchId?: string) {
     .filter((day) => !branchId || (day.branchIds.length === 1 && day.branchIds[0] === branchId)) : [];
   const previousDays = balances.filter((day) => day.date < today).reverse();
   const branchNames = (ids: string[]) => ids.map((id) => live?.branchNames.get(id) ?? branches.find((branch) => branch.id === id)?.name).filter(Boolean).join(' · ');
-  return { today, todayDays: balances.filter((day) => day.date === today), previousDays, advances: branchId ? advances.filter((advance) => advance.branchId === branchId) : advances, branchNames, balances };
+  return { today, todayDays: balances.filter((day) => day.date === today), previousDays,
+    advances: branchId ? advances.filter((advance) => advance.branchId === branchId) : advances,
+    branchNames, balances, history };
 }
 
 function DayMetrics({ day, branchNames }: { day: Day; branchNames: string }) {
@@ -164,10 +168,11 @@ function PayoutCorrection({ payout }: { payout: BarberPayoutRecord }) {
   }} />;
 }
 
-function PayDay({ day, onPay }: { day: Day; onPay?: (days: Day[]) => void }) {
+function PayDay({ day, member, onPay }: { day: Day; member: StaffMember; onPay?: (days: Day[]) => void }) {
   const t = useT();
   const { colors } = useTheme();
   const closed = useInteractiveStore((state) => Boolean(state.cashierVerifications[`${day.branchIds[0]}:${getLocalTodayIso()}`]));
+  const recordedRateDiffers = day.rule.type !== member.commissionType || day.rule.value !== member.commissionValue;
   return (
     <View style={[styles.stack, styles.payDetail, { borderColor: colors.border }]}>
       <View style={styles.row}>
@@ -204,7 +209,12 @@ function PayDay({ day, onPay }: { day: Day; onPay?: (days: Day[]) => void }) {
         <AppText variant="bodyBold" tone={day.cashDue > 0 ? 'warning' : 'default'}>{formatCurrency(day.cashDue)}</AppText>
       </View>
       {day.paidOff && <StatusDotLabel tone="success" label={t('ui.payroll.salaryPaid')} />}
-      {onPay && day.pending > 0 && day.cashDue > 0 && <AppText variant="caption">{t('ui.payroll.payAfterBookings')}</AppText>}
+      {recordedRateDiffers && <AppText variant="caption">{t('ui.payroll.recordedRate', {
+        rate: isPercentagePay(day.rule.type) ? `${day.rule.value}%` : formatCurrency(day.rule.value),
+      })}</AppText>}
+      {onPay && day.pending > 0 && <AppText variant="caption">{t('ui.payroll.payAfterBookings')}</AppText>}
+      {onPay && day.pending === 0 && !day.paidOff && amountDue(day) === 0 &&
+        <AppText variant="caption">{t('ui.payroll.noSalaryDue')}</AppText>}
       {onPay && canSettleStaffBalance(day) &&
         <Button label={day.cashDue > 0 ? t('ui.owner.markPaid', { amount: formatCurrency(day.cashDue) }) : t('ui.payroll.finishPayment')}
           leftIcon="checkmark-circle-outline" disabled={closed} onPress={() => onPay([day])} />}
@@ -217,8 +227,12 @@ function usePayConfirmation(member: StaffMember | undefined, balances: Day[], br
   const t = useT();
   const { showToast } = useToast();
   const settle = useInteractiveStore((state) => state.settleStaffDays);
+  const demo = useInteractiveMode((state) => state.demo);
   const [selection, setSelection] = useState<null | { dates: string[]; amount: number; credit: number; quoted: { key: string; cashDue: number }[] }>(null);
-  const confirm = (days: Day[]) => {
+  const [saving, setSaving] = useState(false);
+  const busy = useRef(false);
+  const confirm = async (days: Day[]) => {
+    if (!member || busy.current || selection) return;
     const dates = days.map(payWorkdayKey);
     const plan = planStaffPayments(balances, dates).sort((a, b) => a.date.localeCompare(b.date));
     if (!plan.length) return;
@@ -228,21 +242,52 @@ function usePayConfirmation(member: StaffMember | undefined, balances: Day[], br
       showToast({ title: t('ui.audit.drawerClosed'), tone: 'warning' });
       return;
     }
-    const amount = roundMoney(plan.reduce((sum, day) => sum + day.cashDue, 0));
-    const credit = roundMoney(plan.reduce((sum, day) => sum + day.advanceCredit, 0));
-    setSelection({ dates: plan.map(payWorkdayKey), amount, credit,
-      quoted: plan.map((day) => ({ key: payWorkdayKey(day), cashDue: day.cashDue })) });
+    const target = plan[0]?.branchIds[0];
+    busy.current = true;
+    setSaving(true);
+    try {
+      if (!demo && target && plan.every((day) => day.branchIds[0] === target)) {
+        const quote = await previewStaffPayment(member.id, target, plan.map((day) => day.date));
+        if (!quote.days.length) {
+          showToast({ title: t('ui.payroll.noSalaryDue'), tone: 'info' });
+          return;
+        }
+        const quoted = quote.days.map((day) => ({ key: payWorkdayKey({ date: day.date, branchIds: [target] }), cashDue: day.cashLkr }));
+        setSelection({ dates: quoted.map(({ key }) => key), quoted,
+          amount: roundMoney(quote.days.reduce((sum, day) => sum + day.cashLkr, 0)),
+          credit: roundMoney(quote.days.reduce((sum, day) => sum + day.advanceLkr, 0)) });
+      } else {
+        const amount = roundMoney(plan.reduce((sum, day) => sum + day.cashDue, 0));
+        const credit = roundMoney(plan.reduce((sum, day) => sum + day.advanceCredit, 0));
+        setSelection({ dates: plan.map(payWorkdayKey), amount, credit,
+          quoted: plan.map((day) => ({ key: payWorkdayKey(day), cashDue: day.cashDue })) });
+      }
+    } catch (error) {
+      showToast({ title: t(payoutErrorKey(error)), tone: 'warning' });
+    } finally {
+      busy.current = false;
+      setSaving(false);
+    }
   };
-  const cancel = () => setSelection(null);
+  const cancel = () => { if (!busy.current) setSelection(null); };
   const save = async () => {
-    if (!member || !selection) return;
-    const result = (await settle(member.id, selection.dates, selection.amount, branchId, selection.quoted));
-    cancel();
-    showToast({
-      title: result === null ? t('ui.payroll.paymentUnavailable')
-        : result > 0 ? t('ui.owner.payoutRecorded', { amount: formatCurrency(result) }) : t('ui.payroll.salaryPaid'),
-      tone: result === null ? 'warning' : 'success',
-    });
+    if (!member || !selection || busy.current) return;
+    busy.current = true;
+    setSaving(true);
+    try {
+      const result = await settle(member.id, selection.dates, selection.amount, branchId, selection.quoted);
+      showToast({
+        title: result === null ? t('ui.payroll.paymentUnavailable')
+          : result > 0 ? t('ui.owner.payoutRecorded', { amount: formatCurrency(result) }) : t('ui.payroll.salaryPaid'),
+        tone: result === null ? 'warning' : 'success',
+      });
+    } catch (error) {
+      showToast({ title: t(payoutErrorKey(error)), tone: 'warning' });
+    } finally {
+      busy.current = false;
+      setSaving(false);
+      setSelection(null);
+    }
   };
   const description = selection ? [
     t('ui.payroll.paymentSummary', { count: selection.dates.length, amount: formatCurrency(selection.amount) }),
@@ -252,10 +297,11 @@ function usePayConfirmation(member: StaffMember | undefined, balances: Day[], br
     confirm,
     cancel,
     save,
+    saving,
     description,
     dialog: <ConfirmationDialog visible={selection !== null}
       title={t('ui.payroll.confirmPayment')} cancelLabel={t('common.cancel')} confirmLabel={t('common.confirm')}
-      description={description} onCancel={cancel} onConfirm={save} />,
+      description={description} loading={saving} onCancel={cancel} onConfirm={save} />,
   };
 }
 
@@ -357,9 +403,12 @@ function StaffPayHome({ member, onBack, canPay = false, former = false, branchId
   const t = useT();
   const isFocused = useIsFocused();
   const [advancesOpen, setAdvancesOpen] = useState(false);
-  const { todayDays, previousDays, advances, branchNames, balances } = usePayroll(member, branchId);
+  const { todayDays, previousDays, advances, branchNames, balances, history } = usePayroll(member, branchId);
   const { confirm, dialog } = usePayConfirmation(member, balances, branchId);
   const demo = useInteractiveMode((state) => state.demo);
+  const currentBranch = branchId ?? member?.assignedBranchId;
+  const assignedHere = Boolean(currentBranch && (member?.assignedBranchId === currentBranch ||
+    member?.managedBranchIds?.includes(currentBranch)));
   const { showToast } = useToast();
   const attendance = useMutation({
     mutationFn: ({ branch, staff }: { branch: string; staff: string }) => recordBookeeAttendance(branch, staff),
@@ -372,23 +421,25 @@ function StaffPayHome({ member, onBack, canPay = false, former = false, branchId
       {member && <>
         <ScrollView contentContainerStyle={styles.content}>
           <Card><StaffIdentity member={member} former={former} /></Card>
+          {history.isLoading && <AppText>{t('app.loading')}</AppText>}
+          {history.isError && <Button variant="secondary" label={t('common.retry')} onPress={() => { void history.refetch(); }} />}
           {todayDays.map((day) => <Card key={payWorkdayKey(day)} style={styles.stack}>
             <AppText variant="heading3">{t('ui.owner.todayEarnings')}</AppText>
             <DayMetrics day={day} branchNames={branchNames(day.branchIds)} />
-            <PayDay day={day} onPay={canPay ? confirm : undefined} />
+            <PayDay day={day} member={member} onPay={canPay ? confirm : undefined} />
           </Card>)}
-          {!demo && !former && member.assignedBranchId && (!branchId || branchId === member.assignedBranchId)
+          {!demo && !former && currentBranch && assignedHere && history.data
             && attendance.data !== true &&
               <Button label={t('ui.payroll.recordAttendance')} variant="secondary" leftIcon="checkmark-circle-outline"
                 loading={attendance.isPending}
-                onPress={() => attendance.mutate({ branch: member.assignedBranchId!, staff: member.id })} />}
+                onPress={() => attendance.mutate({ branch: currentBranch, staff: member.id })} />}
           {canPay && <PayOutstanding days={previousDays} onPay={confirm} />}
           <Button label={t('ui.payroll.pastWork')} variant="secondary" leftIcon="calendar-outline"
             rightIcon="chevron-forward" onPress={openHistory} />
           <Button label={t('ui.payroll.advances')} variant="secondary" leftIcon="cash-outline"
             rightIcon="chevron-forward" onPress={() => setAdvancesOpen(true)} />
         </ScrollView>
-        <AdvanceSheet member={member} canPay={canPay && !former && (!branchId || member.assignedBranchId === branchId)} advances={advances} branchId={branchId}
+        <AdvanceSheet member={member} canPay={canPay && !former && assignedHere} advances={advances} branchId={branchId}
           visible={isFocused && advancesOpen} onClose={() => setAdvancesOpen(false)} />
       </>}
       {dialog}
@@ -420,7 +471,7 @@ export function PastStaffPayScreen({ route, navigation }: NativeStackScreenProps
   const staff = useInteractiveStore(getStaffWorkspaceMember);
   const member = staffId ? paymentMember : staff;
   const canPay = !!paymentMember;
-  const { previousDays, balances, today, branchNames } = usePayroll(member, branchId);
+  const { previousDays, balances, today, branchNames, history } = usePayroll(member, branchId);
   const payment = usePayConfirmation(member, balances, branchId);
   const [period, setPeriod] = useState<HistoryPeriod>('ALL');
   const [offset, setOffset] = useState(0);
@@ -463,7 +514,9 @@ export function PastStaffPayScreen({ route, navigation }: NativeStackScreenProps
           </Pressable>
         </View>}
         {canPay && <PayOutstanding days={days} onPay={payment.confirm} />}
-        {!days.length ? <Card><AppText variant="caption">{t('ui.owner.noWorkHistory')}</AppText></Card> :
+        {history.isLoading ? <AppText>{t('app.loading')}</AppText> :
+          history.isError ? <Button variant="secondary" label={t('common.retry')} onPress={() => { void history.refetch(); }} /> :
+          !days.length ? <Card><AppText variant="caption">{t('ui.owner.noWorkHistory')}</AppText></Card> :
           layout === 'CARDS' ? days.map((item) => (
             <Card key={payWorkdayKey(item)} style={styles.stack} onPress={() => openDay(item)}>
               <View style={styles.row}>
@@ -515,16 +568,16 @@ export function PastStaffPayScreen({ route, navigation }: NativeStackScreenProps
             })}
           </Card>}
       </ScrollView>}
-      <BottomSheet visible={isFocused && !!day} onClose={() => { payment.cancel(); setSelected(null); }}
+      <BottomSheet visible={isFocused && !!day} onClose={() => { if (!payment.saving) { payment.cancel(); setSelected(null); } }}
         title={t(payment.description ? 'ui.payroll.confirmPayment' : 'ui.payroll.workday')}
         subtitle={day ? formatIsoDateReadable(day.date) : undefined}
-        footer={payment.description ? <Button label={t('common.confirm')} onPress={payment.save} /> : undefined}>
-        {day && (payment.description ? <>
+        footer={payment.description ? <Button label={t('common.confirm')} loading={payment.saving} onPress={payment.save} /> : undefined}>
+        {day && member && (payment.description ? <>
           <AppText variant="body">{payment.description}</AppText>
-          <Button variant="secondary" label={t('common.cancel')} onPress={payment.cancel} />
+          <Button variant="secondary" label={t('common.cancel')} disabled={payment.saving} onPress={payment.cancel} />
         </> : <>
           <DayMetrics day={day} branchNames={branchNames(day.branchIds)} />
-          <PayDay day={day} onPay={canPay ? payment.confirm : undefined} />
+          <PayDay day={day} member={member} onPay={canPay ? payment.confirm : undefined} />
         </>)}
       </BottomSheet>
       {day ? null : payment.dialog}

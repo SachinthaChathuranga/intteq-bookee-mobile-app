@@ -70,3 +70,9 @@ export class SettlementInput {
   @IsOptional() @IsNumber({ maxDecimalPlaces:2 }) @Min(0.01) @Max(10000000)
   partialLkr?: number;
 }
+
+export class SettlementPreviewInput {
+  @ApiProperty({ type:[String] }) @IsArray() @ArrayMinSize(1) @ArrayMaxSize(366) @ArrayUnique()
+  @IsDateString({ strict:true }, { each:true }) @Matches(isoDay, { each:true })
+  dates!: string[];
+}

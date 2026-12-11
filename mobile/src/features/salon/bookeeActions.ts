@@ -30,6 +30,22 @@ const seatErrors: Record<string, TranslationKey> = {
   CASHIER_CLOSED: 'ui.audit.drawerClosed',
   NETWORK_ERROR: 'common.error.network',
 };
+const payoutErrors: Record<string, TranslationKey> = {
+  CASHIER_CLOSED: 'ui.audit.drawerClosed',
+  PAYROLL_PENDING_BOOKINGS: 'ui.payroll.payAfterBookings',
+  PAYOUT_PARTIALLY_RECORDED: 'ui.payroll.partialBatchSaved',
+  NETWORK_ERROR: 'common.error.network',
+};
+
+export function payoutErrorKey(error: unknown): TranslationKey {
+  return (error instanceof ApiError ? payoutErrors[error.code] : undefined) ?? 'ui.payroll.paymentUnavailable';
+}
+
+export function previewStaffPayment(staffId: string, branchId: string, dates: string[]) {
+  return bookee<{ days: { date: string; cashLkr: number; advanceLkr: number }[] }>(
+    `${branchRoute(branchId)}/staff/${staffId}/settlements/preview`, 'POST', { dates },
+  );
+}
 let bookingRetry: { key: string; requestId: string } | undefined;
 let contactChallenge: { challengeId: string; field: ProfileContactField; value: string } | undefined;
 
@@ -464,15 +480,20 @@ export const bookeeActions = {
     }
     if (batches.length !== 1 && (!quoted || roundMoney(batches.reduce((sum, batch) => sum + batch.expected, 0)) !== expected)) return null;
     let total = 0;
+    let recorded = false;
     try {
       for (const batch of batches) {
-        const result = await bookee<{ cashLkr: number }>(`${branchRoute(batch.branchId)}/staff/${id}/settlements`, 'POST', {
+        const result = await bookee<{ cashLkr: number; payments: unknown[] }>(`${branchRoute(batch.branchId)}/staff/${id}/settlements`, 'POST', {
           requestId: uuid.v4(), dates: batch.dates, expectedCashLkr: batches.length === 1 ? expected : batch.expected,
         });
+        recorded ||= result.payments.length > 0;
         total = roundMoney(total + result.cashLkr);
       }
       return total;
-    } catch { return null; }
+    } catch (error) {
+      if (recorded) throw new ApiError(409, 'PAYOUT_PARTIALLY_RECORDED');
+      throw error;
+    }
     finally { void refreshBookeeMoney(); }
   },
   voidPayout: async (id: string, branchId?: string) => {

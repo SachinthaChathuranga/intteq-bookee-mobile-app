@@ -697,8 +697,8 @@ test('PostgreSQL foundation supports OTP, social linking, session rotation, and 
       method, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    const readJson = async (response) => {
-      assert.equal(response.status, 200);
+    const readJson = async (response, expected = 200) => {
+      assert.equal(response.status, expected);
       return response.json();
     };
     assert.equal((await ownerRequest('/branches', 'GET', undefined, customerSession.accessToken)).status, 403);
@@ -880,6 +880,38 @@ test('PostgreSQL foundation supports OTP, social linking, session rotation, and 
       const reopenedSummary = await readJson(await otherRequest(`/summary?from=${date}&to=${date}`, 'GET'));
       assert.equal(reopenedSummary.close, null);
       assert.equal(reopenedSummary.cashAdjustmentLkr, 25);
+
+      const worker = await readJson(await ownerRequest('/team', 'POST', {
+        name: 'Settlement preview fixture', role: 'BARBER', hasSmartphone: false,
+        commissionType: 'DAILY', commissionValue: 1000, serviceIds: [templateId], branchIds: [assigned.id],
+      }), 201);
+      const { id: advanceId } = await readJson(await on(`/staff/${worker.id}/advances`, 'POST', {
+        amountLkr: 300, requestId: randomUUID(),
+      }), 201);
+      await seed.query('UPDATE salon_payouts SET service_date=$2 WHERE id=$1', [advanceId, previousDate]);
+      await seed.query(`INSERT INTO salon_workdays
+        (staff_id,branch_id,service_date,recorded_by,commission_type,commission_value,bonus_enabled)
+        SELECT $1,$2,day,$3,'DAILY',1000,false FROM unnest($4::date[]) AS day`,
+      [worker.id, assigned.id, ownerProfile.id, [previousDate, yesterday]]);
+      const workHistory = () => api.get(
+        `/api/v1/salon/staff/${worker.id}/work-history?from=${previousDate}&to=${date}&branchId=${assigned.id}`, owner.accessToken,
+      ).then(readJson);
+      const forecast = await workHistory();
+      assert.equal(forecast.days.find((item) => item.date === yesterday).cashDueLkr, 1000);
+      const settlementRoute = `/staff/${worker.id}/settlements`;
+      const chosen = { dates: [yesterday] };
+      const preview = await readJson(await on(`${settlementRoute}/preview`, 'POST', chosen));
+      assert.deepEqual(preview.days, [{ date: yesterday, cashLkr: 700, advanceLkr: 300 }]);
+      assert.equal((await workHistory()).payments.length, 1);
+      assert.equal((await on(settlementRoute, 'POST', { ...chosen, expectedCashLkr: 1000, requestId: randomUUID() })).status, 409);
+      assert.equal((await workHistory()).payments.length, 1);
+      const settled = await readJson(await on(settlementRoute, 'POST', {
+        ...chosen, expectedCashLkr: preview.days[0].cashLkr, requestId: randomUUID(),
+      }), 201);
+      assert.equal(settled.cashLkr, 700);
+      const updated = await workHistory();
+      assert.equal(updated.days.find((item) => item.date === yesterday).paidOff, true);
+      assert.equal(updated.advances[0].outstanding, 0);
     } finally {
       queueSocket.terminate();
     }

@@ -155,13 +155,22 @@ export class PayrollService {
     });
   }
 
+  async previewSettlement(actorId:string,branchId:string,staffId:string,dates:string[]) {
+    return this.database.transaction(async (client) => {
+      const { branch,member } = await this.settlementScope(client,actorId,branchId,staffId,dates);
+      await requireOpenDrawer(client,branchId,branch.today);
+      const actor = await financialActor(client,actorId,branch);
+      const plan = await this.planSettlement(client,member,branch,actor,dates);
+      return { days:plan.map(({ day,cash,allocations }) => ({
+        date:day.date,cashLkr:cash/100,advanceLkr:money(allocations.reduce((sum,row) => sum + row.amountLkr,0)),
+      })) };
+    });
+  }
+
   async settle(actorId:string,branchId:string,staffId:string,input:SettlementInput) {
     if (input.partialLkr !== undefined && input.dates.length !== 1) throw new BadRequestException({ code:'INVALID_PARTIAL_PAYOUT' });
     return this.change(branchId,async (client) => {
-      const branch = await requireBranch(client,actorId,branchId,['OWNER','MANAGER'],true);
-      const member = await this.member(client,staffId,true);
-      if (member.owner_id !== branch.ownerId) throw new NotFoundException({ code:'STAFF_UNAVAILABLE' });
-      if (input.dates.some((date) => date > branch.today)) throw new BadRequestException({ code:'INVALID_PAYROLL_DATE' });
+      const { branch,member } = await this.settlementScope(client,actorId,branchId,staffId,input.dates);
       const duplicate = await this.previous(client,actorId,staffId,branchId,input.requestId);
       if (duplicate.length) {
         if (duplicate.some((row) => row.kind === 'ADVANCE' || !input.dates.includes(row.date))) throw new ConflictException({ code:'PAYOUT_RETRY_CONFLICT' });
@@ -169,19 +178,14 @@ export class PayrollService {
       }
       await requireOpenDrawer(client,branchId,branch.today);
       const actor = await financialActor(client,actorId,branch);
-      const advances = await this.advances(client,staffId,actor.role === 'MANAGER' ? branchId : undefined);
+      const plan = await this.planSettlement(client,member,branch,actor,input.dates,input.partialLkr);
+      const totalCash = plan.reduce((sum,{ cash }) => sum + cash,0);
+      if (input.expectedCashLkr !== undefined && cents(input.expectedCashLkr) !== totalCash) {
+        throw new ConflictException({ code:'PAYOUT_AMOUNT_CHANGED' });
+      }
       const payments = [];
-      let totalCash = 0;
-      for (const date of [...input.dates].sort()) {
-        const day = await this.day(client,member,branchId,date);
-        if (!day.dueLkr) continue;
-        if (day.pending) throw new ConflictException({ code:'PAYROLL_PENDING_BOOKINGS' });
-        const { cashDueLkr,allocations } = allocateAdvances(advances,day);
-        const due = cents(cashDueLkr);
-        const cash = input.partialLkr === undefined ? due : cents(input.partialLkr);
-        if (cash > due) throw new ConflictException({ code:'PAYOUT_AMOUNT_CHANGED' });
-        if (!cash && !allocations.length) continue;
-        const payment = await this.addPayment(client,member,branch,actor,date,cash < due ? 'PARTIAL' : 'DAILY',cash/100,input.requestId,{
+      for (const { day,cash,due,allocations } of plan) {
+        const payment = await this.addPayment(client,member,branch,actor,day.date,cash < due ? 'PARTIAL' : 'DAILY',cash/100,input.requestId,{
           incomeLkr:day.incomeLkr,baseLkr:day.baseLkr,bonusLkr:day.bonusLkr,bonusRate:day.bonusRate,completed:day.completed,
         });
         for (const allocation of allocations) {
@@ -189,13 +193,34 @@ export class PayrollService {
             [payment.id,allocation.advanceId,allocation.amountLkr]);
         }
         payments.push({ ...payment,advanceAllocations:allocations.map(({ advanceId,amountLkr }) => ({ id:advanceId,amount:amountLkr })) });
-        totalCash += cash;
-      }
-      if (input.expectedCashLkr !== undefined && cents(input.expectedCashLkr) !== totalCash) {
-        throw new ConflictException({ code:'PAYOUT_AMOUNT_CHANGED' });
       }
       return { payments,cashLkr:totalCash/100 };
     });
+  }
+
+  private async settlementScope(client:PoolClient,actorId:string,branchId:string,staffId:string,dates:string[]) {
+    const branch = await requireBranch(client,actorId,branchId,['OWNER','MANAGER'],true);
+    const member = await this.member(client,staffId,true);
+    if (member.owner_id !== branch.ownerId) throw new NotFoundException({ code:'STAFF_UNAVAILABLE' });
+    if (dates.some((date) => date > branch.today)) throw new BadRequestException({ code:'INVALID_PAYROLL_DATE' });
+    return { branch,member };
+  }
+
+  private async planSettlement(client:PoolClient,member:Member,branch:BranchAccess,actor:FinancialActor,dates:string[],
+    partialLkr?:number) {
+    const advances = await this.advances(client,member.id,actor.role === 'MANAGER' ? branch.id : undefined);
+    const plan = [];
+    for (const date of [...dates].sort()) {
+      const day = await this.day(client,member,branch.id,date);
+      if (!day.dueLkr) continue;
+      if (day.pending) throw new ConflictException({ code:'PAYROLL_PENDING_BOOKINGS' });
+      const { cashDueLkr,allocations } = allocateAdvances(advances,day);
+      const due = cents(cashDueLkr);
+      const cash = partialLkr === undefined ? due : cents(partialLkr);
+      if (cash > due) throw new ConflictException({ code:'PAYOUT_AMOUNT_CHANGED' });
+      if (cash || allocations.length) plan.push({ day,cash,due,allocations });
+    }
+    return plan;
   }
 
   async void(actorId:string,branchId:string,paymentId:string) {
