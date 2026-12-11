@@ -136,7 +136,7 @@ Phase 1 only builds salon features, but the code must not assume the platform is
 
 **Shift management**
 - Shifts open automatically for assigned barbers with active services when the branch opens in its local timezone and its cashier is open. At branch closing, active visits and the waiting queue can be processed before the shift ends.
-- **End Shift** is the dashboard control for the barber's own shift and is also available to the branch receptionist, manager and owner in Floor Desk. Ending a shift manually takes that barber out of new bookings for the branch for the rest of the local day. The next working day opens automatically.
+- **End Shift** is available to barbers on their own dashboard and to receptionists and managers in Floor Desk. Owners end a shift in **Team → Member details**. Ending a shift manually takes that barber out of new bookings for the branch for the rest of the local day. The next working day opens automatically.
   - **A barber cannot end the shift while anyone is still waiting in their queue.**
   - The End Shift button opens a **Reassign** step: each waiting customer must be reassigned to another on-shift barber (with an "auto-assign all" option that uses §6 logic), or be marked Completed / No Show / Left.
   - Reassigned customers keep their original join time (no loss of place) and get a push notification: "You've been moved to Barber Amal's queue".
@@ -456,7 +456,7 @@ Design rule: each role sees only what it needs; **max 3 taps to any core feature
 - Transactions list + filters + export
 - Petty cash & expenses (opening petty cash, add expense, closing petty cash, summaries)
 - Branches (list, create/edit, hours, services & prices)
-- Barbers (list with live status, invite, commission, shift history, payouts, deactivate)
+- Team (live status, invite, commission, payouts, deactivate). Open a member's details for shift history and **End Shift**.
 - Reports (trend chart, top barber, popular services)
 - Back to customer app
 

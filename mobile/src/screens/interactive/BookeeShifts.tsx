@@ -1,15 +1,16 @@
 import { useState } from 'react';
+import { useIsFocused } from '@react-navigation/native';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Alert, View } from 'react-native';
 import { bookee } from '../../api/bookee';
 import { ApiError } from '../../api/client';
 import { AppText } from '../../components/AppText';
 import { endBarberShift } from '../../features/salon/bookeeActions';
-import { currentShift } from '../../features/salon/bookeeWorkspace';
+import { branchDate } from '../../features/salon/bookeeModels';
 import { formatWorkDuration } from '../../features/salon/payroll';
 import { useT } from '../../i18n';
 import { useInteractiveMode, useInteractiveStore } from '../../store/interactiveStore';
-import type { StaffMember } from '../../store/mockAppStore';
+import type { SalonBranch, StaffMember } from '../../store/mockAppStore';
 import { Button, Card, StatusDotLabel, spacing, useToast } from '../../ui';
 import { getLocalTodayIso } from '../../utils/bookingSlots';
 import { formatIsoDateReadable, shiftIsoDate } from '../../utils/reportDates';
@@ -17,9 +18,14 @@ import { formatIsoDateReadable, shiftIsoDate } from '../../utils/reportDates';
 const labels = { ACTIVE: 'shift.active', PAUSED: 'shift.paused', ENDED: 'shift.ended' } as const;
 type Shift = { id: string; date: string; status: keyof typeof labels; startedAt: string; endedAt: string | null; durationSeconds: number | null };
 
-export function BookeeShiftControls({ member, branchId, showHistory }: { member: StaffMember; branchId: string; showHistory: boolean }) {
+export function BookeeShiftControls({ member, branchId, status, canEnd, showHistory }: {
+  member: StaffMember;
+  branchId: string;
+  status?: Shift['status'];
+  canEnd: boolean;
+  showHistory?: boolean;
+}) {
   const demo = useInteractiveMode((state) => state.demo);
-  const status = useInteractiveStore(() => currentShift(branchId, member.id)?.status);
   const client = useQueryClient();
   const t = useT();
   const { showToast } = useToast();
@@ -31,7 +37,7 @@ export function BookeeShiftControls({ member, branchId, showHistory }: { member:
     setBusy(true);
     try {
       await endBarberShift(branchId, member.id);
-      void client.invalidateQueries({ queryKey: ['bookee-finance', 'shifts'] });
+      await client.invalidateQueries({ queryKey: ['bookee-finance', 'shifts'] });
       showToast({ title: t('shift.ended'), tone: 'success' });
     } catch (error) {
       const code = error instanceof ApiError ? error.code : undefined;
@@ -45,7 +51,7 @@ export function BookeeShiftControls({ member, branchId, showHistory }: { member:
   return <View style={{ gap: spacing.sm }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.sm }}>
       <StatusDotLabel label={t(status ? labels[status] : 'owner.status.off')} tone={status === 'ACTIVE' ? 'success' : 'muted'} />
-      {status && status !== 'ENDED' && <Button label={t('shift.end')} variant="secondary" size="sm"
+      {canEnd && status && status !== 'ENDED' && <Button label={t('shift.end')} variant="secondary" size="sm"
         fullWidth={false} loading={busy} onPress={() => Alert.alert(t('shift.end'), t('shift.endTodayConfirm', { name: member.name }), [
           { text: t('common.cancel'), style: 'cancel' },
           { text: t('shift.end'), style: 'destructive', onPress: () => { void endShift(); } },
@@ -55,15 +61,36 @@ export function BookeeShiftControls({ member, branchId, showHistory }: { member:
   </View>;
 }
 
-export function BookeeShiftHistory({ member, branchId, branchName }: { member: StaffMember; branchId: string; branchName?: string }) {
+export function BookeeTeamMemberShift({ member, branch, now }: { member: StaffMember; branch: SalonBranch; now: Date }) {
+  const isFocused = useIsFocused();
+  const t = useT();
+  const userId = useInteractiveStore((state) => state.currentUser.id);
+  const today = branchDate(now.toISOString(), branch.timeZone);
+  const query = useQuery({
+    queryKey: ['bookee-finance', 'shifts', userId, member.userId, branch.id, today, today],
+    enabled: isFocused && Boolean(member.userId),
+    queryFn: () => bookee<Shift[]>(`/salon/branches/${branch.id}/barbers/${member.userId}/shifts?from=${today}&to=${today}`),
+    refetchInterval: 30_000,
+  });
+  return <Card style={{ gap: spacing.sm }}>
+    <AppText variant="bodyBold">{branch.name}</AppText>
+    {query.isError ? <Button variant="secondary" label={t('common.retry')} onPress={() => { void query.refetch(); }} />
+      : query.isPending ? <AppText variant="caption">{t('app.loading')}</AppText>
+      : <BookeeShiftControls member={member} branchId={branch.id} status={query.data?.[0]?.status} canEnd />}
+    <BookeeShiftHistory member={member} branchId={branch.id} branchName={branch.name} today={today} />
+  </Card>;
+}
+
+function BookeeShiftHistory({ member, branchId, branchName, today = getLocalTodayIso() }: {
+  member: StaffMember; branchId: string; branchName?: string; today?: string;
+}) {
   const t = useT();
   const demo = useInteractiveMode((state) => state.demo);
   const userId = useInteractiveStore((state) => state.currentUser.id);
   const [open, setOpen] = useState(false);
-  const today = getLocalTodayIso();
   const from = shiftIsoDate(today, -29);
   const query = useQuery({
-    queryKey: ['bookee-finance', 'shifts', userId, member.userId, branchId, today],
+    queryKey: ['bookee-finance', 'shifts', userId, member.userId, branchId, from, today],
     enabled: !demo && open && Boolean(member.userId && branchId),
     queryFn: () => bookee<Shift[]>(`/salon/branches/${branchId}/barbers/${member.userId}/shifts?from=${from}&to=${today}`),
   });

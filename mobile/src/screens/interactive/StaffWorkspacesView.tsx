@@ -1,8 +1,8 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { bookee } from '../../api/bookee';
 import { useInteractiveMode } from '../../store/interactiveStore';
 import { normalizeProfileContact } from '../../utils/profileContact';
-import { BookeeShiftControls, BookeeShiftHistory } from './BookeeShifts';
+import { BookeeShiftControls, BookeeTeamMemberShift } from './BookeeShifts';
 import { currentShift, loadBranch, loadFloor, refreshWorkspace } from '../../features/salon/bookeeWorkspace';
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
@@ -301,6 +301,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
   const navigation = useNavigation<NativeStackNavigationProp<InteractiveStackParams>>();
   const now = useMinuteClock();
   const isFocused = useIsFocused();
+  const queryClient = useQueryClient();
   const t = useT();
   const { colors, gradients } = useTheme();
   const { showToast } = useToast();
@@ -1148,8 +1149,8 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                 </View>
               </View>
 
-              <BookeeShiftControls member={barber} branchId={branchId} showHistory={barber.id === workspaceMember?.id
-                && (role === 'barber' || role === 'manager')} />
+              <BookeeShiftControls member={barber} branchId={branchId} status={shiftStatus} canEnd={role !== 'owner'}
+                showHistory={barber.id === workspaceMember?.id && (role === 'barber' || role === 'manager')} />
               {role === 'manager' && barber.role === 'BARBER' && <Button variant="subtle"
                 label={t('ui.payroll.salary')} size="sm" fullWidth={false} leftIcon="wallet-outline"
                 onPress={() => navigation.push('StaffHistory', { staffId: barber.id, branchId })} />}
@@ -1656,15 +1657,16 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
 
   const renderStaffDetails = (member: StaffMember) => {
     const managed = branches.filter((branch) => getManagedBranchIds(member).includes(branch.id));
+    const shiftBranches = ownedBranches.filter((branch) => member.assignedBranchId === branch.id ||
+      (member.role !== 'MANAGER' && member.managedBranchIds?.includes(branch.id)));
     const isOwner = member.userId === currentUser.id && currentUser.accountRole === 'OWNER';
     const phone = isOwner ? currentUser.phone : member.phone;
     const dialablePhone = getDialablePhone(phone);
     const hasCurrentBookings = hasCurrentStaffBookings(member.id, bookings, todayIso);
     return <View style={styles.sectionStack}>
       {renderStaffCard(member, true)}
-      {canTakeBookings(member) && member.userId && (member.assignedBranchId || managed[0]?.id) &&
-        <BookeeShiftHistory member={member} branchId={member.assignedBranchId ?? managed[0]!.id}
-          branchName={managed.find((item) => item.id === member.assignedBranchId)?.name ?? managed[0]?.name} />}
+      {!demo && member.inviteStatus !== 'PENDING' && member.userId && canTakeBookings(member) &&
+        shiftBranches.map((branch) => <BookeeTeamMemberShift key={branch.id} member={member} branch={branch} now={now} />)}
       <Card style={styles.subStack}>
         <AppText variant="heading3">{t('ui.team.details')}</AppText>
         {!!member.specialty && <AppText variant="body">{member.specialty}</AppText>}
@@ -1751,6 +1753,9 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
       await refreshWorkspace();
       if (requestBranchId) await requests.refetch({ throwOnError: true });
       else if (floorBranch) await loadFloor(floorBranch.id);
+      else if (detailMember?.userId) await queryClient.invalidateQueries({
+        queryKey: ['bookee-finance', 'shifts', currentUser.id, detailMember.userId],
+      });
     } catch {
       showToast({ title: t('common.error.network'), tone: 'warning' });
     } finally {

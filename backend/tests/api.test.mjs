@@ -1044,6 +1044,10 @@ test('PostgreSQL foundation supports OTP, social linking, session rotation, and 
       assert.equal((await on('/finance/expenses', 'POST', expense)).status, 409);
       assert.equal((await on('/finance/reopen', 'POST', { date })).status, 200);
       assert.equal((await readJson(await api.get(customerBranchPath, customerSession.accessToken))).cashierClosed,false);
+      const endedByOwner = await readJson(await queueRequest('/shifts/end', { barberId: desk.userId }));
+      assert.equal(endedByOwner.status, 'ENDED');
+      const restartByOwner = await readJson(await queueRequest('/shifts/start', { barberId: desk.userId }), 409);
+      assert.equal(restartByOwner.code, 'SHIFT_CHANGE_UNAVAILABLE');
       assert.equal((await on('/finance/expenses', 'POST', expense)).status, 201);
       const report = await readJson(await ownerRequest(`/reports?from=${date}&to=${date}`, 'GET'));
       assert.equal(report.transactions[0].amountLkr, 1000);
