@@ -95,6 +95,8 @@ Phase 1 only builds salon features, but the code must not assume the platform is
 **Barber management**
 - Invite barbers to a branch via phone number or invite code.
 - Set commission per barber: **percentage** (e.g. 40% of each service) **or fixed amount**.
+- A pay rate or pay type change applies to the whole current workday in the branch’s local calendar. It recalculates today's earnings and the remaining balance using payments already made, and keeps earlier days at their recorded rates.
+- A barber's attendance is recorded when a shift or service starts. Completing a visit directly also records the workday.
 - Live shift status: who is on shift right now.
 - Shift history per barber (dates, start/end time, duration).
 - Deactivate or remove a barber from a branch.

@@ -585,6 +585,7 @@ test('past earnings keep their rates and settlements post to the worked branch',
     bookings: [
       booking('a', { isoDate: yesterday, status: 'COMPLETED' }),
       booking('b', { isoDate: yesterday, branchId: 'br-2', status: 'COMPLETED', amount: 2000 }),
+      booking('c', { isoDate: today, status: 'COMPLETED' }),
     ],
     staff: state().staff.map((item) => item.id === barber.id ? {
       ...item, commissionType: 'PERCENT', commissionValue: 40, bonusEnabled: true,
@@ -594,6 +595,7 @@ test('past earnings keep their rates and settlements post to the worked branch',
   assert.equal(state().updateStaffMember(barber.id, { ...member(), commissionValue: 50 }), true);
   assert.equal(state().saveOwnerBonusTiers([{ min: 0, max: null, rate: 10 }]), true);
   const balances = getStaffPayBalances(summarizeStaffWorkdays(member(), state().bookings, [], [], today, state().staffWorkdays), []);
+  assert.equal(balances.find((day) => day.date === today).base, 500);
   const worked = balances.filter((day) => day.date === yesterday);
   assert.deepEqual(worked.map((day) => [day.branchIds[0], day.base, day.bonus]), [
     [branchId, 400, 50], ['br-2', 800, 100],
@@ -612,6 +614,7 @@ test('past earnings keep their rates and settlements post to the worked branch',
 test('daily staff pay is retained without a booking and remains one daily amount after a branch change', () => {
   const receptionist = state().staff.find((item) => item.role === 'RECEPTIONIST');
   const staffId = receptionist.id;
+  setState({ staff: state().staff.map((item) => item.id === staffId ? { ...item, commissionType: 'DAILY', commissionValue: 1500 } : item) });
   state().recordWorkdays();
   assert.equal(state().assignStaffBranch(staffId, 'br-2'), true);
   state().recordWorkdays();
@@ -620,7 +623,7 @@ test('daily staff pay is retained without a booking and remains one daily amount
   const pastDays = summarizeStaffWorkdays(member(staffId), [], [], [], tomorrow, state().staffWorkdays)
     .filter((day) => day.date === today);
   assert.equal(pastDays.length, 2);
-  assert.equal(pastDays.reduce((sum, day) => sum + day.base, 0), receptionist.commissionValue);
+  assert.equal(pastDays.reduce((sum, day) => sum + day.base, 0), 1750);
 });
 
 test('salary advances carry forward and are reversible in settlement order', () => {

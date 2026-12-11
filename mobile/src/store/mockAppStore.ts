@@ -2733,7 +2733,12 @@ const createInteractiveState: StateCreator<MockAppState> = (set, get) => ({
     if ((member.assignedBranchId !== updated.assignedBranchId &&
       hasStaffBookingsOutsideBranch(updated, updated.assignedBranchId, state.bookings, state.staff, today)) ||
       hasIncompatibleStaffBooking(updated, state.bookings, state.masterServices, today)) return false;
-    set({ staffWorkdays: captureWorkdays(state, [member]), staff: state.staff.map((item) => item.id === staffId ? updated : item) });
+    const workdays = captureWorkdays(state, [member]);
+    const rate = { type: updated.commissionType, value: updated.commissionValue };
+    const revised = Object.entries(workdays).filter(([, day]) => day.staffId === staffId && day.date === today)
+      .map(([key, day]) => [key, { ...day, rule: rate }] as const);
+    set({ staffWorkdays: { ...workdays, ...Object.fromEntries(revised) },
+      staff: state.staff.map((item) => item.id === staffId ? updated : item) });
     return true;
   },
 

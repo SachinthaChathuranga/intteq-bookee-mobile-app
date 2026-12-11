@@ -1260,8 +1260,6 @@ export const si: Translations = {
   'ui.payroll.staffBonusRate': 'ප්‍රසාද අනුපාතය (%)',
   'ui.payroll.staffBonusHint': 'මූලික වැටුපෙන් විකල්ප ප්‍රතිශතයකි. ප්‍රසාදය අක්‍රිය කිරීමට 0 ඇතුළත් කරන්න.',
   'ui.payroll.staffBonusInvalid': '0 සිට 100 දක්වා අගයක් ඇතුළත් කරන්න.',
-  'ui.payroll.recordAttendance': 'අද පැමිණීම සටහන් කරන්න',
-  'ui.payroll.attendanceSaved': 'පැමිණීම සටහන් කළා.',
   'ui.payroll.pastWork': 'පෙර වැඩ ඉතිහාසය',
   'ui.payroll.allDates': 'සියලු දින',
   'ui.payroll.weekly': 'සතිපතා',

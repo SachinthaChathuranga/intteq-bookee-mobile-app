@@ -3,6 +3,7 @@ import type { PoolClient } from 'pg';
 import { Database } from '../../database/database.js';
 import { normalizeContact } from '../auth/credentials.js';
 import { AuthRateLimit } from '../auth/rate-limit.js';
+import { SalonRealtime } from './realtime.service.js';
 import type { BonusScheduleInput, PatchStaffInput, StaffInput } from './team.inputs.js';
 import { lockWorkUsers, requireDailyWorkBranch } from './work-branch.js';
 
@@ -49,7 +50,7 @@ const staffView = `s.id, s.user_id AS "userId", s.name, s.contact, s.role, s.spe
 
 @Injectable()
 export class TeamService {
-  constructor(private readonly database: Database, private readonly rateLimit: AuthRateLimit) {}
+  constructor(private readonly database: Database, private readonly rateLimit: AuthRateLimit, private readonly realtime: SalonRealtime) {}
 
   async list(ownerId: string) {
     await this.requireOwner(ownerId);
@@ -114,7 +115,7 @@ export class TeamService {
   }
 
   async edit(ownerId: string, staffId: string, input: PatchStaffInput) {
-    await this.write(async (client) => {
+    const affected = await this.write(async (client) => {
       await this.lockOwnerBranches(client, ownerId);
       const member = await this.lockMember(client, ownerId, staffId);
       const oldBranches = await this.branchIds(client, staffId);
@@ -125,6 +126,7 @@ export class TeamService {
       const role = input.role ?? member.role;
       const commission = input.commissionType ?? member.commission_type;
       const value = input.commissionValue ?? Number(member.commission_value);
+      const rateChanged = commission !== member.commission_type || value !== Number(member.commission_value);
       const serviceAssignmentChanged = input.serviceIds !== undefined || role !== member.role;
       const performer = input.canPerformServices ?? (serviceAssignmentChanged ? role !== 'BARBER' && serviceIds.length > 0 : member.can_perform_services);
       const inviteChanged = contact !== member.contact || (hasApp && !member.has_smartphone);
@@ -162,10 +164,17 @@ export class TeamService {
         [staffId, workerId, input.name?.trim() ?? member.name, contact, role, input.specialty?.trim() ?? member.specialty,
           hasApp, performer, commission, value, input.bonusEnabled ?? member.bonus_enabled, serviceIds, inviteChanged, workingBranch],
       )).rows[0];
+      if (rateChanged) {
+        await client.query(`UPDATE salon_workdays w SET commission_type=$2, commission_value=$3, rate_updated_at=clock_timestamp()
+          FROM branches br WHERE w.staff_id=$1 AND w.branch_id=br.id
+            AND w.service_date=(now() AT TIME ZONE br.time_zone)::date`, [staffId, commission, value]);
+      }
       if (membershipChanged) await this.saveBranches(client, staffId, branchIds);
       await client.query('UPDATE users SET name = $2 WHERE id = $1 AND registered_at IS NULL', [workerId, updated.name]);
       await this.projectRoles(client, updated);
+      return rateChanged ? [...new Set([...oldBranches, ...branchIds])] : [];
     });
+    for (const branchId of affected) this.realtime.publish({ type:'cashier.changed', branchId });
     return this.detail(ownerId, staffId);
   }
 

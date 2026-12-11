@@ -1260,8 +1260,6 @@ export const ta: Translations = {
   'ui.payroll.staffBonusRate': 'ஊக்கத்தொகை விகிதம் (%)',
   'ui.payroll.staffBonusHint': 'அடிப்படை ஊதியத்தின் விருப்ப சதவீதம். ஊக்கத்தொகையை நிறுத்த 0 ஐ உள்ளிடவும்.',
   'ui.payroll.staffBonusInvalid': '0 முதல் 100 வரையிலான விகிதத்தை உள்ளிடவும்.',
-  'ui.payroll.recordAttendance': 'இன்றைய வருகையைப் பதிவு செய்',
-  'ui.payroll.attendanceSaved': 'வருகை பதிவு செய்யப்பட்டது.',
   'ui.payroll.pastWork': 'முந்தைய பணி வரலாறு',
   'ui.payroll.allDates': 'அனைத்து தேதிகள்',
   'ui.payroll.weekly': 'வாராந்திரம்',

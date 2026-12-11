@@ -1262,8 +1262,6 @@ export const en = {
   'ui.payroll.staffBonusRate': 'Bonus rate (%)',
   'ui.payroll.staffBonusHint': 'Optional percentage of base pay. Enter 0 to turn off the bonus.',
   'ui.payroll.staffBonusInvalid': 'Enter a rate from 0 to 100.',
-  'ui.payroll.recordAttendance': 'Record today’s attendance',
-  'ui.payroll.attendanceSaved': 'Attendance recorded.',
   'ui.payroll.pastWork': 'Past work history',
   'ui.payroll.allDates': 'All dates',
   'ui.payroll.weekly': 'Weekly',

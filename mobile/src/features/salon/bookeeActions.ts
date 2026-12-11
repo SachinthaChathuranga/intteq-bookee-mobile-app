@@ -514,10 +514,6 @@ export const bookeeActions = {
   },
 };
 
-export function recordBookeeAttendance(branchId: string, staffId: string) {
-  return success(() => bookee(`${branchRoute(branchId)}/staff/${staffId}/attendance`, 'POST'));
-}
-
 export async function performShift(branchId: string, barberId: string, action: 'start' | 'pause' | 'resume' | 'end') {
   return success(() => bookee(`${branchRoute(branchId)}/shifts/${action}`, 'POST', { barberId: userBarberId(barberId) }),
     () => loadFloor(branchId));

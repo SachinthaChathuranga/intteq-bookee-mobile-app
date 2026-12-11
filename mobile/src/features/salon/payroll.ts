@@ -111,7 +111,10 @@ export function summarizeStaffDay(
   const paymentHistory = payouts.filter((payout) => payout.barberId === member.id && payout.date === date &&
     (!branchId || payout.branchId === branchId));
   const records = paymentHistory.filter((payout) => !payout.voidedBy);
-  const settlement = records.find((payout) => payout.settlement)?.settlement;
+  const savedSettlement = records.find((payout) => payout.settlement)?.settlement;
+  const rateChanged = savedSettlement && recorded &&
+    (savedSettlement.rule.type !== recorded.rule.type || savedSettlement.rule.value !== recorded.rule.value);
+  const settlement = rateChanged ? undefined : savedSettlement;
   const payments = records.filter((payout) => payout.type !== 'ADVANCE');
   const appliedAllocations = payments.flatMap((payout) => payout.advanceAllocations ?? []);
   const advanceApplied = roundMoney(appliedAllocations.reduce((sum, allocation) => sum + allocation.amount, 0));

@@ -75,6 +75,12 @@ export async function captureWorkday(client: PoolClient, staffId: string, branch
     FROM salon_staff s WHERE s.id=$1 ON CONFLICT DO NOTHING`, [staffId,branchId,date,actorId]);
 }
 
+export async function captureBarberWorkday(client: PoolClient, branch: BranchAccess, barberId: string, actorId: string) {
+  const staff = (await client.query<{ id: string }>(`SELECT id FROM salon_staff
+    WHERE user_id=$1 AND owner_id=$2 AND archived_at IS NULL`, [barberId, branch.ownerId])).rows[0];
+  if (staff) await captureWorkday(client,staff.id,branch.id,branch.today,actorId);
+}
+
 @Injectable()
 export class PayrollService {
   constructor(private readonly database: Database, private readonly realtime: SalonRealtime) {}
@@ -282,30 +288,34 @@ export class PayrollService {
   }
 
   private async day(client:Query,member:Member,branchId:string,date:string,activity?:DayActivity):Promise<Workday> {
+    const workday = (await client.query<{ commission_type:Rule; commission_value:number; bonus_enabled:boolean; bonus_tiers:Tier[]; rate_updated_at:string|null }>(
+      `SELECT commission_type,commission_value::float,bonus_enabled,bonus_tiers,rate_updated_at::text
+       FROM salon_workdays WHERE staff_id=$1 AND branch_id=$2 AND service_date=$3`,[member.id,branchId,date])).rows[0];
+    const amended = workday?.rate_updated_at ? workday : undefined;
     const totals = (await client.query<{
       income:number; all_income:number; completed:number; calculated:number; seconds:number|null; measured:number;
     }>(
       `SELECT COALESCE(sum(p.amount_lkr),0)::float AS income,
          (SELECT COALESCE(sum(amount_lkr),0)::float FROM salon_visit_payments WHERE staff_id=$1 AND service_date=$3) AS all_income,
          count(*)::int AS completed,
-         COALESCE(sum(CASE p.commission_type WHEN 'PERCENT' THEN p.amount_lkr*p.commission_value/100
-           WHEN 'PER_SERVICE_PERCENT' THEN round(p.amount_lkr*p.commission_value/100,2) WHEN 'FIXED' THEN p.commission_value ELSE 0 END),0)::float AS calculated,
+         COALESCE(sum(CASE COALESCE($4,p.commission_type) WHEN 'PERCENT' THEN p.amount_lkr*COALESCE($5,p.commission_value)/100
+           WHEN 'PER_SERVICE_PERCENT' THEN round(p.amount_lkr*COALESCE($5,p.commission_value)/100,2)
+           WHEN 'FIXED' THEN COALESCE($5,p.commission_value) ELSE 0 END),0)::float AS calculated,
          floor(sum(extract(epoch from (q.closed_at-q.started_at))) FILTER (WHERE q.closed_at>=q.started_at))::float AS seconds,
          count(*) FILTER (WHERE q.closed_at>=q.started_at)::int AS measured
        FROM salon_visit_payments p LEFT JOIN salon_queue q ON q.id=p.queue_entry_id
-       WHERE p.staff_id=$1 AND p.branch_id=$2 AND p.service_date=$3`,[member.id,branchId,date])).rows[0];
-    const workday = (await client.query<{ commission_type:Rule; commission_value:number; bonus_enabled:boolean; bonus_tiers:Tier[] }>(
-      `SELECT commission_type,commission_value::float,bonus_enabled,bonus_tiers
-       FROM salon_workdays WHERE staff_id=$1 AND branch_id=$2 AND service_date=$3`,[member.id,branchId,date])).rows[0];
+       WHERE p.staff_id=$1 AND p.branch_id=$2 AND p.service_date=$3`,
+    [member.id,branchId,date,amended?.commission_type ?? null,amended?.commission_value ?? null])).rows[0];
     const paid = (await client.query<{ paid:number; allocated:number; advance:number; outstanding:number; snapshot:Amounts|null }>(
       `SELECT COALESCE(sum(p.cash_lkr) FILTER (WHERE p.kind<>'ADVANCE'),0)::float AS paid,
         COALESCE(sum((SELECT sum(amount_lkr) FROM salon_advance_allocations WHERE settlement_id=p.id)),0)::float AS allocated,
         COALESCE(sum(p.cash_lkr) FILTER (WHERE p.kind='ADVANCE'),0)::float AS advance,
         COALESCE(sum(p.cash_lkr-COALESCE((SELECT sum(a.amount_lkr) FROM salon_advance_allocations a JOIN salon_payouts s ON s.id=a.settlement_id
           WHERE a.advance_id=p.id AND s.voided_at IS NULL),0)) FILTER (WHERE p.kind='ADVANCE'),0)::float AS outstanding,
-        (array_agg(p.snapshot ORDER BY p.created_at DESC,p.id) FILTER (WHERE p.snapshot IS NOT NULL))[1] AS snapshot
+        (array_agg(p.snapshot ORDER BY p.created_at DESC,p.id)
+          FILTER (WHERE p.snapshot IS NOT NULL AND ($4::timestamptz IS NULL OR p.created_at >= $4)))[1] AS snapshot
        FROM salon_payouts p WHERE p.staff_id=$1 AND p.branch_id=$2 AND p.service_date=$3 AND p.voided_at IS NULL`,
-    [member.id,branchId,date])).rows[0];
+    [member.id,branchId,date,workday?.rate_updated_at ?? null])).rows[0];
     let base = totals.calculated;
     if (workday?.commission_type === 'DAILY') {
       const first = (await client.query<{ branch_id:string }>(
@@ -327,7 +337,7 @@ export class PayrollService {
       paidLkr,dueLkr,advanceGivenLkr:paid.advance,advanceAppliedLkr:paid.allocated,
       outstandingAdvancesLkr:paid.outstanding,balanceLkr:money(dueLkr-paid.outstanding),workSeconds:totals.completed ? totals.seconds : 0,
       workDurationIncomplete:totals.measured < totals.completed,
-      paidOff:(Boolean(paid.snapshot) || pay.baseLkr+pay.bonusLkr > 0) && dueLkr === 0 };
+      paidOff:(paidLkr > 0 || Boolean(paid.snapshot) || pay.baseLkr+pay.bonusLkr > 0) && dueLkr === 0 };
   }
 
   private async member(client:Query,staffId:string,lock=false) {

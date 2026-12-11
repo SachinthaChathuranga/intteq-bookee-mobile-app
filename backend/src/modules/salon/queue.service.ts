@@ -13,7 +13,7 @@ import type { RangeInput } from './finance.inputs.js';
 import { validateRange } from './cashier.service.js';
 import { SalonRealtime } from './realtime.service.js';
 import { requireOpenDrawer } from './cash-access.js';
-import { captureWorkday } from './payroll.service.js';
+import { captureBarberWorkday, captureWorkday } from './payroll.service.js';
 import { claimWorkBranch, requireDailyWorkBranch, requireManagerWorkBranch } from './work-branch.js';
 
 type Status = 'WAITING' | 'CALLED' | 'IN_SERVICE' | 'COMPLETED' | 'NO_SHOW' | 'LEFT';
@@ -162,6 +162,7 @@ export class QueueService {
            RETURNING id,branch_id AS "branchId",barber_id AS "barberId",status,started_at AS "startedAt"`,
         [branchId, barberId, branch.today]);
         if (!started.rows[0]) throw new ConflictException({ code: 'SHIFT_ALREADY_ACTIVE' });
+        await captureBarberWorkday(client,branch,barberId,actorId);
         const followers = await client.query<{ user_id:string }>('SELECT user_id FROM favourite_barbers WHERE barber_id=$1 AND branch_id=$2',
           [barberId,branchId]);
         await recordNotifications(client,followers.rows.map(({ user_id }) => user_id),'barber-on-shift',
@@ -277,6 +278,7 @@ export class QueueService {
       await this.checkServiceChoice(client, branchId, input.serviceIds, barberId ?? undefined);
       if (entry.status === 'IN_SERVICE' && barberId && barberId !== entry.barber_id) {
         await claimWorkBranch(client, branch, actorId, barberId);
+        await captureBarberWorkday(client,branch,barberId,actorId);
       }
       await client.query(`UPDATE salon_queue SET barber_id=$2,manual_position=NULL,
         started_at=CASE WHEN status='IN_SERVICE' AND barber_id IS DISTINCT FROM $2 THEN now() ELSE started_at END,
@@ -367,6 +369,7 @@ export class QueueService {
         await this.authorizeBarber(client, actorId, branch, worker);
         await this.checkServiceChoice(client, branchId, await this.entryServices(client, entryId), worker);
         await claimWorkBranch(client, branch, actorId, worker);
+        await captureBarberWorkday(client,branch,worker,actorId);
         await client.query(`UPDATE salon_queue SET barber_id=$2,status='IN_SERVICE',started_at=now(),no_show_flagged=false WHERE id=$1`, [entryId,worker]);
       } else {
         if (entry.barber_id) await this.authorizeBarber(client, actorId, branch, entry.barber_id);

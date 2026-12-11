@@ -538,6 +538,9 @@ test('customer web protects salon details and deletion requests and shares appoi
     const winner = starts.findIndex(({ status }) => status === 200);
     const loser = 1 - winner;
     assert.equal((await starts[loser].json()).code, 'STAFF_WORK_BRANCH_LOCKED');
+    const attended = await fixtures.query('SELECT 1 FROM salon_workdays WHERE staff_id=$1 AND service_date=$2',
+      [[ownerStaff.id, otherWorker.id][winner], branchDate]);
+    assert.equal(attended.rowCount, 1);
     await read(await mobileCall(`${attempts[winner]}/complete`, ownerToken, 'POST', {}));
     const retry = await mobileCall(`${attempts[loser]}/seat`, ownerToken, 'POST', {});
     assert.equal(retry.status, 409);
@@ -804,6 +807,11 @@ test('PostgreSQL foundation supports OTP, social linking, session rotation, and 
       assert.equal(beforeWalkIn.branch.id, assigned.id);
       assert.equal(beforeWalkIn.services[0].templateId, templateId);
       assert.equal((await api.get('/api/v1/salon/staff/me', customerSession.accessToken)).status, 200);
+      assert.equal((await queueRequest('/shifts/start', { barberId: desk.userId })).status, 200);
+      const attendanceDate = beforeWalkIn.date;
+      const beforeService = await readJson(await api.get(`/api/v1/salon/staff/${desk.id}/work-history?from=${attendanceDate}&to=${attendanceDate}`, owner.accessToken));
+      assert.equal(beforeService.days[0].completed, 0);
+      assert.equal(beforeService.days[0].baseLkr, 2000);
       const walkIn = { requestId: randomUUID(), serviceIds: [serviceId], customerName: 'Walk-in test' };
       const entry = await queueRequest('/walk-ins', walkIn);
       assert.equal(entry.status, 201);
@@ -849,6 +857,21 @@ test('PostgreSQL foundation supports OTP, social linking, session rotation, and 
       const workAfterSettlement = await history();
       assert.equal(workAfterSettlement.outstandingAdvancesLkr, 3000);
       assert.equal(workAfterSettlement.advances[0].deductions[0].amountLkr, 2000);
+      const oldPayDate = new Date(Date.parse(date) - 30 * 86_400_000).toISOString().slice(0, 10);
+      await seed.query(`INSERT INTO salon_workdays (staff_id,branch_id,service_date,recorded_by,commission_type,commission_value,bonus_enabled)
+        VALUES ($1,$2,$3,$4,'DAILY',1500,false)`, [desk.id,assigned.id,oldPayDate,ownerProfile.id]);
+      const updateRate = (commissionType, commissionValue) => ownerRequest(`/team/${desk.id}`, 'PATCH', { commissionType, commissionValue });
+      assert.equal((await updateRate('FIXED', 2600)).status, 200);
+      const revised = (await history()).days[0];
+      assert.deepEqual(revised.rule, { type: 'FIXED', value: 2600 });
+      assert.equal(revised.baseLkr, 2600);
+      assert.equal(revised.paidLkr, 2000);
+      assert.equal(revised.dueLkr, 600);
+      assert.equal((await updateRate('PERCENT', 35)).status, 200);
+      assert.equal((await history()).days[0].baseLkr, 350);
+      const older = await readJson(await api.get(`/api/v1/salon/staff/${desk.id}/work-history?from=${oldPayDate}&to=${oldPayDate}`, owner.accessToken));
+      assert.equal(older.days[0].baseLkr, 1500);
+      assert.equal((await updateRate('DAILY', 2000)).status, 200);
       const drawer = await readJson(await on(`/finance/cashier?date=${date}`, 'GET'));
       assert.equal(drawer.cashIncomeLkr, 1000);
       assert.equal(drawer.expensesLkr, 100);

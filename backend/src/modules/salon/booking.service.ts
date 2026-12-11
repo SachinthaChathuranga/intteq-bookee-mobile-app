@@ -6,7 +6,7 @@ import { requireBranch, type BranchAccess } from './branch-access.js';
 import { requireOpenDrawer } from './cash-access.js';
 import { historyPage } from './customer-history.js';
 import type { CustomerHistoryQuery } from './customer-history.js';
-import { captureWorkday } from './payroll.service.js';
+import { captureBarberWorkday, captureWorkday } from './payroll.service.js';
 import type { CompleteVisitInput } from './queue.inputs.js';
 import { SalonRealtime } from './realtime.service.js';
 import { claimWorkBranch, requireDailyWorkBranch, requireManagerWorkBranch } from './work-branch.js';
@@ -359,6 +359,7 @@ export class BookingService {
       if (queued?.status === 'IN_SERVICE' && barberId !== booking.barberId) {
         await requireManagerWorkBranch(client,barberId,branch);
         await claimWorkBranch(client,branch,userId,barberId);
+        await captureBarberWorkday(client,branch,barberId,userId);
       }
       const start = input.startAt ? new Date(input.startAt) : booking.startAt;
       const duration = different ? Math.max(15,services.reduce((sum,svc) => sum+svc.durationMinutes,0))*minute : +booking.endAt-+booking.startAt;

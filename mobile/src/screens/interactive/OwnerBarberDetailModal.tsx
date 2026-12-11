@@ -1,5 +1,5 @@
-import { useMutation } from '@tanstack/react-query';
-import { payoutErrorKey, previewStaffPayment, recordBookeeAttendance } from '../../features/salon/bookeeActions';
+import { payoutErrorKey, previewStaffPayment } from '../../features/salon/bookeeActions';
+import { branchDate } from '../../features/salon/bookeeModels';
 import { payrollModel, useBookeePayroll } from '../../features/salon/bookeeMoney';
 import { useInteractiveMode } from '../../store/interactiveStore';
 import { Ionicons } from '@expo/vector-icons';
@@ -99,13 +99,14 @@ function usePayroll(member: StaffMember | undefined, branchId?: string) {
   const tiersByOwner = useBonusSettingsStore((state) => state.tiersByOwner);
   const workdays = useInteractiveStore((state) => state.staffWorkdays);
   const branches = useInteractiveStore((state) => state.branches);
-  const today = getLocalTodayIso();
+  const demo = useInteractiveMode((state) => state.demo);
   const relatedBranchId = member?.assignedBranchId ??
     payouts.find((payout) => payout.barberId === member?.id)?.branchId ??
     bookings.find((booking) => booking.barberId === member?.id)?.branchId;
-  const payrollOwner = ownerId ?? branches.find((branch) => branch.id === (branchId ?? relatedBranchId))?.ownerId;
+  const branch = branches.find((item) => item.id === (branchId ?? relatedBranchId));
+  const today = demo ? getLocalTodayIso() : branchDate(new Date().toISOString(), branch?.timeZone);
+  const payrollOwner = ownerId ?? branch?.ownerId;
   const tiers = (payrollOwner && tiersByOwner[payrollOwner]) || [];
-  const demo = useInteractiveMode((state) => state.demo);
   const history = useBookeePayroll(member?.id, today, branchId);
   const live = history.data && payrollModel(history.data);
   const advances = !demo ? (live?.advances ?? []) : member ? getStaffAdvances(member.id, payouts, today) : [];
@@ -168,7 +169,9 @@ function PayoutCorrection({ payout }: { payout: BarberPayoutRecord }) {
   }} />;
 }
 
-function PayDay({ day, member, onPay }: { day: Day; member: StaffMember; onPay?: (days: Day[]) => void }) {
+function PayDay({ day, member, showRecordedRate, onPay }: {
+  day: Day; member: StaffMember; showRecordedRate?: boolean; onPay?: (days: Day[]) => void;
+}) {
   const t = useT();
   const { colors } = useTheme();
   const closed = useInteractiveStore((state) => Boolean(state.cashierVerifications[`${day.branchIds[0]}:${getLocalTodayIso()}`]));
@@ -209,7 +212,7 @@ function PayDay({ day, member, onPay }: { day: Day; member: StaffMember; onPay?:
         <AppText variant="bodyBold" tone={day.cashDue > 0 ? 'warning' : 'default'}>{formatCurrency(day.cashDue)}</AppText>
       </View>
       {day.paidOff && <StatusDotLabel tone="success" label={t('ui.payroll.salaryPaid')} />}
-      {recordedRateDiffers && <AppText variant="caption">{t('ui.payroll.recordedRate', {
+      {showRecordedRate && recordedRateDiffers && <AppText variant="caption">{t('ui.payroll.recordedRate', {
         rate: isPercentagePay(day.rule.type) ? `${day.rule.value}%` : formatCurrency(day.rule.value),
       })}</AppText>}
       {onPay && day.pending > 0 && <AppText variant="caption">{t('ui.payroll.payAfterBookings')}</AppText>}
@@ -405,17 +408,9 @@ function StaffPayHome({ member, onBack, canPay = false, former = false, branchId
   const [advancesOpen, setAdvancesOpen] = useState(false);
   const { todayDays, previousDays, advances, branchNames, balances, history } = usePayroll(member, branchId);
   const { confirm, dialog } = usePayConfirmation(member, balances, branchId);
-  const demo = useInteractiveMode((state) => state.demo);
   const currentBranch = branchId ?? member?.assignedBranchId;
   const assignedHere = Boolean(currentBranch && (member?.assignedBranchId === currentBranch ||
     member?.managedBranchIds?.includes(currentBranch)));
-  const { showToast } = useToast();
-  const attendance = useMutation({
-    mutationFn: ({ branch, staff }: { branch: string; staff: string }) => recordBookeeAttendance(branch, staff),
-    onSuccess: (saved) => showToast({
-      title: t(saved ? 'ui.payroll.attendanceSaved' : 'ui.action.saveFailed'), tone: saved ? 'success' : 'warning',
-    }),
-  });
   return (
     <WorkspacePage title={t(canPay ? 'ui.owner.barberHistory' : 'ui.payroll.myEarnings')} onBack={onBack}>
       {member && <>
@@ -428,11 +423,6 @@ function StaffPayHome({ member, onBack, canPay = false, former = false, branchId
             <DayMetrics day={day} branchNames={branchNames(day.branchIds)} />
             <PayDay day={day} member={member} onPay={canPay ? confirm : undefined} />
           </Card>)}
-          {!demo && !former && currentBranch && assignedHere && history.data
-            && attendance.data !== true &&
-              <Button label={t('ui.payroll.recordAttendance')} variant="secondary" leftIcon="checkmark-circle-outline"
-                loading={attendance.isPending}
-                onPress={() => attendance.mutate({ branch: currentBranch, staff: member.id })} />}
           {canPay && <PayOutstanding days={previousDays} onPay={confirm} />}
           <Button label={t('ui.payroll.pastWork')} variant="secondary" leftIcon="calendar-outline"
             rightIcon="chevron-forward" onPress={openHistory} />
@@ -577,7 +567,7 @@ export function PastStaffPayScreen({ route, navigation }: NativeStackScreenProps
           <Button variant="secondary" label={t('common.cancel')} disabled={payment.saving} onPress={payment.cancel} />
         </> : <>
           <DayMetrics day={day} branchNames={branchNames(day.branchIds)} />
-          <PayDay day={day} member={member} onPay={canPay ? payment.confirm : undefined} />
+          <PayDay day={day} member={member} showRecordedRate onPay={canPay ? payment.confirm : undefined} />
         </>)}
       </BottomSheet>
       {day ? null : payment.dialog}
