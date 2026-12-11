@@ -10,7 +10,7 @@ import { useIsFocused, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { InteractiveStackParams } from '../../navigation/InteractiveNavigator';
 import { isPercentagePay } from '../../features/salon/payroll';
-import { ANY_WALK_IN_BARBER, canDeclineRequest, canManageBranch, canTakeBookings, canTakeWalkInServices, coversBooking, findWalkInCustomer, getBranchBookingRequests, getManagedBranchIds, getStaffWorkspaceBranch, getStaffWorkspaceMember, hasCurrentStaffBookings, isAssignedBranchBarber, isBookingInChairToday, isOwnedBranch, isWaitingGeneralWalkIn } from '../../features/salon/staffScheduling';
+import { ANY_WALK_IN_BARBER, canDeclineRequest, canManageBranch, canTakeBookings, canTakeWalkInServices, coversBooking, findWalkInCustomer, getBranchBookingRequests, getManagedBranchIds, getNextWalkInForChair, getStaffWorkspaceBranch, getStaffWorkspaceMember, hasCurrentStaffBookings, isAssignedBranchBarber, isBookingInChairToday, isOwnedBranch, isWaitingGeneralWalkIn, scheduledStart } from '../../features/salon/staffScheduling';
 import { useOwnerBonusTiers } from '../../features/salon/bonusSettingsStore';
 import { getSalonStatus, isSameSalon } from '../../features/salon/onboarding';
 import { StaffIdentity, WorkspacePage } from './OwnerBarberDetailModal';
@@ -347,6 +347,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
   const toggleBookingNoShowFlag = useInteractiveStore(
     (s) => s.toggleBookingNoShowFlag,
   );
+  const confirmBookingNoShow = useInteractiveStore((s) => s.confirmBookingNoShow);
   const confirmEndOfDayNoShows = useInteractiveStore(
     (s) => s.confirmEndOfDayNoShows,
   );
@@ -1099,8 +1100,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
           const upcoming = branchBookings
             .filter((b) => b.barberId === barber.id && b.status === 'APPROVED')
             .sort((a, b) => parseSlotToMins(a.timeSlot) - parseSlotToMins(b.timeSlot));
-          const canStartNextWalkIn = !inChair && generalQueue.some((booking) =>
-            !booking.noShowFlagged && coversBooking(barber, booking, masterServices));
+          const { next, blockedBy } = getNextWalkInForChair(branchBookings, barber, masterServices, now);
           const chairKey = `${branchId}:${barber.id}`;
           const isExpanded = expandedChairs[chairKey] ?? ownChairOnly;
 
@@ -1245,11 +1245,12 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
               </View>
             )}
 
-              {canStartNextWalkIn && (
+              {!inChair && next && (
                 <Button
                   size="sm"
                   leftIcon="play-outline"
                   label={t('ui.desk.startNext')}
+                  disabled={Boolean(blockedBy)}
                   onPress={async () => {
                     const result = await seatNextWalkIn(barber.id);
                     if (typeof result !== 'string') showToast({ title: t(result.errorKey), tone: 'warning' });
@@ -1257,6 +1258,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                   }}
                 />
               )}
+              {!inChair && blockedBy && <AppText variant="caption" tone="warning">{t('ui.desk.nextAppointmentConflict')}</AppText>}
 
               {upcoming.length > 0 ? (
                 <View style={styles.subStack}>
@@ -1280,7 +1282,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                     </View>
                     <Ionicons name={isExpanded ? 'chevron-up' : 'chevron-down'} size={16} color={colors.primary} />
                   </Pressable>
-                  {isExpanded && upcoming.map((u, index) => (
+                  {isExpanded && upcoming.map((u) => (
                     <View
                       key={u.id}
                       style={[
@@ -1394,7 +1396,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                                 variant="label"
                                 style={{ color: colors.onPrimary, fontSize: 10 }}
                               >
-                                {t(index === 0 && !canStartNextWalkIn ? 'ui.desk.startNext' : 'ui.desk.startService')}
+                                {t('ui.desk.startService')}
                               </AppText>
                             </Pressable>
                           )}
@@ -1465,6 +1467,11 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                           {!ownChairOnly && renderRemoveQueueBookingButton(u)}
                         </View>
                       </View>
+                      {u.noShowFlagged && !u.isWalkIn && scheduledStart(u, now) <= +now &&
+                        <Button size="sm" variant="secondary" label={t('ui.noshow.confirmBtn')} onPress={async () => {
+                          const saved = await confirmBookingNoShow(u.id);
+                          showToast({ title: t(saved ? 'ui.noshow.confirmedToast' : 'ui.action.saveFailed'), tone: saved ? 'success' : 'warning' });
+                        }} />}
                     </View>
                   ))}
                 </View>

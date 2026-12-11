@@ -78,6 +78,13 @@ export class StaffQueueController {
     return this.queue.callNext(user.userId, branchId, input.barberId ?? undefined);
   }
 
+  @Post('queue/start-next')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Pick and start the next eligible customer in one transaction' })
+  startNext(@CurrentUser() user: SignedInUser, @Param('branchId', uuid) branchId: string, @Body() input: QueueBarberInput) {
+    return this.queue.callNext(user.userId, branchId, input.barberId ?? undefined, true);
+  }
+
   @Post('queue/reassign-all')
   @HttpCode(200)
   reassignAll(@CurrentUser() user: SignedInUser, @Param('branchId', uuid) branchId: string, @Body() input: QueueBarberInput) {

@@ -100,6 +100,30 @@ test('a barber service enables their branch menu, and a manager works as a barbe
   assert.equal(isAssignedBranchBarber(member(manager.id), 'br-2'), false);
 });
 
+test('Start Next protects appointments and prioritizes the barber’s own waiting customer', () => {
+  now = new ActualDate(2026,11,9,12).getTime();
+  const barber = member();
+  setState({ staff: [...state().staff, ...['next-2','next-3'].map((id) => ({ ...barber, id }))] });
+  const general = ['general-1','general-2','general-3'].map((id,index) => booking(id, {
+    customerName:id, barberId:'ANY', isWalkIn:true, joinedAt:now-5000+index,
+  }));
+  const personal = booking('personal', { customerName:'Personal customer', barberId:'next-3', isWalkIn:true, joinedAt:now-1000 });
+  setState({ bookings: [
+    ...general,personal,booking('at-one-1',{ barberId:barber.id,timeSlot:'1:00 PM' }),
+    booking('at-one-2',{ barberId:'next-2',timeSlot:'1:00 PM' }),booking('at-twelve-five',{ barberId:'next-3',timeSlot:'12:05 PM' }),
+  ] });
+  assert.equal(state().seatNextWalkIn(barber.id),'general-1');
+  assert.equal(state().seatNextWalkIn('next-2'),'general-2');
+  assert.equal(state().seatNextWalkIn('next-3'),'');
+  assert.equal(state().seatBooking('personal'),'');
+  state().toggleBookingNoShowFlag('at-twelve-five');
+  assert.equal(state().confirmBookingNoShow('at-twelve-five'),false);
+  now += 5 * 60_000;
+  assert.equal(state().confirmBookingNoShow('at-twelve-five'),true);
+  assert.equal(state().seatNextWalkIn('next-3'),'Personal customer');
+  assert.equal(state().bookings.find(({ id }) => id === 'general-3').barberId,'ANY');
+});
+
 test('booking ownership and favourites follow the account after a rename and account switch', () => {
   state().quickDemoLogin('customer');
   state().updateCurrentUser({ name: 'Same customer name' });

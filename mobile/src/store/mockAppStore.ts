@@ -4,7 +4,7 @@ import { getStaffAdvances, getStaffPayBalances, planStaffPayments, roundMoney, s
 import { useBonusSettingsStore } from '../features/salon/bonusSettingsStore';
 import { createSalonLocations, isPublishedBranch, isSameSalon, validateSalonLocations, type SalonLocationDraft } from '../features/salon/onboarding';
 import { canRecordExpenseOn, summarizePettyCash } from '../features/salon/pettyCash';
-import { ANY_WALK_IN_BARBER, bookingServiceIds, canAccessCashier, canAssignStaffBooking, canCustomerChangeBookingTime, canDeclineRequest, canManageBranch, canPayStaffAtBranch, canReviewRequest, canTakeBookings, canTakeWalkInServices, countBranchBookingsBlockingClose, coversBooking, findWalkInCustomer, getNextWalkInForChair, getManagedBranchIds, getStaffWorkspaceMember, hasCurrentStaffBookings, hasIncompatibleStaffBooking, hasStaffBookingsOutsideBranch, isBookingInChairToday, isOwnedBranch, isWaitingGeneralWalkIn, staffWorkspaceRoles } from '../features/salon/staffScheduling';
+import { ANY_WALK_IN_BARBER, bookingServiceIds, canAccessCashier, canAssignStaffBooking, canCustomerChangeBookingTime, canDeclineRequest, canManageBranch, canPayStaffAtBranch, canReviewRequest, canTakeBookings, canTakeWalkInServices, countBranchBookingsBlockingClose, coversBooking, findWalkInCustomer, getNextWalkInForChair, getManagedBranchIds, getStaffWorkspaceMember, getWalkInReservation, hasCurrentStaffBookings, hasIncompatibleStaffBooking, hasStaffBookingsOutsideBranch, isBookingInChairToday, isOwnedBranch, isWaitingGeneralWalkIn, scheduledStart, staffWorkspaceRoles } from '../features/salon/staffScheduling';
 import { getBranchBookingWindows, isValidBranchHours, type BranchHoursDay } from '../utils/branchHours';
 import { normalizeDigits } from '../utils/format';
 import { getDialablePhone, normalizeSlMobile } from '../utils/phone';
@@ -277,6 +277,8 @@ export interface SalonBooking {
   duration: number;
   status: BookingStatus;
   joinedAt?: number;
+  queueStatus?: 'WAITING' | 'CALLED';
+  manualPosition?: number;
   startedAt?: number;
   completedAt?: number;
   requestedTarget?: BookingRequestTarget;
@@ -590,6 +592,7 @@ export interface MockAppState {
     customerName: string;
     flagged: boolean;
   };
+  confirmBookingNoShow: (bookingId: string) => boolean;
   confirmEndOfDayNoShows: (branchId?: string) => number;
   addWalkInBooking: (input: {
     branchId: string;
@@ -3124,6 +3127,8 @@ const createInteractiveState: StateCreator<MockAppState> = (set, get) => ({
       if (s.bookings.some((item) => item.barberId === barberId && isBookingInChairToday(item, today))) return s;
       if (general && !s.staff.some((member) => member.id === barberId && member.assignedBranchId === booking.branchId &&
         canTakeBookings(member) && coversBooking(member, booking, s.masterServices))) return s;
+      if (booking.isWalkIn && getWalkInReservation(s.bookings.filter((item) => item.branchId === booking.branchId &&
+        getBookingIsoDate(item) === today), barberId, booking.duration, new Date())) return s;
 
       customerName = booking.customerName;
       return {
@@ -3140,9 +3145,9 @@ const createInteractiveState: StateCreator<MockAppState> = (set, get) => ({
     const barber = s.staff.find((member) => member.id === barberId);
     if (!barber?.assignedBranchId || !canTakeBookings(barber)) return '';
     const today = getLocalTodayIso();
-    const next = getNextWalkInForChair(s.bookings.filter((booking) => getBookingIsoDate(booking) === today),
+    const { next, blockedBy } = getNextWalkInForChair(s.bookings.filter((booking) => getBookingIsoDate(booking) === today),
       barber, s.masterServices);
-    return next ? s.seatBooking(next.id, barberId) : '';
+    return next && !blockedBy ? s.seatBooking(next.id, barberId) : '';
   },
 
   toggleBookingNoShowFlag: (bookingId) => {
@@ -3157,6 +3162,17 @@ const createInteractiveState: StateCreator<MockAppState> = (set, get) => ({
       }),
     }));
     return { customerName, flagged };
+  },
+
+  confirmBookingNoShow: (bookingId) => {
+    const s = get();
+    const booking = s.bookings.find((item) => item.id === bookingId);
+    const now = new Date();
+    if (!booking || booking.isWalkIn || booking.status !== 'APPROVED' || !booking.noShowFlagged ||
+      getBookingIsoDate(booking) !== getLocalTodayIso(now) || scheduledStart(booking, now) > +now ||
+      !canUseBranch(s, booking.branchId) || !canAssignStaffBooking(s.role, getStaffWorkspaceMember(s), booking.branchId, booking.barberId)) return false;
+    set({ bookings: s.bookings.map((item) => item.id === bookingId ? { ...item, status: 'NO_SHOW', noShowFlagged: false } : item) });
+    return true;
   },
 
   confirmEndOfDayNoShows: (branchId) => {

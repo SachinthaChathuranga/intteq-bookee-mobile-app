@@ -58,6 +58,8 @@ interface Appointment {
   status: Status;
   originalBarberId: string | null;
 }
+type ScheduleInterval = Pick<Appointment,'id'|'branchId'|'barberId'|'startAt'|'endAt'> &
+  ({ status:Status; customerId:string } | { status:'IN_SERVICE'; customerId:string|null });
 
 const appointmentFields = `id, branch_id AS "branchId", barber_id AS "barberId", customer_id AS "customerId",
   start_at AS "startAt", end_at AS "endAt", booking_mode AS "bookingMode", status, request_target AS "requestTarget",
@@ -66,12 +68,12 @@ const timingFields = `(a.start_at AT TIME ZONE br.time_zone)::date::text AS date
   a.suggested_from_start_at AS "suggestedFromStartAt",a.shifted_by_minutes AS "shiftedByMinutes",
   CASE WHEN a.status='SUGGESTED' THEN a.start_at END AS "suggestedStartAt",
   CASE WHEN a.status='SUGGESTED' THEN a.barber_id END AS "suggestedBarberId",
-  q.id AS "queueEntryId",q.status AS "queueStatus",
+  q.id AS "queueEntryId",q.status AS "queueStatus",q.joined_at AS "joinedAt",q.manual_position AS "manualPosition",
   (a.status='APPROVED' AND COALESCE(q.no_show_flagged,a.no_show_flagged)) AS "noShowFlagged",q.started_at AS "startedAt",
   p.completed_at AS "completedAt",p.amount_lkr::float AS "amountLkr",p.original_lkr::float AS "originalLkr"`;
-const overlap = (start: number, end: number, item: Appointment) => start < +item.endAt && end > +item.startAt;
+const overlap = (start: number, end: number, item: ScheduleInterval) => start < +item.endAt && end > +item.startAt;
 
-function fit(window: Window, branchId: string, start: number, end: number, intervals: Appointment[]) {
+function fit(window: Window, branchId: string, start: number, end: number, intervals: ScheduleInterval[]) {
   if (!Number.isFinite(start) || start < +window.opensAt || end > +window.closesAt) return null;
   const conflicts = intervals.filter((item) => overlap(start, end, item));
   if (conflicts.length === 0) return { shift: null };
@@ -300,6 +302,10 @@ export class BookingService {
       if (input.action === 'cancel' || input.action === 'no-show') {
         if (booking.status !== 'APPROVED') throw new ConflictException({ code:'BOOKING_CHANGE_CLOSED' });
         if (input.action === 'cancel') await requireBranch(client,userId,booking.branchId,['OWNER','MANAGER','RECEPTIONIST']);
+        if (input.action === 'no-show' && (date !== branch.today ||
+            (await client.query('SELECT 1 WHERE $1::timestamptz > now()', [booking.startAt])).rowCount)) {
+          throw new ConflictException({ code:'BOOKING_CHANGE_CLOSED' });
+        }
         const status = input.action === 'cancel' ? 'CANCELLED' : 'NO_SHOW';
         await this.finishWaitingAppointment(client,booking,status);
         await recordNotifications(client,[booking.customerId],'booking-cancelled',status+':'+booking.id,{ bookingId,branchId:booking.branchId });
@@ -464,7 +470,7 @@ export class BookingService {
     await this.checkCustomerTime(client, booking.customerId, booking.startAt, booking.endAt, booking.id);
     if (result.shift) {
       const shifted = intervals.find((appointment) => appointment.id === result.shift?.id);
-      if (!shifted) throw new ConflictException({ code: 'SLOT_UNAVAILABLE' });
+      if (!shifted || shifted.status === 'IN_SERVICE') throw new ConflictException({ code: 'SLOT_UNAVAILABLE' });
       if (shifted.customerId === booking.customerId) throw new ConflictException({ code: 'SLOT_UNAVAILABLE' });
       await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [shifted.customerId]);
       await this.checkCustomerTime(client, shifted.customerId, result.shift.startAt, result.shift.endAt, shifted.id);
@@ -493,7 +499,7 @@ export class BookingService {
     return { ...best, startAt, endAt, target: choice.barberId && best.barber.hasApp ? 'BARBER' as const : 'DESK' as const };
   }
 
-  private pick(window: Window, branchId: string, start: number, end: number, barbers: Barber[], intervals: Appointment[]) {
+  private pick(window: Window, branchId: string, start: number, end: number, barbers: Barber[], intervals: ScheduleInterval[]) {
     let tightMatch: { barber: Barber; fit: NonNullable<ReturnType<typeof fit>> } | null = null;
     for (const barber of barbers) {
       const result = fit(window, branchId, start, end, intervals.filter((item) => item.barberId === barber.id));
@@ -548,10 +554,18 @@ export class BookingService {
   }
 
   private async readIntervals(client: Connection, window: Window, barberIds: string[], ignoreId?: string) {
-    return (await client.query<Appointment>(
-      `SELECT ${appointmentFields} FROM appointments WHERE barber_id = ANY($1::uuid[])
+    return (await client.query<ScheduleInterval>(
+      `SELECT id,branch_id AS "branchId",barber_id AS "barberId",start_at AS "startAt",end_at AS "endAt",status,customer_id AS "customerId"
+       FROM appointments WHERE barber_id = ANY($1::uuid[])
        AND status IN ('PENDING','SUGGESTED','APPROVED','COMPLETED') AND start_at < $2 AND end_at > $3
-       AND ($4::uuid IS NULL OR id <> $4)`, [barberIds, window.closesAt, window.opensAt, ignoreId ?? null],
+       AND ($4::uuid IS NULL OR id <> $4)
+       UNION ALL SELECT q.id,q.branch_id,q.barber_id,q.started_at,GREATEST(now(),q.started_at + duration.minutes * interval '1 minute'),
+         'IN_SERVICE',q.customer_id
+       FROM salon_queue q JOIN branches br ON br.id=q.branch_id
+       CROSS JOIN LATERAL (SELECT sum(duration_minutes) AS minutes FROM salon_queue_services WHERE entry_id=q.id) duration
+       WHERE q.status='IN_SERVICE' AND q.appointment_id IS NULL AND q.barber_id=ANY($1::uuid[]) AND q.started_at < $2
+         AND q.service_date=(now() AT TIME ZONE br.time_zone)::date`,
+    [barberIds, window.closesAt, window.opensAt, ignoreId ?? null],
     )).rows;
   }
 

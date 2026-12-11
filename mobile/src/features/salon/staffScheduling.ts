@@ -32,14 +32,37 @@ export function getNextWalkInForChair(
   bookings: SalonBooking[],
   barber: StaffMember,
   services: MasterService[],
+  now = new Date(),
 ) {
-  // Live walk-ins are appended in join order. Timed appointments keep their own seating controls.
-  return bookings.find((booking) =>
-    booking.branchId === barber.assignedBranchId && booking.isWalkIn && booking.joinedAt !== undefined &&
-    booking.status === 'APPROVED' && !booking.noShowFlagged &&
-    (booking.barberId === barber.id || isWaitingGeneralWalkIn(booking)) &&
-    coversBooking(barber, booking, services),
-  );
+  const waiting = bookings.filter((booking) => booking.branchId === barber.assignedBranchId && booking.status === 'APPROVED');
+  const ready = (booking: SalonBooking) => !booking.noShowFlagged && coversBooking(barber, booking, services) &&
+    (booking.isWalkIn || !!booking.queueEntryId);
+  const fifo = (a: SalonBooking, b: SalonBooking) => (a.joinedAt ?? 0) - (b.joinedAt ?? 0);
+  const personal = waiting.filter((booking) => booking.barberId === barber.id && ready(booking)).sort((a, b) =>
+    Number(b.queueStatus === 'CALLED') - Number(a.queueStatus === 'CALLED') ||
+    (a.manualPosition ?? Infinity) - (b.manualPosition ?? Infinity) || fifo(a, b));
+  const general = waiting.filter((booking) => isWaitingGeneralWalkIn(booking) && ready(booking)).sort(fifo);
+  const next = personal[0] ?? general[0];
+  if (!next || !next.isWalkIn) return { next };
+  const reservation = getWalkInReservation(waiting, barber.id, next.duration, now);
+  if (!reservation) return { next };
+  if (next.queueStatus !== 'CALLED' && ready(reservation)) return { next: reservation };
+  return { next, blockedBy: reservation };
+}
+
+export function getWalkInReservation(bookings: SalonBooking[], barberId: string, duration: number, now: Date) {
+  const finish = +now + duration * 60_000;
+  return bookings.filter((booking) => booking.barberId === barberId && !booking.isWalkIn && booking.status === 'APPROVED' &&
+    scheduledStart(booking, now) < finish).sort((a, b) => scheduledStart(a, now) - scheduledStart(b, now))[0];
+}
+
+export function scheduledStart(booking: SalonBooking, now: Date) {
+  if (booking.startsAt) return Date.parse(booking.startsAt);
+  const minutes = readTimedSlot(booking.timeSlot);
+  if (minutes === undefined) return Infinity;
+  const date = new Date(now);
+  date.setHours(0, minutes, 0, 0);
+  return +date;
 }
 
 export function canTakeBookings(member: StaffMember) {

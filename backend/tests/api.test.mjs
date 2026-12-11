@@ -91,6 +91,7 @@ test('Swagger exposes the authentication, customer web and Super Admin contracts
     assert.deepEqual(docs.paths['/api/v1/salon/staff/me'].get.security, [{ bearer: [] }]);
     assert.deepEqual(docs.paths['/api/v1/customer/queue/history'].get.security, [{ bearer: [] }]);
     assert.deepEqual(docs.paths['/api/v1/salon/branches/{branchId}/appointments/{appointmentId}/no-show-flag'].put.security, [{ bearer: [] }]);
+    assert.deepEqual(docs.paths['/api/v1/salon/branches/{branchId}/queue/start-next'].post.security, [{ bearer: [] }]);
     assert.deepEqual(docs.paths['/api/v1/owner/team/contact-lookup'].post.security, [{ bearer: [] }]);
     assert.ok(docs.paths['/api/v1/appointments/mine/history'].get);
     assert.ok(docs.paths['/api/v1/customer/visits/history'].get);
@@ -583,6 +584,62 @@ test('customer web protects salon details and deletion requests and shares appoi
     assert.ok(managerProfile.roles.includes('MANAGER'));
     assert.ok(!managerProfile.roles.includes('BARBER'));
     assert.equal((await mobileCall(`${branchPath}/finance/cashier?date=${branchDate}`, managerToken)).status, 200);
+
+    const walkInBranch = [branchId, secondCashierBranch][winner];
+    const walkInPath = `/salon/branches/${walkInBranch}`;
+    const walkInService = (await read(await mobileCall(`${walkInPath}/live-floor`, ownerToken))).services.find(({ durationMinutes }) => durationMinutes === 30);
+    const workers = [];
+    for (const number of [1, 2, 3]) {
+      workers.push(await read(await mobileCall('/owner/team', ownerToken, 'POST', {
+        name: `Walk-in barber ${number}`, role: 'BARBER', hasSmartphone: false, commissionType: 'PERCENT', commissionValue: 40,
+        branchIds: [walkInBranch], serviceIds: [walkInService.id],
+      }), 201));
+    }
+    const bookFor = async (barber, minutes, status = 'APPROVED') => {
+      const guest = (await fixtures.query("INSERT INTO users (name) VALUES ('Scheduled guest') RETURNING id")).rows[0].id;
+      const { id } = (await fixtures.query(`INSERT INTO appointments
+        (customer_id,branch_id,barber_id,request_id,booking_mode,request_target,status,start_at,end_at)
+        VALUES ($1,$2,$3,$4,'SPECIFIC','DESK',$5,now()+$6*interval '1 minute',now()+($6+30)*interval '1 minute') RETURNING id`,
+      [guest,walkInBranch,barber.userId,randomUUID(),status,minutes])).rows[0];
+      await fixtures.query(`INSERT INTO appointment_services (appointment_id,service_id,service_name,price_lkr,duration_minutes)
+        SELECT $1,id,name,price_lkr,duration_minutes FROM services WHERE id=$2`,[id,walkInService.id]);
+      return id;
+    };
+    await bookFor(workers[0], 60);
+    await bookFor(workers[1], 60);
+    const upcoming = await bookFor(workers[2], 5);
+    const general = [];
+    for (let turn = 0; turn < 3; turn += 1) general.push(await walkIn(walkInPath,walkInService.id));
+    const startNext = (barber) => mobileCall(`${walkInPath}/queue/start-next`,ownerToken,'POST',{ barberId:barber.userId });
+    const firstTwo = await Promise.all(workers.slice(0,2).map(async (barber) => read(await startNext(barber))));
+    assert.deepEqual(new Set(firstTwo.map(({ id }) => id)), new Set(general.slice(0,2).map(({ id }) => id)));
+    assert.ok(firstTwo.every(({ status }) => status === 'IN_SERVICE'));
+    const blocked = await startNext(workers[2]);
+    assert.equal(blocked.status, 409);
+    assert.equal((await blocked.json()).code,'NEXT_APPOINTMENT_CONFLICT');
+    assert.equal((await mobileCall(`${walkInPath}/queue/${general[2].id}/seat`,ownerToken,'POST',{ barberId:workers[2].userId })).status,409);
+    const ownGuest = await walkIn(walkInPath,walkInService.id,workers[2].userId);
+    await read(await mobileCall(`${walkInPath}/appointments/${upcoming}/no-show-flag`,ownerToken,'PUT',{ flagged:true }));
+    assert.equal((await startNext(workers[2])).status,409);
+    const resolveNoShow = () => mobileCall(`/appointments/staff/${upcoming}/decision`,ownerToken,'POST',{ action:'no-show' });
+    assert.equal((await resolveNoShow()).status,409);
+    await fixtures.query("UPDATE appointments SET start_at=now()-interval '1 minute',end_at=now()+interval '29 minutes' WHERE id=$1",[upcoming]);
+    assert.equal((await read(await resolveNoShow())).status,'NO_SHOW');
+    assert.equal((await read(await startNext(workers[2]))).id,ownGuest.id);
+    const nextFloor = await read(await mobileCall(`${walkInPath}/live-floor`,ownerToken));
+    assert.equal(nextFloor.entries.find(({ id }) => id === general[2].id).barberId,null);
+    await fixtures.query("UPDATE branch_hours SET opens_at='00:00',closes_at='23:59' WHERE branch_id=$1",[walkInBranch]);
+    const overlappingBooking = await bookFor(workers[2],5,'PENDING');
+    const overlapApproval = await mobileCall(`/appointments/staff/${overlappingBooking}/decision`,ownerToken,'POST',{ action:'approve' });
+    assert.equal(overlapApproval.status,409);
+    assert.equal((await overlapApproval.json()).code,'SLOT_UNAVAILABLE');
+    await read(await mobileCall(`${walkInPath}/queue/${ownGuest.id}/complete`,ownerToken,'POST',{}));
+    const stillWaiting = await walkIn(walkInPath,walkInService.id,workers[2].userId);
+    await read(await mobileCall(`/appointments/staff/${overlappingBooking}/decision`,ownerToken,'POST',{ action:'approve' }));
+    await read(await mobileCall(`${walkInPath}/appointments/${overlappingBooking}/arrive`,ownerToken,'POST'));
+    assert.equal((await read(await startNext(workers[2]))).appointmentId,overlappingBooking);
+    const waitingFloor = await read(await mobileCall(`${walkInPath}/live-floor`,ownerToken));
+    assert.equal(waitingFloor.entries.find(({ id }) => id === stillWaiting.id).status,'WAITING');
 
     assert.equal((await post('/auth/logout', {}, customerCookie)).status, 204);
     assert.equal((await web('/me', { cookie: customerCookie })).status, 401);

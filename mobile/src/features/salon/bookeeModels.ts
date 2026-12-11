@@ -100,6 +100,7 @@ export interface BookingRecord {
   suggestedBarberId?: string | null;
   status: string;
   queueStatus?: string | null;
+  manualPosition?: number | null;
   queueEntryId?: string | null;
   appointmentId?: string | null;
   joinedAt?: string;
@@ -199,10 +200,10 @@ export function barberModel(record: BarberRecord, branch: SalonBranch): StaffMem
 }
 
 export function bookingModel(record: BookingRecord, staff: StaffMember[], branch?: SalonBranch): SalonBooking {
-  const cameraStatus = record.queueStatus ?? record.status;
-  const status: BookingStatus = cameraStatus === 'IN_SERVICE' ? 'IN_CHAIR'
-    : cameraStatus === 'CALLED' || cameraStatus === 'WAITING' ? 'APPROVED'
-      : cameraStatus === 'LEFT' ? 'CANCELLED' : record.status as BookingStatus;
+  const queueStatus = record.queueStatus ?? record.status;
+  const status: BookingStatus = queueStatus === 'IN_SERVICE' ? 'IN_CHAIR'
+    : queueStatus === 'CALLED' || queueStatus === 'WAITING' ? 'APPROVED'
+      : queueStatus === 'LEFT' ? 'CANCELLED' : record.status as BookingStatus;
   const memberId = (userId: string) => staff.find((item) => item.userId === userId && item.assignedBranchId === record.branchId)?.id ??
     staff.find((item) => item.userId === userId)?.id ?? userId;
   const when = record.suggestedFromStartAt && status === 'SUGGESTED' ? record.suggestedFromStartAt : record.startAt ?? record.joinedAt;
@@ -221,6 +222,8 @@ export function bookingModel(record: BookingRecord, staff: StaffMember[], branch
     timeSlot: when ? localTime(when, zone) : '', amount: record.amountLkr ?? price, duration, status,
     serviceIds: record.services.map((item) => item.templateId ?? item.id), serviceNames: record.services.map(({ name }) => name),
     joinedAt: record.joinedAt ? Date.parse(record.joinedAt) : undefined,
+    queueStatus: queueStatus === 'WAITING' || queueStatus === 'CALLED' ? queueStatus : undefined,
+    manualPosition: record.manualPosition ?? undefined,
     startedAt: record.startedAt ? Date.parse(record.startedAt) : undefined, completedAt: visit ? Date.parse(visit) : undefined,
     requestedTarget: record.requestTarget === 'DESK' ? 'RECEPTIONIST' : record.requestTarget,
     requestedBarberId: record.bookingMode === 'ANY' ? 'ANY' : record.requestedBarberId ? memberId(record.requestedBarberId) : undefined,

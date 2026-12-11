@@ -28,6 +28,8 @@ const decision = (id: string) => `/appointments/staff/${id}/decision`;
 const seatErrors: Record<string, TranslationKey> = {
   CUSTOMER_ALREADY_IN_QUEUE: 'ui.desk.customerAlreadyInQueue',
   BARBER_CHAIR_BUSY: 'ui.desk.barberChairBusy',
+  NEXT_APPOINTMENT_CONFLICT: 'ui.desk.nextAppointmentConflict',
+  SHIFT_NOT_ACTIVE: 'ui.desk.startShiftFirst',
   CASHIER_CLOSED: 'ui.audit.drawerClosed',
   STAFF_WORK_BRANCH_LOCKED: 'ui.team.workBranchLocked',
   STAFF_WORK_BRANCH_ONLY: 'ui.team.workBranchOnly',
@@ -273,9 +275,8 @@ export const bookeeActions = {
     if (!branchId) return '';
     const base = branchRoute(branchId);
     try {
-      const picked = await bookee<{ id: string; customerName: string } | undefined>(`${base}/queue/call-next`, 'POST', { barberId: userBarberId(id) });
+      const picked = await bookee<{ customerName: string } | undefined>(`${base}/queue/start-next`, 'POST', { barberId: userBarberId(id) });
       if (!picked) return '';
-      await bookee(`${base}/queue/${picked.id}/seat`, 'POST', {});
       void refreshBookeeMoney();
       return picked.customerName;
     } catch (error) {
@@ -292,6 +293,11 @@ export const bookeeActions = {
     const flagged = !item.noShowFlagged;
     const ok = await success(() => bookee(`${branchRoute(item.branchId)}/${kind}/${target}/no-show-flag`, 'PUT', { flagged }), () => loadFloor(item.branchId));
     return { customerName: ok ? item.customerName : '', flagged: ok ? flagged : Boolean(item.noShowFlagged) };
+  },
+  confirmBookingNoShow: async (id: string) => {
+    const item = findBooking(id);
+    return Boolean(item?.noShowFlagged && !item.isWalkIn && await success(
+      () => bookee(decision(id), 'POST', { action: 'no-show' }), () => loadFloor(item.branchId)));
   },
   confirmEndOfDayNoShows: async (branchId?: string) => {
     const ids = branchId && branchId !== 'ALL' ? [branchId] : liveState().branches.filter((item) => item.ownerId === liveState().currentUser.id).map(({ id }) => id);

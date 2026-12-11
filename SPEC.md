@@ -308,11 +308,9 @@ All customers — app users, walk-ins, receptionist-added — use the same logic
 ### 6.2 Late assignment for the general queue (walk-in / "now")
 A general-queue customer is assigned to a barber **at the moment a barber is ready**, not when they join. This gives the shortest real wait because whichever barber frees up first takes them.
 
-When a barber taps **Call Next**, the system picks the earliest-joined customer among:
-1. that barber's own queue, and
-2. general-queue customers whose selected services this barber offers,
+When a barber taps **Start Next**, the system serves their own waiting customer first, in the queue’s order. If their own queue is empty, it picks the oldest compatible customer from the general queue. The entire walk-in service must fit before the next approved appointment. If the appointment customer is already waiting, they can be started first. An unarrived appointment continues to reserve its time until staff resolve it, including confirming a no-show after its start time.
 
-ordered by `joinedAt` (manual reorder by the barber overrides order within their own queue). Assignment is done in a DB transaction / row lock so two barbers can never call the same general-queue customer.
+The API picks and starts the customer in one transaction under the branch lock, so two barbers cannot start the same general-queue customer.
 
 On pickup the customer is notified: "Barber Amal will serve you".
 
