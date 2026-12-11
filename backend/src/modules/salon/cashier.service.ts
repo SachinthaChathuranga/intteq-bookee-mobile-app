@@ -61,9 +61,16 @@ export class CashierService {
       this.cash(this.database,branchId,range.from),
       this.cash(this.database,branchId,range.to),
       this.database.query<{ adjustment:number; next_opening:number|null }>(
-        `SELECT COALESCE(sum(closing_adjustment_lkr),0)::float AS adjustment,
-          (SELECT opening_lkr::float FROM salon_cash_days WHERE branch_id=$1 AND service_date=$4) AS next_opening
-          FROM salon_cash_days WHERE branch_id=$1 AND service_date BETWEEN $2 AND $3`,[branchId,range.from,range.to,nextDay]),
+        `SELECT (
+            COALESCE((SELECT sum(c.counted_lkr-c.expected_lkr) FROM salon_cash_closes c
+              WHERE c.branch_id=$1 AND c.service_date BETWEEN $2 AND $3 AND c.reopened_at IS NULL),0)
+            + COALESCE((SELECT sum(d.closing_adjustment_lkr) FROM salon_cash_days d
+              WHERE d.branch_id=$1 AND d.service_date BETWEEN $2 AND $3 AND NOT EXISTS (
+                SELECT 1 FROM salon_cash_closes c WHERE c.branch_id=d.branch_id AND c.service_date=d.service_date AND c.reopened_at IS NULL
+              )),0)
+          )::float AS adjustment,
+          (SELECT opening_lkr::float FROM salon_cash_days WHERE branch_id=$1 AND service_date=$4) AS next_opening`,
+      [branchId,range.from,range.to,nextDay]),
       this.database.query<{ total:number; completed:number }>(`SELECT COALESCE(sum(amount_lkr),0)::float AS total,count(*)::int AS completed
         FROM salon_visit_payments WHERE branch_id=$1 AND service_date BETWEEN $2 AND $3`,[branchId,range.from,range.to]),
       this.expenseEntries(branchId,range),
@@ -191,7 +198,7 @@ export class CashierService {
     return this.change(actorId, branchId, ['OWNER'], async (client, branch) => {
       if (date >= branch.today) throw new BadRequestException({ code:'INVALID_CASHIER_DATE' });
       await requireOpenDrawer(client, branchId,date);
-      const expired = await client.query(`UPDATE appointments SET status='CANCELLED',updated_at=now()
+      const expired = await client.query(`UPDATE appointments SET status='CANCELLED',no_show_flagged=false,updated_at=now()
         WHERE branch_id=$1 AND (start_at AT TIME ZONE $3)::date=$2 AND status IN ('PENDING','SUGGESTED','APPROVED')`,
       [branchId,date,branch.timeZone]);
       const queue = await client.query(`UPDATE salon_queue SET status='NO_SHOW',closed_at=now(),no_show_flagged=false
@@ -280,10 +287,10 @@ export class CashierService {
     const openingLkr = await this.effectiveOpening(client,branchId,date);
     return (await client.query<{
       expectedLkr:number; openingLkr:number; cashInDrawerLkr:number; close:{ carryLkr:number }|null;
-    }>(`SELECT $3::float AS "openingLkr",
+    }>(`SELECT COALESCE(c.expected_lkr-COALESCE(p.income,0)+COALESCE(e.total,0)+COALESCE(w.total,0),$3::numeric)::float AS "openingLkr",
       COALESCE(p.income,0)::float AS "cashIncomeLkr",COALESCE(e.total,0)::float AS "expensesLkr",COALESCE(w.total,0)::float AS "payoutsLkr",
-      COALESCE(d.closing_adjustment_lkr,0)::float AS "closingAdjustmentLkr",
-      ($3::numeric+COALESCE(p.income,0)-COALESCE(e.total,0)-COALESCE(w.total,0))::float AS "expectedLkr",
+      COALESCE(c.counted_lkr-c.expected_lkr,d.closing_adjustment_lkr,0)::float AS "closingAdjustmentLkr",
+      COALESCE(c.expected_lkr,$3::numeric+COALESCE(p.income,0)-COALESCE(e.total,0)-COALESCE(w.total,0))::float AS "expectedLkr",
       COALESCE(c.counted_lkr,$3::numeric+COALESCE(p.income,0)-COALESCE(e.total,0)-COALESCE(w.total,0)
         +COALESCE(d.closing_adjustment_lkr,0))::float AS "cashInDrawerLkr",
       CASE WHEN c.id IS NOT NULL THEN json_build_object('id',c.id,'countedLkr',c.counted_lkr,'carryLkr',c.carry_lkr,

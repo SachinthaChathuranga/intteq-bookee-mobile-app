@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, P
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { AuthGuard, CurrentUser } from '../auth/auth.guard.js';
 import type { SignedInUser } from '../auth/session.service.js';
-import { BonusScheduleInput, PatchStaffInput, StaffInput } from './team.inputs.js';
+import { BonusScheduleInput, PatchStaffInput, StaffContactLookupInput, StaffInput } from './team.inputs.js';
 import { TeamService } from './team.service.js';
 
 const uuid = new ParseUUIDPipe({ version: '4' });
@@ -17,6 +17,12 @@ export class TeamController {
   @Get('team')
   list(@CurrentUser() user: SignedInUser) {
     return this.team.list(user.userId);
+  }
+
+  @Post('team/contact-lookup')
+  @HttpCode(200)
+  lookupContact(@CurrentUser() user:SignedInUser,@Body() input:StaffContactLookupInput) {
+    return this.team.lookupContact(user.userId,input.identifier);
   }
 
   @Get('team/:staffId')

@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseEnumPipe, ParseUUIDPipe, Patch, Post, Put, Query, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiParam, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
 import { AuthGuard, CurrentUser } from '../auth/auth.guard.js';
 import type { SignedInUser } from '../auth/session.service.js';
 import { RangeInput } from './finance.inputs.js';
@@ -21,6 +21,13 @@ export class StaffQueueController {
   @Get('live-floor')
   floor(@CurrentUser() user: SignedInUser, @Param('branchId', uuid) branchId: string) {
     return this.queue.floor(user.userId, branchId);
+  }
+
+  @Get('barbers/:barberId/shifts')
+  @ApiOperation({ summary: 'Read one barber’s shifts for a branch and inclusive date range' })
+  shiftHistory(@CurrentUser() user: SignedInUser, @Param('branchId', uuid) branchId: string,
+    @Param('barberId', uuid) barberId: string, @Query() range: RangeInput) {
+    return this.queue.shiftHistory(user.userId, branchId, barberId, range);
   }
 
   @Post('shifts/:action')
@@ -51,6 +58,12 @@ export class StaffQueueController {
   @HttpCode(200)
   arrive(@CurrentUser() user: SignedInUser, @Param('branchId', uuid) branchId: string, @Param('appointmentId', uuid) appointmentId: string) {
     return this.queue.arrive(user.userId, branchId, appointmentId);
+  }
+
+  @Put('appointments/:appointmentId/no-show-flag')
+  flagAppointment(@CurrentUser() user:SignedInUser,@Param('branchId',uuid) branchId:string,
+    @Param('appointmentId',uuid) appointmentId:string,@Body() input:QueueFlagInput) {
+    return this.queue.flagAppointment(user.userId,branchId,appointmentId,input.flagged);
   }
 
   @Put('queue/:entryId/assign')

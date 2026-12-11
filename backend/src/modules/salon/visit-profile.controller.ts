@@ -1,8 +1,9 @@
-import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Put, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Put, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { IsInt, IsOptional, IsString, Length, Matches, Max, MaxLength, Min } from 'class-validator';
 import { AuthGuard, CurrentUser } from '../auth/auth.guard.js';
 import type { SignedInUser } from '../auth/session.service.js';
+import { CustomerHistoryQuery } from './customer-history.js';
 import { VisitProfileService } from './visit-profile.service.js';
 
 const uuid = new ParseUUIDPipe({ version:'4' });
@@ -30,6 +31,11 @@ export class VisitProfileController {
   @Get('visits')
   history(@CurrentUser() user:SignedInUser) {
     return this.visits.history(user.userId);
+  }
+
+  @Get('visits/history')
+  pagedHistory(@CurrentUser() user:SignedInUser,@Query() query:CustomerHistoryQuery) {
+    return this.visits.pagedHistory(user.userId,query);
   }
 
   @Get('salons/:branchId/barbers/:barberId')

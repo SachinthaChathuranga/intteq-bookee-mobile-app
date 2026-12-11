@@ -1,10 +1,11 @@
-import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { IsIn, IsISO8601, IsOptional, IsString, IsUUID, Matches, MaxLength, ValidateIf } from 'class-validator';
 import { AuthGuard, CurrentUser } from '../auth/auth.guard.js';
 import type { SignedInUser } from '../auth/session.service.js';
 import { BookingService } from './booking.service.js';
 import { ServicesInput, StaffEditBookingInput } from './booking.inputs.js';
+import { CustomerHistoryQuery } from './customer-history.js';
 import { CompleteVisitInput } from './queue.inputs.js';
 
 const uuid = new ParseUUIDPipe({ version: '4' });
@@ -37,6 +38,11 @@ export class AppointmentController {
   @Get('mine')
   mine(@CurrentUser() user: SignedInUser) {
     return this.bookings.list(user.userId);
+  }
+
+  @Get('mine/history')
+  history(@CurrentUser() user: SignedInUser, @Query() query: CustomerHistoryQuery) {
+    return this.bookings.history(user.userId, query);
   }
 
   @Get('branches/:branchId/requests')

@@ -4,6 +4,8 @@ import { Database } from '../../database/database.js';
 import { recordNotifications } from '../accounts/notifications.service.js';
 import { requireBranch } from './branch-access.js';
 import { requireOpenDrawer } from './cash-access.js';
+import { historyPage } from './customer-history.js';
+import type { CustomerHistoryQuery } from './customer-history.js';
 import { captureWorkday } from './payroll.service.js';
 import type { CompleteVisitInput } from './queue.inputs.js';
 import { SalonRealtime } from './realtime.service.js';
@@ -16,6 +18,7 @@ interface Connection {
   query<T extends QueryResultRow>(sql: string, values?: unknown[]): Promise<QueryResult<T>>;
 }
 type Status = 'PENDING' | 'SUGGESTED' | 'APPROVED' | 'CANCELLED' | 'REJECTED' | 'COMPLETED' | 'NO_SHOW';
+const assignedWorkStatuses: readonly Status[] = ['APPROVED', 'COMPLETED', 'NO_SHOW'];
 
 export interface BookingChoice {
   serviceIds: string[];
@@ -61,7 +64,8 @@ const timingFields = `(a.start_at AT TIME ZONE br.time_zone)::date::text AS date
   a.suggested_from_start_at AS "suggestedFromStartAt",a.shifted_by_minutes AS "shiftedByMinutes",
   CASE WHEN a.status='SUGGESTED' THEN a.start_at END AS "suggestedStartAt",
   CASE WHEN a.status='SUGGESTED' THEN a.barber_id END AS "suggestedBarberId",
-  q.id AS "queueEntryId",q.status AS "queueStatus",COALESCE(q.no_show_flagged,false) AS "noShowFlagged",q.started_at AS "startedAt",
+  q.id AS "queueEntryId",q.status AS "queueStatus",
+  (a.status='APPROVED' AND COALESCE(q.no_show_flagged,a.no_show_flagged)) AS "noShowFlagged",q.started_at AS "startedAt",
   p.completed_at AS "completedAt",p.amount_lkr::float AS "amountLkr",p.original_lkr::float AS "originalLkr"`;
 const overlap = (start: number, end: number, item: Appointment) => start < +item.endAt && end > +item.startAt;
 
@@ -171,7 +175,23 @@ export class BookingService {
   }
 
   async list(userId: string) {
-    const result = await this.database.query(
+    return this.listRows(userId, 200);
+  }
+
+  async history(userId: string, query: CustomerHistoryQuery) {
+    return historyPage(await this.listRows(userId, query.limit + 1, query.cursor), query.limit);
+  }
+
+  private async listRows(userId: string, limit: number, cursor?: string) {
+    let before: string | null = null;
+    if (cursor) {
+      const row = (await this.database.query<{ time: string }>(
+        'SELECT start_at::text AS time FROM appointments WHERE id=$1 AND customer_id=$2', [cursor, userId],
+      )).rows[0];
+      if (!row) throw new BadRequestException({ code: 'INVALID_HISTORY_CURSOR' });
+      before = row.time;
+    }
+    const result = await this.database.query<QueryResultRow & { id: string }>(
       `SELECT a.id, a.status, a.start_at AS "startAt", a.end_at AS "endAt", a.tight_gap AS "tightGap",
          a.branch_id AS "branchId", a.barber_id AS "barberId", br.name AS "branchName", b.name AS "salonName", u.name AS "barberName",
          a.booking_mode AS "bookingMode",a.request_target AS "requestTarget",a.original_requested_barber_id AS "requestedBarberId",
@@ -184,8 +204,9 @@ export class BookingService {
        FROM appointments a JOIN branches br ON br.id = a.branch_id JOIN businesses b ON b.id = br.business_id
        JOIN users u ON u.id = a.barber_id LEFT JOIN appointment_services s ON s.appointment_id = a.id
        LEFT JOIN salon_queue q ON q.appointment_id=a.id LEFT JOIN salon_visit_payments p ON p.appointment_id=a.id
-       WHERE a.customer_id = $1 GROUP BY a.id,br.id,b.id,u.id,q.id,p.id
-       ORDER BY a.start_at DESC, a.id LIMIT 200`, [userId, changeCutoffMinutes],
+       WHERE a.customer_id=$1 AND ($4::timestamptz IS NULL OR a.start_at<$4 OR (a.start_at=$4 AND a.id>$5::uuid))
+       GROUP BY a.id,br.id,b.id,u.id,q.id,p.id ORDER BY a.start_at DESC,a.id LIMIT $3`,
+      [userId, changeCutoffMinutes, limit, before, cursor ?? null],
     );
     return result.rows;
   }
@@ -216,7 +237,7 @@ export class BookingService {
         await client.query(
           `UPDATE appointments SET start_at = $2, end_at = $3, status = 'PENDING', barber_id = $4,
              request_target = $5, tight_gap = $6, decision_note=NULL,rejection_reason=NULL,
-             suggested_from_start_at=NULL,shifted_by_minutes=0,updated_at = now() WHERE id = $1`,
+             suggested_from_start_at=NULL,shifted_by_minutes=0,no_show_flagged=false,updated_at = now() WHERE id = $1`,
           [booking.id, assignment.startAt, assignment.endAt, assignment.barber.id, assignment.target, Boolean(assignment.fit.shift)],
         );
         await this.notifyDesk(client,booking.branchId,booking.id,assignment.barber.id,assignment.target,'booking-request');
@@ -245,8 +266,8 @@ export class BookingService {
          AND (EXISTS (SELECT 1 FROM role_assignments r WHERE r.user_id = $2 AND
            ((r.role = 'OWNER' AND r.business_id = br.business_id) OR
             (r.role IN ('MANAGER','RECEPTIONIST') AND r.branch_id = br.id)))
-           OR (a.barber_id = $2 AND a.request_target = 'BARBER'))
-       ORDER BY a.start_at, a.id`, [branchId, userId],
+           OR (a.barber_id=$2 AND (a.request_target='BARBER' OR a.status=ANY($3::text[]))))
+       ORDER BY a.start_at, a.id`, [branchId, userId, assignedWorkStatuses],
     )).rows;
   }
 
@@ -553,7 +574,8 @@ export class BookingService {
   }
 
   private async canReview(client: Connection, userId: string, branchId: string, booking?: Appointment) {
-    const barberAllowed = !booking || (booking.barberId === userId && booking.requestTarget === 'BARBER');
+    const barberAllowed = !booking || (booking.barberId === userId &&
+      (booking.requestTarget === 'BARBER' || assignedWorkStatuses.includes(booking.status)));
     const result = await client.query(
       `SELECT 1 FROM role_assignments r JOIN branches br ON br.id = $2 WHERE r.user_id = $1 AND (
          (r.role = 'OWNER' AND r.business_id = br.business_id)
@@ -564,7 +586,7 @@ export class BookingService {
   }
 
   private async setStatus(client: PoolClient, id: string, status: Status) {
-    await client.query('UPDATE appointments SET status = $2, updated_at = now(), tight_gap = false WHERE id = $1', [id, status]);
+    await client.query('UPDATE appointments SET status=$2,updated_at=now(),tight_gap=false,no_show_flagged=false WHERE id=$1', [id, status]);
     return { id, status };
   }
 

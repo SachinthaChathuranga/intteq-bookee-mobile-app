@@ -35,7 +35,7 @@ To seed local demo accounts, set `DEMO_WEB_PASSWORD` in `backend/.env` to a pass
 | Barber | `web-barber@example.test` | Assigned to the three demo branches |
 | Receptionist | `demo-receptionist@example.test` | First demo branch |
 | Manager | `demo-manager@example.test` | First and second demo branches |
-| Super Admin | `deletion-admin@example.test` | Salon decisions and deletion-request review |
+| Super Admin | `deletion-admin@example.test` | Account access, salon decisions and deletion-request review |
 
 - For email, run Mailpit on SMTP port 1025 and open its inbox on port 8025. In Swagger, call `POST /api/v1/auth/otp/request` with `channel: email` and `purpose: signup`. Verify the delivered code and send the returned proof as `emailProof` to `POST /api/v1/auth/signup`. Customer signup also requires a name, password, and location. [Mailpit setup](https://mailpit.axllent.org/docs/install/)
 - Phone signup follows the same verification flow with `channel: phone`. Owner signup requires a `phoneProof`, the business name, and at least one branch with a map location. The business begins in `PENDING`. Use an approved sender ID for real OTP delivery. [Notify.lk send API](https://developer.notify.lk/api-endpoints/)
@@ -73,22 +73,34 @@ Mobile calls use a Bearer token from `/auth/login`. The customer website retains
 | Sign-in, signup, OTP, OAuth exchange, session refresh, workspace assignments | `/auth/*`, `/workspaces/*` |
 | Profile preferences, verified contact changes, camera/gallery avatar | `/profile`, `/profile/contact/*`, `/profile/avatar`, `/profile/avatar/data` |
 | Find salons, branch portfolio, barber profiles, favourites | `/customer/salons/*`, `/customer/favourites/*` |
-| Customer slots, create/reschedule/cancel/accept and history | `/customer/salons/:branchId/slots`, `/customer/salons/:branchId/bookings`, `/customer/bookings/:bookingId/*`, `/appointments/mine` |
+| Customer slots, create/reschedule/cancel/accept and history | `/customer/salons/:branchId/slots`, `/customer/salons/:branchId/bookings`, `/customer/bookings/:bookingId/*`, `/appointments/mine/history` |
 | Staff requests, availability, approve with a barber, suggest, reject, edit, complete | `/appointments/branches/:branchId/*`, `/appointments/staff/:bookingId/*`, `PATCH /appointments/staff/:bookingId` |
 | Owner branches, hours, public contact, manual status, online booking controls, cover, gallery | `/owner/branches/*`, `/owner/businesses/:businessId/branches` |
 | Master services and branch assignments, team, manager branches, staff invites and bonus rates | `/owner/service-templates/*`, `/owner/team/*`, `/owner/bonus-tiers`, `/staff-invitations/*` |
 | Owner/manager/reception Floor Desk, barber shifts, walk-in lookup/add/edit, call next, seat, no-show, reassign and complete | `/salon/branches/:branchId/*` |
+| Recorded shift history by barber and branch | `GET /salon/branches/:branchId/barbers/:barberId/shifts?from&to` |
 | Customer live queue, estimated wait, switch barber, leave, and past walk-ins | `/customer/queue/*`, `/customer/queue/history` |
 | Cashier, expense attribution, closing and next-day opening, historical corrections | `/salon/branches/:branchId/finance/*` |
 | Staff memberships, work history, attendance, advances, individual or batch settlements and payout corrections | `/salon/staff/me`, `/salon/staff/:staffId/work-history`, `/salon/branches/:branchId/staff/*`, `/salon/branches/:branchId/payouts/*` |
 | Income and expenses by day or range, all or one branch, transactions, CSV and PDF | `/owner/reports`, `/owner/reports/transactions.csv`, `/owner/reports/transactions.pdf` |
-| Visit history, reviews, barber notes | `/customer/visits/*`, `/salon/customer-notes/*` |
+| Visit history, reviews, barber notes | `/customer/visits/history`, `/customer/visits/:paymentId/review`, `/salon/customer-notes/*` |
 | Device registration, notification inbox and read state | `/notifications/*` |
 | Create, accept, hold, resume, reject and rename salons, review deletion requests | `/admin/salons/*`, `/admin/account-deletion-requests/*` |
+| Find, suspend or reactivate registered accounts | `GET /admin/accounts`, `PATCH /admin/accounts/:userId/status` |
 
 For device live updates, open `/api/v1/realtime` with the app's `Authorization: Bearer …` header. Set `branchId` in the query string for a staff branch subscription. Customers can connect without a branch ID for their personal events. Events identify the affected branch and the data to refetch. Reconnect using the latest access token after a session refresh.
 
 Uploaded images use `/api/v1/media/:id`. Connect the existing Expo picker to the JSON `imageData` endpoints or send a multipart file. These APIs store the image bytes in PostgreSQL. Report PDF fonts include Noto Sans Sinhala and Noto Sans Tamil with their licenses in `backend/fonts/`.
+
+### Mobile request details
+
+- Use `GET /appointments/branches/:branchId/requests` for today's scheduled chair work and requests. Barbers receive their approved desk assignments along with their direct requests. Desk staff review pending requests addressed to the desk.
+- Use `PUT /salon/branches/:branchId/appointments/:appointmentId/no-show-flag` with `{ "flagged": true }` or `{ "flagged": false }` for a timed appointment. Use the queue-entry route for walk-ins. The branch's `POST /queue/confirm-no-shows` confirms both types of flagged bookings.
+- For verified cashier dates, the adjustment is counted cash minus the recorded expected cash. Range summaries include that amount in `cashAdjustmentLkr` and `ownerTakeHomeLkr`.
+- For staff invites, `POST /owner/team/contact-lookup` accepts `{ "identifier": "<phone or email>" }` and returns `{ "name": string | null }`. The owner-authenticated lookup uses exact verified contacts and is rate-limited. `POST /owner/team` can resolve the name from a verified contact and sends the invitation through the recipient's usual acceptance flow.
+- Both `GET /appointments/mine/history` and `GET /customer/visits/history` return `{ items, nextCursor }`. Pass `limit` from 1 to 200 (default 50) and pass `nextCursor` as `cursor` until it is null. Array reads at `/appointments/mine` and `/customer/visits` return up to 200 records.
+- Shift history takes inclusive `from` and `to` dates in the branch's local calendar. Branch owners and assigned managers can read a barber's history. Assigned barbers can read their own. Each shift includes its dates, status, and elapsed `durationSeconds` between the recorded start and end. An unfinished shift has a null duration.
+- The Super Admin account directory accepts `status` (`ACTIVE` or `SUSPENDED`), `search` (name, email or exact Sri Lankan mobile number), `limit` (1–100, default 50), and `before` (the previous page's `nextCursor`). The directory returns `{ items, nextCursor }`. Pass `{ "status": "SUSPENDED" }` or `{ "status": "ACTIVE" }` to the status endpoint. Each transition records the acting admin. Suspension revokes app and web sessions, and reactivation requires a fresh sign-in. A Super Admin must use another active Super Admin to suspend their own account. Account access, salon publication, and bookings are managed separately.
 
 ### Screen field mapping
 
@@ -100,7 +112,7 @@ This mapping follows the screens registered by the Expo root and interactive nav
 | Customer and owner signup | Name, verified phone or email, password, OAuth ticket, location label and coordinates. Owner signup also submits the business name and each branch's location. | `POST /auth/signup`, `/auth/otp/*`, `/auth/oauth/*`. The client validates password confirmation and collects the branch count. |
 | Customer Explore and favourites | Name, area, map coordinates, cover, audience, rating, barber and service counts, open status, saved branch and barber IDs | `GET /customer/salons`, `GET /customer/favourites`, and the favourite PUT routes. Distances are calculated using the customer's location on the device. |
 | Salon portfolio and booking sheets | Address, public phone, hours, gallery titles and URLs, other branches, barber name, specialty, photo and app status, covered services, price, duration, slot and tight-gap flag | `GET /customer/salons/:branchId`, `GET /customer/salons/:branchId/barbers/:barberId`, and the slots and booking POST routes. |
-| Customer Bookings and queue | Branch and staff names, local date and time zone, assigned and requested barber, service snapshots, suggestion and original time, shifted minutes, no-show flag, seated state, final amount, change eligibility, queue position and estimated wait | `GET /appointments/mine`, `GET /customer/queue`, `GET /customer/queue/history?from&to`, and `GET /customer/visits`. Use one row per appointment or unlinked queue entry. Accept, rebook and cancel via `/customer/bookings/:bookingId/*` and `/customer/queue/*`. |
+| Customer Bookings and queue | Branch and staff names, local date and time zone, assigned and requested barber, service snapshots, suggestion and original time, shifted minutes, no-show flag, seated state, final amount, change eligibility, queue position and estimated wait | `GET /appointments/mine/history`, `GET /customer/queue`, `GET /customer/queue/history?from&to`, and `GET /customer/visits/history`. Use one row per appointment or unlinked queue entry. Accept, rebook and cancel via `/customer/bookings/:bookingId/*` and `/customer/queue/*`. |
 | Customer profile and staff settings | Name, avatar, verified contacts, language, theme, location, workspace roles, branch assignments, invitations | `GET /auth/me`, `PATCH /profile`, `/profile/avatar/*`, `/profile/contact/*`, `GET /salon/staff/me`, and `/staff-invitations/*`. |
 | Owner Dashboard and Branch Analytics | Branch identity, hours and open/booking state, date filters, completed income and counts, drawer cash, expenses, assigned and past staff, worker name and photo, pay and bonus | `GET /owner/branches`, `GET /owner/branches/:branchId`, `GET /owner/reports?from&to&branchId`, `GET /owner/team`, `GET /salon/branches/:branchId/finance/cashier?date`, and work history. Report `bookings` counts completed visits and `bookingCount` includes other eligible bookings. |
 | Owner Floor Desk and manager, receptionist, barber workspace | Branch details, hours, service coverage, queue order and source, requested or actual worker, phone for staff workflow, chair state and timestamps, and assigned roster including workers without phones or shifts | `GET /salon/branches/:branchId/live-floor`, `GET /appointments/branches/:branchId/requests`, and the branch's walk-in, shift and queue mutations. Match roster `barberId` with shifts and queue entries, and use `staffId` for payroll. |

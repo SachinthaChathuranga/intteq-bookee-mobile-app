@@ -133,6 +133,20 @@ export class QueueService {
     return { name: result.rows[0]?.name ?? null };
   }
 
+  async shiftHistory(actorId: string, branchId: string, barberId: string, range: RangeInput) {
+    validateRange(range);
+    const roles = actorId === barberId ? ['OWNER', 'MANAGER', 'BARBER'] as const : ['OWNER', 'MANAGER'] as const;
+    await requireBranch(this.database, actorId, branchId, roles);
+    return (await this.database.query(
+      `SELECT id, branch_id AS "branchId", barber_id AS "barberId", service_date::text AS date,
+         status, started_at AS "startedAt", ended_at AS "endedAt",
+         CASE WHEN ended_at IS NOT NULL THEN floor(extract(epoch FROM ended_at-started_at))::int END AS "durationSeconds"
+       FROM salon_shifts WHERE branch_id=$1 AND barber_id=$2 AND service_date BETWEEN $3 AND $4
+       ORDER BY service_date DESC, started_at DESC, id`,
+      [branchId, barberId, range.from, range.to],
+    )).rows;
+  }
+
   async shift(actorId: string, branchId: string, action: ShiftAction, barberId = actorId) {
     const result = await this.withBranch(actorId, branchId, async (client, branch) => {
       await this.authorizeBarber(client, actorId, branch, barberId);
@@ -227,20 +241,15 @@ export class QueueService {
 
   async arrive(actorId: string, branchId: string, appointmentId: string) {
     return this.withBranch(actorId, branchId, async (client, branch) => {
-      const appointment = (await client.query<{ barber_id: string; customer_id: string; name: string }>(
-        `SELECT a.barber_id,a.customer_id,u.name FROM appointments a JOIN users u ON u.id=a.customer_id
-         WHERE a.id=$1 AND a.branch_id=$2 AND a.status='APPROVED' AND (a.start_at AT TIME ZONE $3)::date=$4 FOR UPDATE OF a`,
-        [appointmentId,branchId,branch.timeZone,branch.today],
-      )).rows[0];
-      if (!appointment) throw new ConflictException({ code: 'BOOKING_CHANGE_CLOSED' });
-      await this.authorizeBarber(client, actorId, branch, appointment.barber_id);
+      const appointment = await this.lockApprovedAppointment(client,branch,actorId,appointmentId);
       const existing = (await client.query<{ id: string }>('SELECT id FROM salon_queue WHERE appointment_id=$1', [appointmentId])).rows[0];
       if (existing) return this.readEntry(client, existing.id);
       const entry = (await client.query<{ id: string }>(
-        `INSERT INTO salon_queue (branch_id,barber_id,customer_id,customer_name,appointment_id,service_date,source,created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,'APPOINTMENT',$7) RETURNING id`,
-        [branchId,appointment.barber_id,appointment.customer_id,appointment.name,appointmentId,branch.today,actorId],
+        `INSERT INTO salon_queue (branch_id,barber_id,customer_id,customer_name,appointment_id,service_date,source,created_by,no_show_flagged)
+         VALUES ($1,$2,$3,$4,$5,$6,'APPOINTMENT',$7,$8) RETURNING id`,
+        [branchId,appointment.barber_id,appointment.customer_id,appointment.name,appointmentId,branch.today,actorId,appointment.no_show_flagged],
       )).rows[0];
+      await client.query('UPDATE appointments SET no_show_flagged=false WHERE id=$1',[appointmentId]);
       await client.query(`INSERT INTO salon_queue_services (entry_id,service_id,name,price_lkr,duration_minutes)
         SELECT $1,service_id,service_name,price_lkr,duration_minutes FROM appointment_services WHERE appointment_id=$2`, [entry.id,appointmentId]);
       return this.readEntry(client, entry.id);
@@ -297,10 +306,11 @@ export class QueueService {
         AND NOT has_app AND accepts_appointments`, [barberId,branchId,branch.today]);
       if (!onShift.rowCount) throw new ConflictException({ code: 'SHIFT_NOT_ACTIVE' });
       const available = await client.query<{ id: string }>(`SELECT id FROM (
-        (SELECT id,joined_at FROM salon_queue WHERE branch_id=$1 AND service_date=$2 AND barber_id=$3 AND status='WAITING'
+        (SELECT id,joined_at FROM salon_queue WHERE branch_id=$1 AND service_date=$2 AND barber_id=$3 AND status='WAITING' AND NOT no_show_flagged
           ORDER BY manual_position NULLS LAST,joined_at,id LIMIT 1)
         UNION ALL
         (SELECT q.id,q.joined_at FROM salon_queue q WHERE q.branch_id=$1 AND q.service_date=$2 AND q.barber_id IS NULL AND q.status='WAITING'
+          AND NOT q.no_show_flagged
           AND NOT EXISTS (SELECT 1 FROM salon_queue_services s WHERE s.entry_id=q.id AND NOT EXISTS (
             SELECT 1 FROM barber_services ms WHERE ms.barber_id=$3 AND ms.service_id=s.service_id
           )) ORDER BY q.joined_at,q.id LIMIT 1)
@@ -344,7 +354,7 @@ export class QueueService {
         }
         await this.authorizeBarber(client, actorId, branch, worker);
         await this.checkServiceChoice(client, branchId, await this.entryServices(client, entryId), worker);
-        await client.query(`UPDATE salon_queue SET barber_id=$2,status='IN_SERVICE',started_at=now() WHERE id=$1`, [entryId,worker]);
+        await client.query(`UPDATE salon_queue SET barber_id=$2,status='IN_SERVICE',started_at=now(),no_show_flagged=false WHERE id=$1`, [entryId,worker]);
       } else {
         if (entry.barber_id) await this.authorizeBarber(client, actorId, branch, entry.barber_id);
         if (!['WAITING','CALLED'].includes(entry.status) || (action === 'left' && ['APP','APPOINTMENT'].includes(entry.source))) {
@@ -361,11 +371,23 @@ export class QueueService {
   async flag(actorId: string, branchId: string, entryId: string, flagged: boolean) {
     return this.withBranch(actorId, branchId, async (client, branch) => {
       const entry = await this.lockEntry(client, branch, entryId);
-      if (!['WAITING','CALLED'].includes(entry.status)) throw new ConflictException({ code: 'QUEUE_CHANGE_CLOSED' });
       if (entry.barber_id) await this.authorizeBarber(client, actorId, branch, entry.barber_id);
-      await client.query('UPDATE salon_queue SET no_show_flagged=$2 WHERE id=$1', [entryId,flagged]);
+      await this.setQueueFlag(client,entry,flagged);
       return this.readEntry(client, entryId);
     }, 'queue.changed', 'customerId');
+  }
+
+  async flagAppointment(actorId:string,branchId:string,appointmentId:string,flagged:boolean) {
+    return this.withBranch(actorId,branchId,async (client,branch) => {
+      const appointment = await this.lockApprovedAppointment(client,branch,actorId,appointmentId);
+      const entry = (await client.query<Entry>('SELECT * FROM salon_queue WHERE appointment_id=$1 FOR UPDATE',[appointmentId])).rows[0];
+      if (entry) {
+        await this.setQueueFlag(client,entry,flagged);
+      } else {
+        await client.query('UPDATE appointments SET no_show_flagged=$2,updated_at=now() WHERE id=$1',[appointmentId,flagged]);
+      }
+      return { id:appointmentId,customerId:appointment.customer_id,noShowFlagged:flagged };
+    }, 'appointments.changed', 'customerId');
   }
 
   async leave(customerId: string, entryId: string) {
@@ -448,16 +470,24 @@ export class QueueService {
   }
 
   async confirmFlagged(actorId:string,branchId:string) {
-    return this.withBranch(actorId,branchId,async (client,branch) => {
+    const result = await this.withBranch(actorId,branchId,async (client,branch) => {
       const desk = await client.query("SELECT 1 FROM role_assignments WHERE user_id=$1 AND business_id=$2 AND (role='OWNER' OR (branch_id=$3 AND role IN ('MANAGER','RECEPTIONIST'))) LIMIT 1",
         [actorId,branch.businessId,branchId]);
-      const closed = await client.query<{ appointment_id:string|null }>(`UPDATE salon_queue SET status='NO_SHOW',closed_at=now(),no_show_flagged=false
+      const closed = await client.query<{ appointment_id:string|null; customer_id:string|null }>(`UPDATE salon_queue SET status='NO_SHOW',closed_at=now(),no_show_flagged=false
         WHERE branch_id=$1 AND service_date=$2 AND ($3 OR barber_id=$4) AND no_show_flagged AND status IN ('WAITING','CALLED')
-        RETURNING appointment_id`,[branchId,branch.today,Boolean(desk.rowCount),actorId]);
+        RETURNING appointment_id,customer_id`,[branchId,branch.today,Boolean(desk.rowCount),actorId]);
       const appointments = closed.rows.flatMap(({ appointment_id }) => appointment_id ? [appointment_id] : []);
-      await client.query("UPDATE appointments SET status='NO_SHOW',updated_at=now() WHERE id=ANY($1::uuid[])",[appointments]);
-      return { count:closed.rowCount };
-    });
+      await client.query(`UPDATE appointments SET status='NO_SHOW',no_show_flagged=false,updated_at=now()
+        WHERE status='APPROVED' AND id=ANY($1::uuid[])`,[appointments]);
+      const unarrived = await client.query<{ customer_id:string }>(`UPDATE appointments a SET status='NO_SHOW',no_show_flagged=false,updated_at=now()
+        WHERE a.status='APPROVED' AND a.branch_id=$1 AND (a.start_at AT TIME ZONE $5)::date=$2
+          AND ($3 OR a.barber_id=$4) AND a.no_show_flagged
+          AND NOT EXISTS (SELECT 1 FROM salon_queue q WHERE q.appointment_id=a.id)
+        RETURNING a.customer_id`,[branchId,branch.today,Boolean(desk.rowCount),actorId,branch.timeZone]);
+      const customers = [...closed.rows,...unarrived.rows].flatMap(({ customer_id }) => customer_id ? [customer_id] : []);
+      return { count:closed.rows.length+unarrived.rows.length,customerIds:[...new Set(customers)] };
+    },'queue.changed','customerIds');
+    return { count:result.count };
   }
 
   async requestCancellation(actorId:string,branchId:string,entryId:string) {
@@ -568,12 +598,28 @@ export class QueueService {
     return row;
   }
 
+  private async lockApprovedAppointment(client:PoolClient,branch:BranchAccess,actorId:string,appointmentId:string) {
+    const appointment = (await client.query<{ barber_id:string; customer_id:string; name:string; no_show_flagged:boolean }>(
+      `SELECT a.barber_id,a.customer_id,u.name,a.no_show_flagged FROM appointments a JOIN users u ON u.id=a.customer_id
+       WHERE a.id=$1 AND a.branch_id=$2 AND a.status='APPROVED' AND (a.start_at AT TIME ZONE $3)::date=$4 FOR UPDATE OF a`,
+      [appointmentId,branch.id,branch.timeZone,branch.today],
+    )).rows[0];
+    if (!appointment) throw new ConflictException({ code:'BOOKING_CHANGE_CLOSED' });
+    await this.authorizeBarber(client,actorId,branch,appointment.barber_id);
+    return appointment;
+  }
+
+  private async setQueueFlag(client:PoolClient,entry:Entry,flagged:boolean) {
+    if (!['WAITING','CALLED'].includes(entry.status)) throw new ConflictException({ code:'QUEUE_CHANGE_CLOSED' });
+    await client.query('UPDATE salon_queue SET no_show_flagged=$2 WHERE id=$1',[entry.id,flagged]);
+  }
+
   private async readEntry(client: PoolClient, entryId: string) {
     return (await client.query(`SELECT ${entrySelect} FROM salon_queue q WHERE q.id=$1`, [entryId])).rows[0];
   }
 
   private async withBranch<T>(actorId: string, branchId: string, run: (client: PoolClient, branch: BranchAccess) => Promise<T>,
-    event: 'queue.changed' | 'shift.changed' = 'queue.changed', customerKey?: string) {
+    event: 'queue.changed' | 'shift.changed' | 'appointments.changed' = 'queue.changed', customerKey?: string) {
     try {
       const result = await this.database.transaction(async (client) => {
         const branch = await requireBranch(client,actorId,branchId,branchStaff,true);
@@ -582,7 +628,10 @@ export class QueueService {
       });
       const audience = customerKey && result && typeof result === 'object' && customerKey in result
         ? (result as Record<string, unknown>)[customerKey] : undefined;
-      this.realtime.publish({ type:event,branchId,customerIds:typeof audience === 'string' ? [audience] : undefined });
+      const customerIds = Array.isArray(audience)
+        ? audience.filter((value):value is string => typeof value === 'string')
+        : typeof audience === 'string' ? [audience] : undefined;
+      this.realtime.publish({ type:event,branchId,customerIds });
       return result;
     } catch (error) {
       return this.conflict(error);

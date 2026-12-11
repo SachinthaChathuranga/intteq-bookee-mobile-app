@@ -37,18 +37,20 @@ export function attachSalonRealtime(server: Server, sessions: SessionService, da
     }
   };
   server.on('upgrade', upgrade);
+  const unsubscribeSuspensions = sessions.onAccountSuspended((userId) => {
+    for (const [client, room] of subscribers) {
+      if (room.userId === userId) client.close(1008);
+    }
+  });
   const unsubscribe = events.subscribe((event) => {
     for (const [client, room] of subscribers) {
       if (client.readyState !== WebSocket.OPEN) continue;
-      if (event.customerIds?.includes(room.userId)) {
-        client.send(JSON.stringify({ type: event.type, branchId: event.branchId }));
-        continue;
-      }
-      if (room.branchId === event.branchId) {
-        void requireBranch(database, room.userId, event.branchId, subscriberRoles).then(() => {
-          if (client.readyState === WebSocket.OPEN) client.send(JSON.stringify({ type: event.type, branchId: event.branchId }));
-        }).catch(() => client.close(1008));
-      }
+      const personalEvent = event.customerIds?.includes(room.userId);
+      if (!personalEvent && room.branchId !== event.branchId) continue;
+      void sessions.authorize(room.request.headers.authorization).then(async () => {
+        if (!personalEvent) await requireBranch(database, room.userId, event.branchId, subscriberRoles);
+        if (client.readyState === WebSocket.OPEN) client.send(JSON.stringify({ type: event.type, branchId: event.branchId }));
+      }).catch(() => client.close(1008));
     }
   });
   const heartbeat = setInterval(() => {
@@ -67,6 +69,7 @@ export function attachSalonRealtime(server: Server, sessions: SessionService, da
   return () => {
     clearInterval(heartbeat);
     unsubscribe();
+    unsubscribeSuspensions();
     server.off('upgrade', upgrade);
     for (const client of subscribers.keys()) client.terminate();
     subscribers.clear();

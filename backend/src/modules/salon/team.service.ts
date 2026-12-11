@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import type { PoolClient } from 'pg';
 import { Database } from '../../database/database.js';
 import { normalizeContact } from '../auth/credentials.js';
+import { AuthRateLimit } from '../auth/rate-limit.js';
 import type { BonusScheduleInput, PatchStaffInput, StaffInput } from './team.inputs.js';
 
 type Role = StaffInput['role'];
@@ -45,7 +46,7 @@ const staffView = `s.id, s.user_id AS "userId", s.name, s.contact, s.role, s.spe
 
 @Injectable()
 export class TeamService {
-  constructor(private readonly database: Database) {}
+  constructor(private readonly database: Database, private readonly rateLimit: AuthRateLimit) {}
 
   async list(ownerId: string) {
     await this.requireOwner(ownerId);
@@ -66,22 +67,38 @@ export class TeamService {
     return result.rows[0];
   }
 
+  async lookupContact(ownerId:string, identifier:string) {
+    await this.requireOwner(ownerId);
+    const contact = contactIdentifier(identifier);
+    return { name:contact ? await this.verifiedContactName(ownerId,contact) : null };
+  }
+
+  private async verifiedContactName(ownerId:string, contact:string) {
+    await this.rateLimit.hit(`staff-contact:${ownerId}`, 30, 60);
+    const row = (await this.database.query<{ name:string }>(`SELECT name FROM users WHERE registered_at IS NOT NULL AND (
+      (email=$1 AND email_verified_at IS NOT NULL) OR (phone=$1 AND phone_verified_at IS NOT NULL)
+    )`, [contact])).rows[0];
+    return row?.name ?? null;
+  }
+
   async add(ownerId: string, input: StaffInput) {
     await this.requireOwner(ownerId);
     const contact = contactIdentifier(input.identifier);
     this.checkSettings(input.role, input.commissionType, input.commissionValue, input.hasSmartphone, contact, input.branchIds ?? []);
+    const name = input.name?.trim() ?? (contact ? await this.verifiedContactName(ownerId,contact) : null);
+    if (!name) throw new BadRequestException({ code:'STAFF_NAME_REQUIRED' });
     const id = await this.write(async (client) => {
       const branchIds = input.branchIds ?? [];
       const serviceIds = input.serviceIds ?? [];
       await this.checkBranches(client, ownerId, branchIds);
       await this.checkServices(client, ownerId, serviceIds);
-      const user = await client.query<{ id: string }>('INSERT INTO users (name) VALUES ($1) RETURNING id', [input.name.trim()]);
+      const user = await client.query<{ id: string }>('INSERT INTO users (name) VALUES ($1) RETURNING id', [name]);
       const member = (await client.query<Member>(
         `INSERT INTO salon_staff (owner_id, user_id, name, contact, role, specialty, has_smartphone, can_perform_services,
            commission_type, commission_value, bonus_enabled, assigned_service_ids, invited_at, invite_expires_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12, CASE WHEN $7 THEN now() END, CASE WHEN $7 THEN now() + interval '7 days' END)
          RETURNING *`,
-        [ownerId, user.rows[0].id, input.name.trim(), contact, input.role, input.specialty?.trim() ?? '', input.hasSmartphone,
+        [ownerId, user.rows[0].id, name, contact, input.role, input.specialty?.trim() ?? '', input.hasSmartphone,
           input.canPerformServices ?? (input.role !== 'BARBER' && serviceIds.length > 0),
           input.commissionType, input.commissionValue, input.bonusEnabled ?? false, serviceIds],
       )).rows[0];

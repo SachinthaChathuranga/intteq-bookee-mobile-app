@@ -7,8 +7,9 @@ export const staffRoles = ['BARBER', 'MANAGER', 'RECEPTIONIST'] as const;
 export const commissions = ['PERCENT', 'FIXED', 'DAILY', 'PER_SERVICE_PERCENT'] as const;
 
 export class StaffInput {
-  @ApiProperty({ maxLength: 120 }) @IsString() @Length(1, 120) @Matches(/\S/)
-  name!: string;
+  @ApiPropertyOptional({ maxLength: 120, description: 'Optional for a verified contact whose account name can be used.' })
+  @ValidateIf((input: StaffInput) => input.name !== undefined) @IsString() @Length(1, 120) @Matches(/\S/)
+  name?: string;
 
   @ApiPropertyOptional({ type: String, nullable: true }) @ValidateIf((input: StaffInput) => input.identifier != null)
   @IsString() @MaxLength(254)
@@ -46,6 +47,12 @@ export class StaffInput {
 }
 
 export class PatchStaffInput extends PartialType(StaffInput, { skipNullProperties: false }) {}
+
+export class StaffContactLookupInput {
+  @ApiProperty({ maxLength: 254, description: 'Exact phone number or email for the invitation.' })
+  @IsString() @Length(1, 254) @Matches(/\S/)
+  identifier!: string;
+}
 
 class BonusTierInput {
   @ApiProperty() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(10000000)

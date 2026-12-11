@@ -2,6 +2,8 @@ import { Controller, Get, Module, ServiceUnavailableException } from '@nestjs/co
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Database, DatabaseModule } from './database/database.js';
 import { AdminAccountDeletionController, SuperAdminGuard } from './modules/accounts/admin-account-deletion.controller.js';
+import { AdminAccountController } from './modules/accounts/admin-account.controller.js';
+import { AdminAccountService } from './modules/accounts/admin-account.service.js';
 import { AccountDeletionService } from './modules/accounts/account-deletion.service.js';
 import { MediaController, MobileProfileController } from './modules/accounts/mobile-profile.controller.js';
 import { AccountProfileService } from './modules/accounts/mobile-profile.service.js';
@@ -57,7 +59,7 @@ class HealthController {
         `SELECT to_regclass('auth_sessions') IS NOT NULL AND to_regclass('role_assignments') IS NOT NULL
            AND to_regclass('appointments') IS NOT NULL AND to_regclass('account_deletion_review_queue_idx') IS NOT NULL
            AND to_regclass('media_assets') IS NOT NULL
-           AND EXISTS (SELECT 1 FROM schema_migrations WHERE name = '012_notifications.sql') AS ready`,
+           AND EXISTS (SELECT 1 FROM schema_migrations WHERE name = '016_account_status.sql') AS ready`,
       );
       if (!result.rows[0]?.ready) throw new Error('Required tables are missing');
       return { status: 'ok' };
@@ -70,10 +72,10 @@ class HealthController {
 @Module({
   imports: [DatabaseModule],
   controllers: [HealthController, AuthController, WorkspaceController, CustomerWebController, AppointmentController,
-    AdminAccountDeletionController, MobileProfileController, MediaController, MobileCustomerController, OwnerCatalogController, TeamController, StaffInvitationController, StaffMembershipController, StaffQueueController, CustomerQueueController, CashierController, PayrollController, OwnerReportsController, AdminSalonController, VisitProfileController, CustomerNotesController, NotificationsController],
+    AdminAccountController, AdminAccountDeletionController, MobileProfileController, MediaController, MobileCustomerController, OwnerCatalogController, TeamController, StaffInvitationController, StaffMembershipController, StaffQueueController, CustomerQueueController, CashierController, PayrollController, OwnerReportsController, AdminSalonController, VisitProfileController, CustomerNotesController, NotificationsController],
   providers: [AuthGuard, AuthService, SessionService, OAuthService, OtpService, AuthRateLimit,
     BookingService, CustomerCatalogService, WebProfileService, WebOriginGuard, WebSessionGuard,
-    AccountDeletionService, SuperAdminGuard, AccountProfileService, OwnerCatalogService, TeamService, QueueService, SalonRealtime, SalonRealtimeLifecycle, CashierService, PayrollService, AdminSalonService, VisitProfileService, NotificationsService,
+    AdminAccountService, AccountDeletionService, SuperAdminGuard, AccountProfileService, OwnerCatalogService, TeamService, QueueService, SalonRealtime, SalonRealtimeLifecycle, CashierService, PayrollService, AdminSalonService, VisitProfileService, NotificationsService,
     { provide: PROVIDER_KEYS, useFactory: createProviderKeys },
     { provide: SmsService, useClass: NotifyLkSmsService }],
 })

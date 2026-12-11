@@ -1,12 +1,31 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import type { QueryResultRow } from 'pg';
 import { Database } from '../../database/database.js';
+import { historyPage } from './customer-history.js';
+import type { CustomerHistoryQuery } from './customer-history.js';
 
 @Injectable()
 export class VisitProfileService {
   constructor(private readonly database:Database) {}
 
   async history(userId:string) {
-    return (await this.database.query(`SELECT p.id, p.appointment_id AS "appointmentId",p.queue_entry_id AS "queueEntryId",
+    return this.historyRows(userId,200);
+  }
+
+  async pagedHistory(userId:string, query:CustomerHistoryQuery) {
+    return historyPage(await this.historyRows(userId,query.limit+1,query.cursor),query.limit);
+  }
+
+  private async historyRows(userId:string, limit:number, cursor?:string) {
+    let before: string | null = null;
+    if (cursor) {
+      const row = (await this.database.query<{ time:string }>(
+        'SELECT completed_at::text AS time FROM salon_visit_payments WHERE id=$1 AND customer_id=$2', [cursor,userId],
+      )).rows[0];
+      if (!row) throw new BadRequestException({ code:'INVALID_HISTORY_CURSOR' });
+      before = row.time;
+    }
+    return (await this.database.query<QueryResultRow & { id:string }>(`SELECT p.id, p.appointment_id AS "appointmentId",p.queue_entry_id AS "queueEntryId",
       p.branch_id AS "branchId",br.name AS "branchName",b.name AS "salonName",p.barber_id AS "barberId",u.name AS "barberName",
       p.service_date::text AS date,p.amount_lkr::float AS "amountLkr",p.tip_lkr::float AS "tipLkr",p.completed_at AS "completedAt",
       review.stars,review.comment,ARRAY(
@@ -15,7 +34,8 @@ export class VisitProfileService {
        ) AS services
       FROM salon_visit_payments p JOIN branches br ON br.id=p.branch_id JOIN businesses b ON b.id=br.business_id
       JOIN users u ON u.id=p.barber_id LEFT JOIN salon_reviews review ON review.payment_id=p.id
-      WHERE p.customer_id=$1 ORDER BY p.completed_at DESC,p.id LIMIT 200`, [userId])).rows;
+      WHERE p.customer_id=$1 AND ($3::timestamptz IS NULL OR p.completed_at<$3 OR (p.completed_at=$3 AND p.id>$4::uuid))
+      ORDER BY p.completed_at DESC,p.id LIMIT $2`, [userId,limit,before,cursor ?? null])).rows;
   }
 
   async barber(branchId:string,barberId:string) {

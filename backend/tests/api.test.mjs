@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { test } from 'node:test';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
@@ -89,6 +90,13 @@ test('Swagger exposes the authentication, customer web and Super Admin contracts
     assert.deepEqual(docs.paths['/api/v1/salon/branches/{branchId}/finance/summary'].get.security, [{ bearer: [] }]);
     assert.deepEqual(docs.paths['/api/v1/salon/staff/me'].get.security, [{ bearer: [] }]);
     assert.deepEqual(docs.paths['/api/v1/customer/queue/history'].get.security, [{ bearer: [] }]);
+    assert.deepEqual(docs.paths['/api/v1/salon/branches/{branchId}/appointments/{appointmentId}/no-show-flag'].put.security, [{ bearer: [] }]);
+    assert.deepEqual(docs.paths['/api/v1/owner/team/contact-lookup'].post.security, [{ bearer: [] }]);
+    assert.ok(docs.paths['/api/v1/appointments/mine/history'].get);
+    assert.ok(docs.paths['/api/v1/customer/visits/history'].get);
+    assert.deepEqual(docs.paths['/api/v1/salon/branches/{branchId}/barbers/{barberId}/shifts'].get.security, [{ bearer: [] }]);
+    assert.deepEqual(docs.paths['/api/v1/admin/accounts'].get.security, [{ bearer: [] }]);
+    assert.deepEqual(docs.paths['/api/v1/admin/accounts/{userId}/status'].patch.security, [{ bearer: [] }]);
     assert.ok(docs.paths['/api/v1/profile/avatar'].post.requestBody.content['multipart/form-data']);
     assert.deepEqual(docs.paths['/api/v1/web/bookings'].get.security, [{ bookee_web: [] }]);
     assert.equal(docs.components.securitySchemes.bookee_web.in, 'cookie');
@@ -326,6 +334,105 @@ test('customer web protects salon details and deletion requests and shares appoi
     const history = await read(await web('/bookings', { cookie: customerCookie }));
     assert.equal(history.find((item) => item.id === booking.id).status, 'APPROVED');
     assert.equal((await read(await post(changePath, { action: 'cancel' }, customerCookie))).status, 'CANCELLED');
+
+    const login = async (identifier) => read(await fetch(`${apiPrefix}/auth/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ identifier, password }),
+    }));
+    const mobileCustomer = await login(email);
+    const deskManager = await login('demo-manager@example.test');
+    const mobileCall = (path, token, method = 'GET', body) => fetch(`${apiPrefix}${path}`, {
+      method, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const barberRequests = () => mobileCall(`/appointments/branches/${branchId}/requests`, mobile.accessToken);
+    const branchPath = `/salon/branches/${branchId}`;
+    const deskBookings = [];
+    for (const slot of [slots[1], slots[5]]) {
+      const desk = await read(await post(bookingPath, {
+        serviceIds: selection.serviceIds, startAt: slot.startAt, requestId: randomUUID(),
+      }, customerCookie), 201);
+      assert.ok(!(await read(await barberRequests())).some((item) => item.id === desk.id));
+      assert.equal((await mobileCall(`/appointments/staff/${desk.id}/decision`, mobile.accessToken, 'POST', { action: 'approve' })).status, 403);
+      await read(await mobileCall(`/appointments/staff/${desk.id}/decision`, deskManager.accessToken, 'POST', { action: 'approve' }));
+      const assignedBooking = (await read(await barberRequests())).find((item) => item.id === desk.id);
+      assert.equal(assignedBooking.status, 'APPROVED');
+      assert.equal(assignedBooking.requestTarget, 'DESK');
+      assert.equal(assignedBooking.queueEntryId, null);
+      const flag = `${branchPath}/appointments/${desk.id}/no-show-flag`;
+      assert.equal((await mobileCall(flag, mobileCustomer.accessToken, 'PUT', { flagged: true })).status, 403);
+      assert.equal((await read(await mobileCall(flag, mobile.accessToken, 'PUT', { flagged: true }))).noShowFlagged, true);
+      assert.equal((await read(await mobileCall(flag, mobile.accessToken, 'PUT', { flagged: false }))).noShowFlagged, false);
+      await read(await mobileCall(flag, mobile.accessToken, 'PUT', { flagged: true }));
+      deskBookings.push(desk.id);
+    }
+    const arrived = await read(await mobileCall(`${branchPath}/appointments/${deskBookings[1]}/arrive`, mobile.accessToken, 'POST'));
+    assert.equal(arrived.noShowFlagged, true);
+    const flaggedBeforeConfirmation = await read(await mobileCall('/appointments/mine', mobileCustomer.accessToken));
+    assert.ok(deskBookings.every((id) => flaggedBeforeConfirmation.find((item) => item.id === id).noShowFlagged));
+    assert.deepEqual(await read(await mobileCall(`${branchPath}/queue/confirm-no-shows`, mobile.accessToken, 'POST')), { count: 2 });
+    assert.deepEqual(await read(await mobileCall(`${branchPath}/queue/confirm-no-shows`, mobile.accessToken, 'POST')), { count: 0 });
+    const confirmed = await read(await mobileCall('/appointments/mine', mobileCustomer.accessToken));
+    for (const id of deskBookings) {
+      const item = confirmed.find((row) => row.id === id);
+      assert.equal(item.status, 'NO_SHOW');
+      assert.equal(item.noShowFlagged, false);
+    }
+
+    const oldRecords = await fixtures.query(`WITH historical AS (
+      INSERT INTO appointments (customer_id,branch_id,barber_id,request_id,booking_mode,request_target,status,start_at,end_at)
+      SELECT $1,$2,$3,gen_random_uuid(),'SPECIFIC','BARBER','COMPLETED',
+        now()-interval '20 days'-n*interval '1 hour',now()-interval '20 days'-n*interval '1 hour'+interval '30 minutes'
+      FROM generate_series(1,201) AS rows(n) RETURNING id,branch_id,barber_id,customer_id,start_at
+    ) INSERT INTO salon_visit_payments (appointment_id,branch_id,barber_id,customer_id,service_date,original_lkr,amount_lkr,
+      completed_by,commission_type,commission_value,completed_at)
+      SELECT id,branch_id,barber_id,customer_id,start_at::date,1000,1000,barber_id,'PERCENT',40,now()
+      FROM historical RETURNING id,appointment_id`, [customer.id, branchId, selection.barberId]);
+    for (const [path, key] of [['/appointments/mine/history', 'appointment_id'], ['/customer/visits/history', 'id']]) {
+      const first = await read(await mobileCall(`${path}?limit=200`, mobileCustomer.accessToken));
+      assert.equal(first.items.length, 200);
+      assert.equal(first.nextCursor, first.items.at(-1).id);
+      const second = await read(await mobileCall(`${path}?limit=200&cursor=${first.nextCursor}`, mobileCustomer.accessToken));
+      assert.equal(second.nextCursor, null);
+      const ids = [...first.items, ...second.items].map(({ id }) => id);
+      assert.equal(new Set(ids).size, ids.length);
+      assert.ok(oldRecords.rows.every((record) => ids.includes(record[key])));
+      assert.equal((await mobileCall(`${path}?cursor=${first.nextCursor}`, mobile.accessToken)).status, 400);
+      assert.equal((await mobileCall(`${path}?limit=201`, mobileCustomer.accessToken)).status, 400);
+      assert.equal((await read(await mobileCall(path, mobileCustomer.accessToken))).items.length, 50);
+    }
+
+    const { date: branchDate } = await read(await mobileCall(`${branchPath}/live-floor`, mobile.accessToken));
+    const previousShiftDate = new Date(Date.parse(branchDate) - 86_400_000).toISOString().slice(0, 10);
+    const otherBranch = cards.find((card) => card.id !== branchId).id;
+    const previousShifts = (await fixtures.query(`INSERT INTO salon_shifts (branch_id,barber_id,status,service_date,started_at,ended_at)
+      SELECT branch_id,$2,'ENDED',$3::date,($3::date::timestamp+interval '9 hours') AT TIME ZONE $4,
+        ($3::date::timestamp+interval '10 hours 30 minutes') AT TIME ZONE $4
+      FROM unnest($1::uuid[]) AS branch(branch_id) RETURNING id,branch_id`,
+    [[branchId, otherBranch], selection.barberId, previousShiftDate, timeZone])).rows;
+    const previousShift = previousShifts.find((shift) => shift.branch_id === branchId);
+    const shiftPath = `${branchPath}/barbers/${selection.barberId}/shifts`;
+    const shiftRange = `from=${previousShiftDate}&to=${branchDate}`;
+    const readShifts = async (token) => read(await mobileCall(`${shiftPath}?${shiftRange}`, token));
+    const ownShift = await read(await mobileCall(`${branchPath}/shifts/start`, mobile.accessToken, 'POST', {}));
+    const open = await readShifts(mobile.accessToken);
+    assert.deepEqual(open.map(({ id }) => id), [ownShift.id, previousShift.id]);
+    assert.equal(open[0].durationSeconds, null);
+    assert.equal(open[1].durationSeconds, 5400);
+    assert.equal(open[1].date, previousShiftDate);
+    assert.ok(open[1].startedAt && open[1].endedAt);
+    assert.deepEqual(await readShifts(mobileOwner.accessToken), open);
+    assert.deepEqual(await readShifts(deskManager.accessToken), open);
+    assert.equal((await mobileCall(`${shiftPath}?${shiftRange}`, mobileCustomer.accessToken)).status, 403);
+    assert.equal((await mobileCall(`${branchPath}/barbers/${customer.id}/shifts?${shiftRange}`, mobile.accessToken)).status, 403);
+    assert.equal((await mobileCall(`${shiftPath}?from=${branchDate}&to=${previousShiftDate}`, mobile.accessToken)).status, 400);
+    await read(await mobileCall(`${branchPath}/shifts/end`, mobile.accessToken, 'POST', {}));
+    const [ended] = await readShifts(mobile.accessToken);
+    assert.equal(ended.status, 'ENDED');
+    assert.ok(ended.endedAt);
+    assert.ok(ended.durationSeconds >= 0);
+    const priorOnly = await read(await mobileCall(`${shiftPath}?from=${previousShiftDate}&to=${previousShiftDate}`, mobile.accessToken));
+    assert.deepEqual(priorOnly.map(({ id }) => id), [previousShift.id]);
+
     assert.equal((await post('/auth/logout', {}, customerCookie)).status, 204);
     assert.equal((await web('/me', { cookie: customerCookie })).status, 401);
 
@@ -403,7 +510,7 @@ test('PostgreSQL foundation supports OTP, social linking, session rotation, and 
     jwk.kid = 'bookee-test';
     const keyResolver = createLocalJWKSet({ keys: [jwk] });
     Object.assign(app.get(PROVIDER_KEYS), { google: keyResolver, apple: keyResolver });
-    const google = async () => {
+    const google = async (expectedStatus = 200) => {
       const [status, challenge] = await api.post('oauth/challenge', { provider: 'google' });
       assert.equal(status, 200);
       const signed = async (audience, nonce = challenge.nonce) => new SignJWT({
@@ -415,8 +522,8 @@ test('PostgreSQL foundation supports OTP, social linking, session rotation, and 
       assert.equal((await api.post('oauth/exchange', { ...request, idToken: await signed('test-google-client', 'other-nonce') }))[0], 401);
       const idToken = await signed('test-google-client');
       const [exchangeStatus, exchange] = await api.post('oauth/exchange', { ...request, idToken });
-      assert.equal(exchangeStatus, 200, JSON.stringify(exchange));
-      assert.equal((await api.post('oauth/exchange', { ...request, idToken }))[0], 401);
+      assert.equal(exchangeStatus, expectedStatus, JSON.stringify(exchange));
+      if (expectedStatus === 200) assert.equal((await api.post('oauth/exchange', { ...request, idToken }))[0], 401);
       return exchange;
     };
     const ticket = await google();
@@ -492,7 +599,7 @@ test('PostgreSQL foundation supports OTP, social linking, session rotation, and 
     const { challengeId } = await contact.json();
     const contactCode = inbox.messages.at(-1).match(/verification code is (\d{6})/)[1];
     assert.equal((await api.post('otp/verify', { challengeId, code: contactCode }))[0], 401);
-    const [, customerSession] = await api.post('login', { identifier: email, password: newPassword });
+    const [, customerSession] = await api.post('login', { identifier: email, password: newPassword, rememberMe: true });
     assert.equal((await request('/contact/otp/verify', customerSession.accessToken, { challengeId, code: contactCode })).status, 401);
     const proof = await request('/contact/otp/verify', owner.accessToken, { challengeId, code: contactCode });
     assert.equal(proof.status, 200);
@@ -641,6 +748,7 @@ test('PostgreSQL foundation supports OTP, social linking, session rotation, and 
       const closed = await readJson(await on(`/finance/summary?from=${date}&to=${date}`, 'GET', undefined, customerSession.accessToken));
       assert.equal(closed.nextDayCashLkr, 30);
       assert.equal(closed.canVerify, false);
+      assert.equal(closed.cashAdjustmentLkr, 4000);
       assert.equal((await on('/finance/expenses', 'POST', expense)).status, 409);
       assert.equal((await on('/finance/reopen', 'POST', { date })).status, 200);
       assert.equal((await on('/finance/expenses', 'POST', expense)).status, 201);
@@ -688,17 +796,44 @@ test('PostgreSQL foundation supports OTP, social linking, session rotation, and 
       const customerQueueHistory = await readJson(await api.get(queueHistory, customerSession.accessToken));
       assert.deepEqual(customerQueueHistory.map(({ id }) => id), [walkInHistory.id]);
       assert.deepEqual(await readJson(await api.get(queueHistory, owner.accessToken)), []);
+
+      const otherFinance = `/api/v1/salon/branches/${unassigned.id}/finance`;
+      const otherRequest = async (path, method, body) => fetch(`${await app.getUrl()}${otherFinance}${path}`, {
+        method, headers: { Authorization: `Bearer ${owner.accessToken}`, 'Content-Type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      await readJson(await otherRequest('/opening', 'PUT', { date, openingLkr: 1000 }));
+      await readJson(await otherRequest('/closing-adjustment', 'PUT', { date, closingAdjustmentLkr: 25 }));
+      await readJson(await otherRequest('/close', 'POST', { date, countedLkr: 1200, carryLkr: 300 }));
+      const countedSummary = await readJson(await otherRequest(`/summary?from=${date}&to=${date}`, 'GET'));
+      assert.equal(countedSummary.close.expectedLkr, 1000);
+      assert.equal(countedSummary.cashAdjustmentLkr, 200);
+      assert.equal(countedSummary.ownerTakeHomeLkr, 900);
+      assert.equal(countedSummary.closingAdjustmentLkr, 200);
+      await readJson(await otherRequest('/reopen', 'POST', { date }));
+      const reopenedSummary = await readJson(await otherRequest(`/summary?from=${date}&to=${date}`, 'GET'));
+      assert.equal(reopenedSummary.close, null);
+      assert.equal(reopenedSummary.cashAdjustmentLkr, 25);
     } finally {
       queueSocket.terminate();
     }
     assert.equal((await ownerRequest('/team/' + desk.id, 'DELETE')).status, 204);
     assert.ok((await (await ownerRequest('/team/' + desk.id, 'GET')).json()).archivedAt);
+    const lookup = (identifier, token) => ownerRequest('/team/contact-lookup','POST',{ identifier },token);
+    assert.deepEqual(await readJson(await lookup(email.toUpperCase())), { name: profile.name });
+    assert.deepEqual(await readJson(await lookup('0771234567')), { name: 'Updated Name' });
+    assert.deepEqual(await readJson(await lookup('unknown@example.test')), { name: null });
+    await seed.query("INSERT INTO users (name,email) VALUES ('Unverified', 'unverified@example.test')");
+    assert.deepEqual(await readJson(await lookup('unverified@example.test')), { name: null });
+    assert.equal((await lookup(email, customerSession.accessToken)).status, 403);
     const managerInvite = await ownerRequest('/team', 'POST', {
-      name: 'Branch manager', identifier: email, role: 'MANAGER', hasSmartphone: true,
+      identifier: email, role: 'MANAGER', hasSmartphone: true,
       commissionType: 'DAILY', commissionValue: 1500, serviceIds: [templateId], branchIds: [assigned.id],
     });
     assert.equal(managerInvite.status, 201);
     const manager = await managerInvite.json();
+    assert.equal(manager.name, profile.name);
+    assert.equal(manager.inviteStatus, 'PENDING');
     const acceptance = await fetch(`${await app.getUrl()}/api/v1/staff-invitations/${manager.id}/accept`, {
       method: 'POST', headers: { Authorization: `Bearer ${customerSession.accessToken}` },
     });
@@ -706,6 +841,74 @@ test('PostgreSQL foundation supports OTP, social linking, session rotation, and 
     const memberships = await readJson(await api.get('/api/v1/salon/staff/me', customerSession.accessToken));
     assert.equal(memberships[0].id, manager.id);
     assert.equal(memberships[0].canPerformServices, true);
+
+    const adminEmail = 'account-admin@example.test';
+    const administrator = (await seed.query(
+      `INSERT INTO users (name,email,password_hash,email_verified_at,registered_at)
+       VALUES ('Account Admin',$1,$2,now(),now()) RETURNING id`, [adminEmail, await hashPassword(password)],
+    )).rows[0];
+    await seed.query("INSERT INTO role_assignments (user_id,role) VALUES ($1,'SUPER_ADMIN')", [administrator.id]);
+    const [adminLogin, adminSession] = await api.post('login', { identifier: adminEmail, password });
+    assert.equal(adminLogin, 200);
+    const origin = await app.getUrl();
+    const accounts = '/api/v1/admin/accounts';
+    const setStatus = (id, status, token = adminSession.accessToken) => fetch(`${origin}${accounts}/${id}/status`, {
+      method: 'PATCH', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status }),
+    });
+    const loginWeb = () => fetch(`${origin}/api/v1/web/auth/login`, {
+      method: 'POST', headers: { Origin: 'http://127.0.0.1:5173', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier: email, password: newPassword, rememberMe: true }),
+    });
+    const webLogin = await loginWeb();
+    assert.equal(webLogin.status, 200);
+    const cookie = webLogin.headers.get('set-cookie').split(';')[0];
+    const webProfile = () => fetch(`${origin}/api/v1/web/me`, { headers: { Cookie: cookie } });
+    assert.equal((await webProfile()).status, 200);
+    assert.equal((await api.get(accounts)).status, 401);
+    assert.equal((await api.get(accounts, owner.accessToken)).status, 403);
+    assert.equal((await setStatus(profile.id, 'SUSPENDED', owner.accessToken)).status, 403);
+    assert.equal((await setStatus(administrator.id, 'SUSPENDED')).status, 409);
+    assert.equal((await setStatus(desk.userId, 'SUSPENDED')).status, 404);
+    const firstPage = await readJson(await api.get(`${accounts}?limit=1`, adminSession.accessToken));
+    const secondPage = await readJson(await api.get(`${accounts}?limit=1&before=${firstPage.nextCursor}`, adminSession.accessToken));
+    assert.notEqual(firstPage.items[0].id, secondPage.items[0].id);
+    const active = await readJson(await api.get(`${accounts}?status=ACTIVE&search=${email}`, adminSession.accessToken));
+    assert.deepEqual(active.items.map(({ id }) => id), [profile.id]);
+    assert.deepEqual(active.items[0].roles, ['CUSTOMER', 'BARBER', 'MANAGER']);
+
+    const live = new WebSocket(socketUrl, { headers: { Authorization: `Bearer ${customerSession.accessToken}` } });
+    try {
+      await once(live, 'open', { signal: AbortSignal.timeout(5000) });
+      const socketClosed = once(live, 'close', { signal: AbortSignal.timeout(5000) });
+      const suspended = await readJson(await setStatus(profile.id, 'SUSPENDED'));
+      assert.equal((await socketClosed)[0], 1008);
+      assert.equal(suspended.status, 'SUSPENDED');
+      assert.ok(suspended.suspendedAt);
+      assert.equal((await readJson(await setStatus(profile.id, 'SUSPENDED'))).suspendedAt, suspended.suspendedAt);
+      const listed = await readJson(await api.get(`${accounts}?status=SUSPENDED`, adminSession.accessToken));
+      assert.deepEqual(listed.items.map(({ id }) => id), [profile.id]);
+      assert.equal((await api.get('/api/v1/auth/me', customerSession.accessToken)).status, 401);
+      assert.equal((await api.post('refresh', { refreshToken: customerSession.refreshToken }))[0], 401);
+      assert.equal((await api.post('login', { identifier: email, password: newPassword }))[0], 401);
+      assert.equal((await webProfile()).status, 401);
+      assert.equal((await loginWeb()).status, 401);
+      await google(401);
+
+      const activated = await readJson(await setStatus(profile.id, 'ACTIVE'));
+      assert.equal(activated.status, 'ACTIVE');
+      assert.equal(activated.suspendedAt, null);
+      assert.equal((await api.get('/api/v1/auth/me', customerSession.accessToken)).status, 401);
+      assert.equal((await webProfile()).status, 401);
+      assert.equal((await api.post('login', { identifier: email, password: newPassword }))[0], 200);
+      assert.equal((await loginWeb()).status, 200);
+      const audit = await seed.query('SELECT status,changed_by FROM account_status_events WHERE user_id=$1 ORDER BY created_at', [profile.id]);
+      assert.deepEqual(audit.rows, [
+        { status: 'SUSPENDED', changed_by: administrator.id }, { status: 'ACTIVE', changed_by: administrator.id },
+      ]);
+    } finally {
+      live.terminate();
+    }
   } finally {
     await app?.close();
     await inbox.close();
