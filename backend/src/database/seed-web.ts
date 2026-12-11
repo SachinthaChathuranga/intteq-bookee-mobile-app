@@ -98,17 +98,21 @@ try {
       );
       for (const [menuIndex, service] of menu.entries()) {
         const serviceId = `40000000-0000-4000-8000-0000000000${index + 1}${menuIndex + 1}`;
+        const templateId = `40000000-0000-4000-8000-00000000001${menuIndex + 1}`;
+        await client.query(`INSERT INTO service_templates (id,owner_id,name,price_lkr,duration_minutes,category)
+          VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (id) DO NOTHING`,
+        [templateId, accounts[1].id, service.name, service.price, service.duration, service.category]);
         await client.query(
-          `INSERT INTO services (id, branch_id, name, price_lkr, duration_minutes, category)
-           VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (id) DO NOTHING`,
-          [serviceId, branchId, service.name, service.price, service.duration, service.category],
+          `INSERT INTO services (id, branch_id, name, price_lkr, duration_minutes, category, template_id)
+           VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (id) DO NOTHING`,
+          [serviceId, branchId, service.name, service.price, service.duration, service.category, templateId],
         );
         await client.query('INSERT INTO barber_services VALUES ($1, $2) ON CONFLICT DO NOTHING', [accounts[2].id, serviceId]);
       }
     }
     await client.query(`INSERT INTO salon_staff (owner_id,user_id,name,contact,role,accepted_at,can_perform_services,assigned_service_ids)
       SELECT $1,u.id,u.name,u.email,granted.role,now(),granted.role='BARBER',
-        ARRAY(SELECT m.service_id FROM barber_services m WHERE m.barber_id=u.id)
+        ARRAY(SELECT DISTINCT COALESCE(s.template_id,s.id) FROM barber_services m JOIN services s ON s.id=m.service_id WHERE m.barber_id=u.id)
       FROM users u JOIN (VALUES ($2::uuid,'BARBER'),($3::uuid,'RECEPTIONIST'),($4::uuid,'MANAGER')) granted(id,role) ON granted.id=u.id
       ON CONFLICT DO NOTHING`,[accounts[1].id,accounts[2].id,accounts[4].id,accounts[5].id]);
     await client.query(`INSERT INTO salon_staff_branches (staff_id,branch_id)

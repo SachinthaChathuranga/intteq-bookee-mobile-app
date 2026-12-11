@@ -519,7 +519,8 @@ test('customer web protects salon details and deletion requests and shares appoi
     const ownerToken = mobileOwner.accessToken;
     const ownerStaff = await read(await mobileCall(`/owner/branches/${branchId}/owner-barber`, ownerToken, 'POST'));
     assert.deepEqual(ownerStaff.branchIds, [branchId]);
-    assert.ok(ownerStaff.serviceIds.includes(selection.serviceIds[0]));
+    const ownerBranch = await read(await mobileCall(`/owner/branches/${branchId}`, ownerToken));
+    assert.ok(ownerStaff.serviceIds.includes(ownerBranch.services.find(({ id }) => id === selection.serviceIds[0]).templateId));
     assert.ok((await read(await mobileCall('/owner/team', ownerToken))).some(({ id }) => id === ownerStaff.id));
     const otherFloor = await read(await mobileCall(`${otherPath}/live-floor`, ownerToken));
     const otherService = otherFloor.services[0].id;
@@ -552,6 +553,36 @@ test('customer web protects salon details and deletion requests and shares appoi
     await fixtures.query('UPDATE salon_work_branch_days SET service_date = service_date - 1 WHERE user_id = $1', [managerMembership.userId]);
     assert.equal((await read(await managerAssignment(secondCashierBranch))).workingBranchId, secondCashierBranch);
     assert.equal((await mobileCall(`${otherPath}/live-floor`, managerToken)).status, 200);
+    const managerService = await read(await mobileCall('/owner/service-templates', ownerToken, 'POST', {
+      name: 'Manager haircut', priceLkr: 1700, durationMinutes: 30, category: 'STANDARD',
+    }), 201);
+    const editManager = (body) => mobileCall(`/owner/team/${managerMembership.id}`, ownerToken, 'PATCH', body);
+    const enabledManager = await read(await editManager({
+      workingBranchId: secondCashierBranch, canPerformServices: true, serviceIds: [managerService.id],
+    }));
+    assert.equal(enabledManager.role, 'MANAGER');
+    assert.deepEqual(enabledManager.branchIds, managerMembership.branchIds);
+    const rosterAtWork = await read(await mobileCall(`${otherPath}/live-floor`, ownerToken));
+    const addedService = rosterAtWork.services.find(({ templateId }) => templateId === managerService.id);
+    assert.ok(addedService);
+    assert.deepEqual(rosterAtWork.barbers.find(({ staffId }) => staffId === managerMembership.id).serviceIds, [addedService.id]);
+    const originalBranch = await read(await mobileCall(`${branchPath}/live-floor`, ownerToken));
+    assert.ok(!originalBranch.barbers.some(({ staffId }) => staffId === managerMembership.id));
+    assert.ok(!originalBranch.services.some(({ templateId }) => templateId === managerService.id));
+    const changeMenu = (enabled) => mobileCall(`/owner/branches/${secondCashierBranch}/service-templates/${managerService.id}`,
+      ownerToken, 'PUT', { enabled });
+    await read(await changeMenu(false));
+    await read(await editManager({ specialty: 'Manager' }));
+    assert.ok(!(await read(await mobileCall('/owner/branches', ownerToken))).find(({ id }) => id === secondCashierBranch)
+      .serviceIds.includes(managerService.id));
+    await read(await changeMenu(true));
+    const restored = await read(await mobileCall(`${otherPath}/live-floor`, ownerToken));
+    assert.deepEqual(restored.barbers.find(({ staffId }) => staffId === managerMembership.id).serviceIds, [addedService.id]);
+    await read(await editManager({ canPerformServices: false }));
+    const managerProfile = await read(await mobileCall('/auth/me', managerToken));
+    assert.ok(managerProfile.roles.includes('MANAGER'));
+    assert.ok(!managerProfile.roles.includes('BARBER'));
+    assert.equal((await mobileCall(`${branchPath}/finance/cashier?date=${branchDate}`, managerToken)).status, 200);
 
     assert.equal((await post('/auth/logout', {}, customerCookie)).status, 204);
     assert.equal((await web('/me', { cookie: customerCookie })).status, 401);
@@ -765,9 +796,6 @@ test('PostgreSQL foundation supports OTP, social linking, session rotation, and 
     });
     assert.equal(template.status, 201);
     const { id: templateId } = await template.json();
-    const service = await ownerRequest(`/branches/${assigned.id}/service-templates/${templateId}`, 'PUT', { enabled: true });
-    assert.equal(service.status, 200);
-    assert.equal((await service.json()).templateId, templateId);
     const tiers = { tiers: [{ min: 1000, max: 2000, rate: 3 }, { min: 2000, max: null, rate: 5 }] };
     assert.equal((await ownerRequest('/bonus-tiers', 'PUT', tiers)).status, 200);
     assert.equal((await ownerRequest('/bonus-tiers', 'PUT', { tiers: [tiers.tiers[0], { min: 1500, max: 4000, rate: 2 }] })).status, 400);
@@ -779,6 +807,8 @@ test('PostgreSQL foundation supports OTP, social linking, session rotation, and 
     assert.equal(invite.status, 201);
     const desk = await invite.json();
     assert.equal(desk.inviteStatus, 'NO_PHONE');
+    const serviceMenu = await (await ownerRequest(`/branches/${assigned.id}`, 'GET')).json();
+    assert.ok(serviceMenu.services.some(({ templateId: id, active }) => id === templateId && active));
     const deskCoverage = await seed.query('SELECT 1 FROM barber_services WHERE barber_id = $1', [desk.userId]);
     assert.equal(deskCoverage.rowCount, 1);
     assert.equal((await ownerRequest('/team/' + desk.id, 'PATCH', { serviceIds: [] })).status, 200);
@@ -871,6 +901,8 @@ test('PostgreSQL foundation supports OTP, social linking, session rotation, and 
       assert.equal((await history()).days[0].baseLkr, 350);
       const older = await readJson(await api.get(`/api/v1/salon/staff/${desk.id}/work-history?from=${oldPayDate}&to=${oldPayDate}`, owner.accessToken));
       assert.equal(older.days[0].baseLkr, 1500);
+      const oldBranchReport = await readJson(await ownerRequest(`/reports?from=${oldPayDate}&to=${oldPayDate}&branchId=${assigned.id}`, 'GET'));
+      assert.deepEqual(oldBranchReport.attendance.map(({ staffId }) => staffId), [desk.id]);
       assert.equal((await updateRate('DAILY', 2000)).status, 200);
       const drawer = await readJson(await on(`/finance/cashier?date=${date}`, 'GET'));
       assert.equal(drawer.cashIncomeLkr, 1000);

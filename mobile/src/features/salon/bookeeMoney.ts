@@ -93,7 +93,8 @@ interface Transaction extends BookingRecord {
   date: string;
   completedAt: string;
 }
-type Report = { daily: DailyReport[]; transactions: Transaction[] };
+type Report = { daily: DailyReport[]; transactions: Transaction[];
+  attendance?: { staffId: string; name: string; userId: string; role: StaffMember['role']; archived: boolean }[] };
 export const useBookeeReports = (from: string, to: string, id?: string | null, enabled = true) =>
   useFinance<Report>(`/owner/reports?from=${from}&to=${to}${id ? '&branchId=' + id : ''}`, Boolean(from && to) && enabled);
 
@@ -120,6 +121,14 @@ export function monthlyFinance(report: Report) {
 
 export function rememberFormerStaff(report: Report, ownerId: string) {
   const formerStaff: Record<string, StaffMember> = {};
+  for (const entry of report.attendance ?? []) {
+    if (!entry.archived) continue;
+    formerStaff[entry.staffId] = {
+      id: entry.staffId, ownerId, userId: entry.userId, name: entry.name,
+      role: entry.role, phone: '', specialty: '', hasSmartphone: false, inviteStatus: 'NO_PHONE',
+      assignedBranchId: null, isFavorite: false, commissionType: 'PERCENT', commissionValue: 0,
+    };
+  }
   for (const entry of report.transactions) {
     if (!entry.staffId || !entry.staffArchived) continue;
     formerStaff[entry.staffId] = {

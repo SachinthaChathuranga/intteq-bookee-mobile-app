@@ -3,14 +3,13 @@ import type { PoolClient } from 'pg';
 import { Database } from '../../database/database.js';
 import { imageType } from '../accounts/mobile-profile.service.js';
 import { requireBranch } from './branch-access.js';
+import { branchServiceColumns, enableBranchTemplates, serviceColumns } from './branch-services.js';
 import type { CreateBranchInput, CreateServiceInput, HoursDayInput, PatchBranchInput } from './owner-catalog.inputs.js';
 
 const branchColumns = `br.id, br.business_id AS "businessId", br.name, br.address, br.latitude, br.longitude,
   br.public_phone AS "publicPhone", br.description, br.audience, br.time_zone AS "timeZone",
   br.manual_status_date::text AS "manualStatusDate", br.manual_open AS "manualOpen",
   br.online_bookings_paused AS "onlineBookingsPaused", COALESCE('/api/v1/media/' || br.cover_media_id, br.cover_url) AS "coverUrl"`;
-const serviceColumns = `id, name, description, price_lkr AS "priceLkr", duration_minutes AS "durationMinutes", category`;
-const branchServiceColumns = `${serviceColumns}, branch_id AS "branchId", template_id AS "templateId", is_active AS "active"`;
 const activeBooking = "status IN ('PENDING','SUGGESTED','APPROVED') AND end_at > now()";
 
 @Injectable()
@@ -20,7 +19,9 @@ export class OwnerCatalogService {
   async branches(ownerId: string) {
     await this.requireOwner(ownerId);
     const result = await this.database.query(
-      `SELECT ${branchColumns}, b.name AS "businessName", b.status AS "businessStatus"
+      `SELECT ${branchColumns}, b.name AS "businessName", b.status AS "businessStatus",
+         ARRAY(SELECT COALESCE(s.template_id,s.id) FROM services s
+           WHERE s.branch_id=br.id AND s.is_active ORDER BY s.name,s.id) AS "serviceIds"
        FROM branches br JOIN businesses b ON b.id = br.business_id
        WHERE b.owner_id = $1 AND br.archived_at IS NULL ORDER BY b.name, br.name, br.id`, [ownerId],
     );
@@ -151,16 +152,16 @@ export class OwnerCatalogService {
 
   async archiveTemplate(ownerId: string, templateId: string) {
     await this.database.transaction(async (client) => {
+      await client.query(`SELECT br.id FROM branches br JOIN businesses b ON b.id=br.business_id
+        WHERE b.owner_id=$1 ORDER BY br.id FOR UPDATE OF br`, [ownerId]);
       const template = await client.query(
         'SELECT id FROM service_templates WHERE id = $1 AND owner_id = $2 AND archived_at IS NULL FOR UPDATE', [templateId, ownerId],
       );
       if (!template.rowCount) throw new NotFoundException({ code: 'SERVICE_UNAVAILABLE' });
-      const services = await client.query<{ id: string; branch_id: string }>(
-        'SELECT id, branch_id FROM services WHERE template_id = $1 AND is_active ORDER BY branch_id', [templateId],
+      const services = await client.query<{ id: string }>(
+        'SELECT id FROM services WHERE template_id = $1 AND is_active ORDER BY branch_id', [templateId],
       );
       const ids = services.rows.map((service) => service.id);
-      await client.query('SELECT id FROM branches WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE',
-        [services.rows.map((service) => service.branch_id)]);
       await this.checkServicesUnused(client, ids);
       await client.query('UPDATE services SET is_active = false WHERE template_id = $1', [templateId]);
       await client.query(`UPDATE salon_staff SET assigned_service_ids=ARRAY(
@@ -172,24 +173,14 @@ export class OwnerCatalogService {
 
   async assignTemplate(ownerId: string, branchId: string, templateId: string, enabled: boolean) {
     return this.database.transaction(async (client) => {
+      await requireBranch(client, ownerId, branchId, ['OWNER'], true);
       const template = await client.query(
         'SELECT id FROM service_templates WHERE id = $1 AND owner_id = $2 AND archived_at IS NULL FOR UPDATE', [templateId, ownerId],
       );
       if (!template.rowCount) throw new NotFoundException({ code: 'SERVICE_UNAVAILABLE' });
-      await requireBranch(client, ownerId, branchId, ['OWNER'], true);
       if (enabled) {
-        const service = (await client.query<{ id: string }>(
-          `INSERT INTO services (branch_id, template_id, name, description, price_lkr, duration_minutes, category)
-           SELECT $1, id, name, description, price_lkr, duration_minutes, category FROM service_templates WHERE id = $2
-           ON CONFLICT (branch_id, template_id) DO UPDATE SET is_active = true RETURNING ${branchServiceColumns}`,
-          [branchId, templateId],
-        )).rows[0];
-        await client.query(`INSERT INTO barber_services (barber_id,service_id)
-          SELECT sh.user_id,$3 FROM salon_staff sh JOIN salon_staff_branches sb ON sb.staff_id=sh.id
-          JOIN barber_booking_settings bs ON bs.branch_id=sb.branch_id AND bs.barber_id=sh.user_id
-          WHERE sb.branch_id=$1 AND sh.owner_id=$2 AND sh.archived_at IS NULL AND bs.accepts_appointments
-            AND ($4=ANY(sh.assigned_service_ids) OR $3=ANY(sh.assigned_service_ids)) ON CONFLICT DO NOTHING`,
-        [branchId,ownerId,service.id,templateId]);
+        const [service] = await enableBranchTemplates(client,ownerId,[branchId],[templateId]);
+        await this.restoreServiceCoverage(client, branchId, ownerId, service.id);
         return service;
       }
       const existing = await client.query<{ id: string }>('SELECT id FROM services WHERE branch_id = $1 AND template_id = $2', [branchId, templateId]);
@@ -209,8 +200,17 @@ export class OwnerCatalogService {
         [branchId, serviceId, enabled],
       );
       if (!result.rowCount) throw new NotFoundException({ code: 'SERVICE_UNAVAILABLE' });
+      if (enabled) await this.restoreServiceCoverage(client, branchId, ownerId, serviceId);
       return result.rows[0];
     });
+  }
+
+  private async restoreServiceCoverage(client: PoolClient, branchId: string, ownerId: string, serviceId: string) {
+    await client.query(`INSERT INTO barber_services (barber_id,service_id)
+      SELECT sh.user_id,svc.id FROM services svc JOIN role_assignments r ON r.branch_id=svc.branch_id AND r.role='BARBER'
+      JOIN salon_staff sh ON sh.owner_id=$2 AND sh.user_id=r.user_id AND sh.archived_at IS NULL
+      WHERE svc.branch_id=$1 AND svc.id=$3 AND (svc.id=ANY(sh.assigned_service_ids) OR svc.template_id=ANY(sh.assigned_service_ids))
+      ON CONFLICT DO NOTHING`, [branchId, ownerId, serviceId]);
   }
 
   async uploadPhoto(ownerId: string, branchId: string, title: string, bytes: Buffer) {

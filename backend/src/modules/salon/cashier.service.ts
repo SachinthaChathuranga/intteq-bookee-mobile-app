@@ -218,7 +218,7 @@ export class CashierService {
     const reportScope = `b.owner_id=$1 AND ($4::uuid IS NULL OR br.id=$4) AND EXISTS (
       SELECT 1 FROM role_assignments r WHERE r.business_id=b.id AND r.user_id=$1 AND r.role='OWNER'
     )`;
-    const [daily, staff, services, transactions] = await Promise.all([
+    const [daily, staff, services, transactions, attendance] = await Promise.all([
       this.database.query(`SELECT br.id AS "branchId",br.name,(br.archived_at IS NOT NULL) AS archived,d.date::date::text AS date,
         COALESCE(p.income,0)::float AS income,COALESCE(p.cash,0)::float AS cash,COALESCE(p.tips,0)::float AS tips,
         COALESCE(p.bookings,0)::int AS bookings,activity.count AS "bookingCount",COALESCE(e.expenses,0)::float AS expenses,
@@ -271,8 +271,17 @@ export class CashierService {
         ) item) items
         WHERE ${reportScope} AND p.service_date BETWEEN $2 AND $3
         ORDER BY p.completed_at DESC,p.id LIMIT 2000`,values),
+      branchId ? this.database.query(`SELECT DISTINCT s.id AS "staffId",s.name,s.user_id AS "userId",s.role,
+        (s.archived_at IS NOT NULL) AS archived
+        FROM salon_workdays w JOIN salon_staff s ON s.id=w.staff_id JOIN branches br ON br.id=w.branch_id
+        JOIN businesses b ON b.id=br.business_id
+        WHERE ${reportScope} AND w.service_date BETWEEN $2 AND $3 AND (s.role='BARBER' OR EXISTS (
+          SELECT 1 FROM salon_shifts sh WHERE sh.barber_id=s.user_id AND sh.branch_id=w.branch_id AND sh.service_date=w.service_date
+          UNION ALL SELECT 1 FROM salon_queue q WHERE q.barber_id=s.user_id AND q.branch_id=w.branch_id
+            AND q.service_date=w.service_date AND q.started_at IS NOT NULL
+        ))`,values) : undefined,
     ]);
-    return { daily:daily.rows,staff:staff.rows,services:services.rows,transactions:transactions.rows };
+    return { daily:daily.rows,staff:staff.rows,services:services.rows,transactions:transactions.rows,attendance:attendance?.rows ?? [] };
   }
 
   private async hasPendingVisits(client:Query,branch:BranchAccess,date:string) {

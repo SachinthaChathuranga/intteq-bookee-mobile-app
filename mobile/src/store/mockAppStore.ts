@@ -575,7 +575,7 @@ export interface MockAppState {
   simulateAcceptInvite: (staffId: string) => boolean;
   resendStaffInvite: (staffId: string) => boolean;
   assignStaffBranch: (staffId: string, branchId: string | null) => boolean;
-  assignManagerBranches: (staffId: string, branchIds: string[], workingBranchId?: string | null) => boolean;
+  assignManagerBranches: (staffId: string, branchIds: string[], workingBranchId?: string | null, canPerformServices?: boolean) => boolean;
   setStaffServices: (staffId: string, serviceIds: string[]) => boolean;
   ensureOwnerStaff: () => void;
   openMyBarberQueue: (staffId: string) => void;
@@ -756,6 +756,12 @@ function canUseBranch(state: MockAppState, branchId: string) {
 
 function getDeskBookingWindows(branch: SalonBranch, now: Date) {
   return getBranchBookingWindows({ ...branch, onlineBookingsPaused: false }, now);
+}
+
+function enableAssignedStaffServices(branches: SalonBranch[], member: StaffMember, ids = member.assignedServiceIds ?? []) {
+  if (!member.assignedBranchId || member.inviteStatus === 'PENDING' || !canTakeBookings(member) || !ids.length) return branches;
+  return branches.map((branch) => branch.id === member.assignedBranchId
+    ? { ...branch, assignedServiceIds: [...new Set([...branch.assignedServiceIds, ...ids])] } : branch);
 }
 
 function saveWorkday(
@@ -2444,6 +2450,11 @@ const createInteractiveState: StateCreator<MockAppState> = (set, get) => ({
 
   toggleBranchBarber: (branchId, barberId) => {
     const member = get().staff.find((item) => item.id === barberId);
+    if (member?.role === 'MANAGER') {
+      const branches = getManagedBranchIds(member);
+      if (!branches.includes(branchId)) return false;
+      return get().assignManagerBranches(barberId, branches, branchId, member.assignedBranchId !== branchId || !canTakeBookings(member));
+    }
     return get().assignStaffBranch(barberId, member?.assignedBranchId === branchId ? null : branchId);
   },
 
@@ -2687,6 +2698,7 @@ const createInteractiveState: StateCreator<MockAppState> = (set, get) => ({
     set({
       registeredUsers: updatedUsers,
       staff: [newStaff, ...s.staff],
+      branches: enableAssignedStaffServices(s.branches, newStaff),
     });
 
     return {
@@ -2729,6 +2741,8 @@ const createInteractiveState: StateCreator<MockAppState> = (set, get) => ({
         ? member.inviteStatus === 'NO_PHONE' ? 'PENDING' : member.inviteStatus
         : 'NO_PHONE',
     };
+    const addedServices = updated.assignedServiceIds?.filter((id) => !member.assignedServiceIds?.includes(id)) ?? [];
+    if (updated.role !== 'BARBER' && addedServices.length) updated.canPerformServices = true;
     const today = getLocalTodayIso();
     if ((member.assignedBranchId !== updated.assignedBranchId &&
       hasStaffBookingsOutsideBranch(updated, updated.assignedBranchId, state.bookings, state.staff, today)) ||
@@ -2738,7 +2752,9 @@ const createInteractiveState: StateCreator<MockAppState> = (set, get) => ({
     const revised = Object.entries(workdays).filter(([, day]) => day.staffId === staffId && day.date === today)
       .map(([key, day]) => [key, { ...day, rule: rate }] as const);
     set({ staffWorkdays: { ...workdays, ...Object.fromEntries(revised) },
-      staff: state.staff.map((item) => item.id === staffId ? updated : item) });
+      staff: state.staff.map((item) => item.id === staffId ? updated : item),
+      branches: enableAssignedStaffServices(state.branches, updated, member.assignedBranchId !== updated.assignedBranchId || !canTakeBookings(member)
+        ? updated.assignedServiceIds : addedServices) });
     return true;
   },
 
@@ -3036,9 +3052,8 @@ const createInteractiveState: StateCreator<MockAppState> = (set, get) => ({
     if (s.role !== 'owner' || !target || target.ownerId !== s.currentUser.id || target.inviteStatus !== 'PENDING' || hasStaffBookingsOutsideBranch(target, target.assignedBranchId, s.bookings, s.staff, getLocalTodayIso())) {
       return false;
     }
-    set({
-      staff: s.staff.map((st) => st.id === staffId ? { ...st, inviteStatus: 'ACCEPTED' } : st),
-    });
+    const accepted = { ...target, inviteStatus: 'ACCEPTED' as const };
+    set({ staff: s.staff.map((st) => st.id === staffId ? accepted : st), branches: enableAssignedStaffServices(s.branches, accepted) });
     return true;
   },
 
@@ -3050,10 +3065,12 @@ const createInteractiveState: StateCreator<MockAppState> = (set, get) => ({
       (branchId && !state.branches.some((branch) => branch.id === branchId && !branch.archived && isOwnedBranch(branch, state.currentUser.id)))) return false;
     if (member.assignedBranchId === branchId) return true;
     if (hasStaffBookingsOutsideBranch(member, branchId, state.bookings, state.staff, getLocalTodayIso())) return false;
-    set({ staffWorkdays: captureWorkdays(state, [member]), staff: state.staff.map((item) => item.id === staffId ? { ...item, assignedBranchId: branchId } : item) });
+    const updated = { ...member, assignedBranchId: branchId };
+    set({ staffWorkdays: captureWorkdays(state, [member]), staff: state.staff.map((item) => item.id === staffId ? updated : item),
+      branches: enableAssignedStaffServices(state.branches, updated) });
     return true;
   },
-  assignManagerBranches: (staffId, branchIds, workingBranchId) => {
+  assignManagerBranches: (staffId, branchIds, workingBranchId, canPerformServices) => {
     const state = get();
     const member = state.staff.find((item) => item.id === staffId);
     const uniqueIds = [...new Set(branchIds)];
@@ -3066,7 +3083,10 @@ const createInteractiveState: StateCreator<MockAppState> = (set, get) => ({
     if (member.assignedBranchId !== primary &&
       hasStaffBookingsOutsideBranch(member, primary, state.bookings, state.staff, getLocalTodayIso())) return false;
     const managedBranchIds = primary ? [primary, ...uniqueIds.filter((id) => id !== primary)] : [];
-    set({ staffWorkdays: captureWorkdays(state, [member]), staff: state.staff.map((item) => item.id === staffId ? { ...item, assignedBranchId: primary, managedBranchIds } : item) });
+    const updated = { ...member, assignedBranchId: primary, managedBranchIds, canPerformServices: canPerformServices ?? member.canPerformServices };
+    set({ staffWorkdays: captureWorkdays(state, [member]), staff: state.staff.map((item) => item.id === staffId ? updated : item),
+      branches: primary !== member.assignedBranchId || !canTakeBookings(member)
+        ? enableAssignedStaffServices(state.branches, updated) : state.branches });
     return true;
   },
   setStaffServices: (staffId, serviceIds) => {
@@ -3076,9 +3096,12 @@ const createInteractiveState: StateCreator<MockAppState> = (set, get) => ({
     const ids = [...new Set(serviceIds)];
     if (!ids.every((id) => state.masterServices.some((service) => service.id === id && !service.archived &&
       service.ownerId === state.currentUser.id))) return false;
-    const updated = { ...member, assignedServiceIds: ids };
+    const added = ids.filter((id) => !member.assignedServiceIds?.includes(id));
+    const updated = { ...member, assignedServiceIds: ids,
+      canPerformServices: member.role !== 'BARBER' && added.length > 0 ? true : member.canPerformServices };
     if (hasIncompatibleStaffBooking(updated, state.bookings, state.masterServices, getLocalTodayIso())) return false;
-    set({ staff: state.staff.map((item) => item.id === staffId ? updated : item) });
+    set({ staff: state.staff.map((item) => item.id === staffId ? updated : item),
+      branches: enableAssignedStaffServices(state.branches, updated, canTakeBookings(member) ? added : ids) });
     return true;
   },
 

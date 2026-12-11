@@ -22,7 +22,7 @@ import type { InteractiveStackParams } from '../../navigation/InteractiveNavigat
 import { roundMoney, summarizeStaffWorkdays } from '../../features/salon/payroll';
 import { getBranchReportBookings } from '../../features/salon/branchReports';
 import { useOwnerBonusTiers } from '../../features/salon/bonusSettingsStore';
-import { canTakeBookings, countBranchBookingsBlockingClose, isOwnedBranch } from '../../features/salon/staffScheduling';
+import { canTakeBookings, countBranchBookingsBlockingClose, getManagedBranchIds, isAssignedBranchBarber, isOwnedBranch } from '../../features/salon/staffScheduling';
 import { summarizePettyCash } from '../../features/salon/pettyCash';
 import { branchOpenNow } from '../../utils/branchHours';
 
@@ -80,14 +80,18 @@ export function OwnerBranchAnalyticsScreen({ route, navigation }: NativeStackScr
     [bookings, branchId, startIso, endIso]);
   const completed = branchBookings.filter((booking) => booking.status === 'COMPLETED');
   const income = summary.data?.incomeLkr ?? completed.reduce((sum, booking) => sum + booking.amount, 0);
-  const workStaffIds = new Set([...branchBookings, ...(report.data ? reportBookings(report.data) : [])].map((booking) => booking.barberId));
-  const pastPaymentStaffIds = new Set(payouts.filter((payment) => payment.branchId === branchId &&
-    payment.date >= startIso && payment.date <= endIso).map((payment) => payment.barberId));
-  const barbers = [
-    ...staff.filter((member) => ((member.assignedBranchId === branchId || member.managedBranchIds?.includes(branchId)) &&
-      canTakeBookings(member)) || workStaffIds.has(member.id)),
-    ...Object.values(formerStaff).filter((member) => member.ownerId === ownerId &&
-      (workStaffIds.has(member.id) || pastPaymentStaffIds.has(member.id))),
+  const workStaffIds = new Set([
+    ...completed.map((booking) => booking.barberId),
+    ...(report.data ? reportBookings(report.data).map((booking) => booking.barberId) : []),
+    ...(report.data?.attendance ?? []).map(({ staffId }) => staffId),
+    ...Object.values(workdays).filter((day) => day.branchId === branchId && day.attended &&
+      day.date >= startIso && day.date <= endIso).map((day) => day.staffId),
+  ]);
+  const assignedBarbers = staff.filter((member) => member.ownerId === ownerId && member.inviteStatus !== 'PENDING' &&
+    isAssignedBranchBarber(member, branchId));
+  const barbers = isToday ? assignedBarbers : [
+    ...staff.filter((member) => member.ownerId === ownerId && workStaffIds.has(member.id)),
+    ...Object.values(formerStaff).filter((member) => member.ownerId === ownerId && workStaffIds.has(member.id)),
   ];
   const expenseTotal = staffExpenses.data?.totalLkr ?? expenses.filter((item) => !item.voidedBy && item.branchId === branchId && item.date >= meta.startIso && item.date <= meta.endIso)
     .reduce((sum, item) => sum + item.amount, 0);
@@ -246,15 +250,25 @@ export function OwnerBranchAnalyticsScreen({ route, navigation }: NativeStackScr
           </View>
         </BottomSheet>
         <BottomSheet visible={isFocused && isToday && assignOpen} onClose={() => setAssignOpen(false)} title={t('ui.owner.assignBarbersShort')}>
-          {staff.filter((member) => member.ownerId === ownerId && member.role !== 'MANAGER' && canTakeBookings(member)).map((member) => (
-            <Pressable key={member.id} style={[styles.option, { backgroundColor: colors.surface, borderColor: colors.border }]}
+          {staff.filter((member) => member.ownerId === ownerId && (member.role === 'MANAGER' || canTakeBookings(member))).map((member) => {
+            const needsAssignment = member.role === 'MANAGER' && !getManagedBranchIds(member).includes(branchId);
+            const assigned = isAssignedBranchBarber(member, branchId);
+            return <Pressable key={member.id} accessibilityRole={needsAssignment ? 'button' : 'checkbox'}
+              accessibilityState={needsAssignment ? undefined : { checked: assigned }}
+              style={[styles.option, { backgroundColor: colors.surface, borderColor: colors.border }]}
               onPress={async () => {
+                if (needsAssignment) {
+                  setAssignOpen(false);
+                  navigation.push('StaffBranches', { staffId: member.id });
+                  return;
+                }
                 if (!(await toggleBarber(branch.id, member.id))) showToast({ title: t('ui.payroll.moveBlocked'), tone: 'warning' });
               }}>
-              <StaffIdentity member={member} />
-              <Ionicons name={member.assignedBranchId === branch.id ? 'checkbox' : 'square-outline'} color={colors.primary} size={21} />
-            </Pressable>
-          ))}
+              <StaffIdentity member={member} roleLabel={member.role === 'MANAGER'
+                ? t(needsAssignment ? 'ui.team.managerAssignCashierBranch' : 'ui.role.manager') : undefined} />
+              <Ionicons name={needsAssignment ? 'chevron-forward' : assigned ? 'checkbox' : 'square-outline'} color={colors.primary} size={21} />
+            </Pressable>;
+          })}
         </BottomSheet>
     </WorkspacePage>
   );

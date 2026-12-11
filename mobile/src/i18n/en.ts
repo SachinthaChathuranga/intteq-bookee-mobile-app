@@ -1320,6 +1320,8 @@ export const en = {
   'ui.team.setupBonusRates': 'Set up bonus rates',
   'ui.team.selectManagedBranches': 'Choose the branches where this manager can manage the cashier.',
   'ui.team.selectWorkingBranch': 'Choose the branch for today’s work.',
+  'ui.team.selectWorkingBranchAsBarber': 'Choose the branch for today’s work as a barber.',
+  'ui.team.managerAssignCashierBranch': 'Manager · Choose a cashier branch first',
   'ui.team.assignmentsSaved': 'Branch assignment saved.',
   'ui.team.workingAt': 'Today: {branch}',
   'ui.team.workBranchLocked': 'A service was already started at another branch today.',

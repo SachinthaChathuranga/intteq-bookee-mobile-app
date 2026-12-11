@@ -10,7 +10,7 @@ import { useIsFocused, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { InteractiveStackParams } from '../../navigation/InteractiveNavigator';
 import { isPercentagePay } from '../../features/salon/payroll';
-import { ANY_WALK_IN_BARBER, canDeclineRequest, canManageBranch, canTakeBookings, canTakeWalkInServices, coversBooking, findWalkInCustomer, getBranchBookingRequests, getManagedBranchIds, getStaffWorkspaceBranch, getStaffWorkspaceMember, hasCurrentStaffBookings, isBookingInChairToday, isOwnedBranch, isWaitingGeneralWalkIn } from '../../features/salon/staffScheduling';
+import { ANY_WALK_IN_BARBER, canDeclineRequest, canManageBranch, canTakeBookings, canTakeWalkInServices, coversBooking, findWalkInCustomer, getBranchBookingRequests, getManagedBranchIds, getStaffWorkspaceBranch, getStaffWorkspaceMember, hasCurrentStaffBookings, isAssignedBranchBarber, isBookingInChairToday, isOwnedBranch, isWaitingGeneralWalkIn } from '../../features/salon/staffScheduling';
 import { useOwnerBonusTiers } from '../../features/salon/bonusSettingsStore';
 import { getSalonStatus, isSameSalon } from '../../features/salon/onboarding';
 import { StaffIdentity, WorkspacePage } from './OwnerBarberDetailModal';
@@ -2650,7 +2650,8 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
             <ChairDeskSkeleton />
           ) : staffBranch ? (
             <View style={styles.sectionStack}>
-              {role === 'barber' && workspaceMember && <BookeeShiftControls member={workspaceMember} branchId={staffBranch.id} />}
+              {workspaceMember && (role === 'barber' || (role === 'manager' && canTakeBookings(workspaceMember))) &&
+                <BookeeShiftControls member={workspaceMember} branchId={staffBranch.id} />}
               {role === 'manager' && <>
                 <AppText variant="caption">{t('ui.team.workingAt', { branch: staffBranch.name })}</AppText>
                 <Button variant="secondary" label={t('ui.manager.cashier')} leftIcon="cash-outline"
@@ -3023,20 +3024,28 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
         }
       >
         {assignBarbersBranch
-          ? staff
-              .filter((member) => member.role !== 'MANAGER' && canTakeBookings(member))
+          ? teamMembers
+              .filter((member) => member.role === 'MANAGER' || canTakeBookings(member))
               .map((b) => {
-                const assignedHere =
-                  b.assignedBranchId === assignBarbersBranch.id;
+                const needsAssignment = b.role === 'MANAGER' && !getManagedBranchIds(b).includes(assignBarbersBranch.id);
+                const assignedHere = isAssignedBranchBarber(b, assignBarbersBranch.id);
                 const otherBr =
-                  b.assignedBranchId && !assignedHere
+                  canTakeBookings(b) && b.assignedBranchId && !assignedHere
                     ? branches.find((x) => x.id === b.assignedBranchId)
                     : null;
                 return (
                   <Pressable
                     key={b.id}
+                    accessibilityRole={needsAssignment ? 'button' : 'checkbox'}
+                    accessibilityState={needsAssignment ? undefined : { checked: assignedHere }}
                     onPress={async () => {
                       haptics.selection();
+                      if (needsAssignment) {
+                        setAssignBarbersBranchId(null);
+                        useInteractiveStore.getState().closeOwnerBranchDetail();
+                        navigation.push('StaffBranches', { staffId: b.id });
+                        return;
+                      }
                       if (!(await toggleBranchBarber(assignBarbersBranch.id, b.id))) {
                         showToast({ title: t('ui.payroll.moveBlocked'), tone: 'warning' });
                       }
@@ -3058,6 +3067,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                         <AppText variant="bodyBold" style={{ fontSize: 12 }}>
                           {b.name}
                         </AppText>
+                        {b.role === 'MANAGER' && <AppText variant="caption">{t('ui.role.manager')}</AppText>}
                         {!b.hasSmartphone ? (
                           <View
                             style={[
@@ -3075,7 +3085,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                         ) : null}
                       </View>
                       <AppText variant="caption" style={{ fontSize: 10 }}>
-                        {assignedHere
+                        {needsAssignment ? t('ui.team.managerAssignCashierBranch') : assignedHere
                           ? t('ui.sheet.assignedHereToday')
                           : otherBr
                             ? t('ui.sheet.currentlyAtOther', {

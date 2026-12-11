@@ -94,7 +94,7 @@ resetWorkspace();
 
 export function branchServiceIds(branchId: string, ids: string[]) {
   const services = servicesByBranch.get(branchId) ?? [];
-  return ids.map((id) => services.find((item) => item.templateId === id || item.id === id)?.id ?? id);
+  return ids.map((id) => services.find((item) => item.active !== false && (item.templateId === id || item.id === id))?.id ?? id);
 }
 
 export function userBarberId(id?: string | null) {
@@ -258,6 +258,7 @@ export async function refreshWorkspace(enter = false) {
       businessName: item.businessName ?? undefined, businessStatus: item.businessStatus ?? undefined })] : []);
   const discovered = mergeById(mergeById(publicBranches.map((item) => branchModel(item)), assignments),
     mergeById(owned.map((item) => branchModel(item, profile.id)), companies));
+  const ownerServiceIds = new Map(owned.map(({ id, serviceIds }) => [id, serviceIds]));
   const baseRoster = mergeById(team.map((item) => staffModel(item, profile.id)), memberships.map((item) => staffModel(item)));
   const pendingRoster = invitations.map((invitation): StaffMember => ({
     id: invitation.id, userId: profile.id, name: invitation.name, phone: currentUser.phone, email: currentUser.email,
@@ -275,7 +276,7 @@ export async function refreshWorkspace(enter = false) {
         const prior = previous.branches.find((item) => item.id === branch.id);
         return servicesByBranch.has(branch.id) && prior
           ? { ...branch, coverUri: prior.coverUri ?? branch.coverUri, publicPhone: prior.publicPhone, workingHours: prior.workingHours,
-              gallery: prior.gallery, assignedServiceIds: prior.assignedServiceIds } : branch;
+              gallery: prior.gallery, assignedServiceIds: ownerServiceIds.get(branch.id) ?? prior.assignedServiceIds } : branch;
       }),
       staff: mergeById(previous.staff.filter((item) => item.id.includes(':') && item.assignedBranchId && retained.has(item.assignedBranchId)),
         [...baseRoster, ...pendingRoster]),

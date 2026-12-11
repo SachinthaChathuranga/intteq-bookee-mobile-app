@@ -10,6 +10,7 @@ import { useBonusSettingsStore } from './bonusSettingsStore';
 import { readTimedSlot } from '../../utils/bookingSlots';
 import { normalizeProfileContact, type ProfileContactField } from '../../utils/profileContact';
 import { validateSalonLocations } from './onboarding';
+import { getManagedBranchIds, isAssignedBranchBarber } from './staffScheduling';
 import { appRoles, branchDate, fromProfile, localTime, serviceCategories, type StaffRecord } from './bookeeModels';
 import { activeProfile, bookeeWorkspace, branchServiceIds, customerBarber, customerBarberById, liveState, loadBranch,
   loadCustomerBookings, loadFloor, openLiveBooking, refreshWorkspace, rememberCustomerBooking, useCustomerData, userBarberId } from './bookeeWorkspace';
@@ -86,7 +87,16 @@ function setProfile(profile: BookeeProfile) {
 }
 
 function updateStaff(id: string, patch: Record<string, unknown>) {
-  return success(() => bookee(teamMember(id), 'PATCH', patch), refreshWorkspace);
+  return success(async () => {
+    const updated = await bookee<StaffRecord>(teamMember(id), 'PATCH', patch);
+    await refreshStaffBranch(updated);
+  });
+}
+
+async function refreshStaffBranch(member: StaffRecord) {
+  await refreshWorkspace().catch(() => {});
+  const branch = member.workingBranchId ?? member.branchIds[0];
+  if (branch) await loadBranch(branch, 'owner').catch(() => {});
 }
 
 const clock = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
@@ -406,7 +416,7 @@ export const bookeeActions = {
         commissionValue: input.commissionValue, bonusEnabled: input.bonusEnabled, serviceIds: input.assignedServiceIds,
         branchIds: input.role === 'MANAGER' ? input.managedBranchIds : input.assignedBranchId ? [input.assignedBranchId] : [],
       });
-      await refreshWorkspace().catch(() => {});
+      await refreshStaffBranch(member);
       return { ok: true, resolvedName: member.name, errorKey: undefined };
     } catch { return { ok: false, errorKey: 'ui.audit.changeUnavailable' as const }; }
   },
@@ -424,10 +434,16 @@ export const bookeeActions = {
   },
   resendStaffInvite: (id: string) => success(() => bookee(`${teamMember(id)}/invite/renew`, 'POST'), refreshWorkspace),
   assignStaffBranch: (id: string, branch: string | null) => updateStaff(id, { branchIds: branch ? [branch] : [] }),
-  assignManagerBranches: (id: string, branchIds: string[], workingBranchId?: string | null) => updateStaff(id, { branchIds, workingBranchId }),
-  toggleBranchBarber: (branch: string, id: string) => updateStaff(id, {
-    branchIds: findStaff(id)?.assignedBranchId === branch ? [] : [branch],
-  }),
+  assignManagerBranches: (id: string, branchIds: string[], workingBranchId?: string | null, canPerformServices?: boolean) =>
+    updateStaff(id, { branchIds, workingBranchId, canPerformServices }),
+  toggleBranchBarber: (branch: string, id: string) => {
+    const member = findStaff(id);
+    if (member?.role === 'MANAGER') {
+      if (!getManagedBranchIds(member).includes(branch)) return false;
+      return updateStaff(id, { workingBranchId: branch, canPerformServices: !isAssignedBranchBarber(member, branch) });
+    }
+    return updateStaff(id, { branchIds: member?.assignedBranchId === branch ? [] : [branch] });
+  },
   setStaffServices: (id: string, serviceIds: string[]) => updateStaff(id, { serviceIds }),
   enableOwnerBarber: async (id: string, openChair = true) => {
     const saved = await success(() => bookee(`${ownerBranch(id)}/owner-barber`, 'POST'), refreshWorkspace);

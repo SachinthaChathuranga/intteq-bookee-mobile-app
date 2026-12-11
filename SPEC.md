@@ -79,6 +79,7 @@ Phase 1 only builds salon features, but the code must not assume the platform is
 - Owners can add themselves to their Team workspace and choose a branch to work as a barber.
 - Starting a service locks the working branch for the person who starts it and the barber performing it for the rest of the branch’s local day. This applies to owners, managers, barbers and receptionists. The owner can change the working branch before the first service, subject to active bookings.
 - A manager has one working branch for reception and services. They can manage today's cashier and staff payments at each assigned cashier branch, view yesterday's cashier figures and record yesterday's expenses. Owners control branch setup and team assignments.
+- Owners can enable a manager to work as a barber at their working branch. They can select or move that barber assignment from a branch roster within the manager’s existing cashier branches.
 
 ---
 
@@ -98,6 +99,8 @@ Phase 1 only builds salon features, but the code must not assume the platform is
 - A pay rate or pay type change applies to the whole current workday in the branch’s local calendar. It recalculates today's earnings and the remaining balance using payments already made, and keeps earlier days at their recorded rates.
 - A barber's attendance is recorded when a shift or service starts. Completing a visit directly also records the workday.
 - Live shift status: who is on shift right now.
+- Assigning a service to a barber enables it on the menu of their working branch if needed. The branch menu and the barber’s service selection can also be edited separately.
+- Today's branch performance shows barbers assigned to that branch for work, including managers enabled as barbers there.
 - Shift history per barber (dates, start/end time, duration).
 - Deactivate or remove a barber from a branch.
 - Record barber payouts: **advance / partial / daily** payment (see `BarberPayout` in §7). Barber's view shows commission earned vs paid out.

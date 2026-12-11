@@ -1318,6 +1318,8 @@ export const ta: Translations = {
   'ui.team.setupBonusRates': 'ஊக்கத்தொகை விகிதங்களை அமை',
   'ui.team.selectManagedBranches': 'இந்த மேலாளர் பணப்பெட்டியை நிர்வகிக்கக்கூடிய கிளைகளைத் தேர்ந்தெடுக்கவும்.',
   'ui.team.selectWorkingBranch': 'இன்றைய பணிக்கான கிளையைத் தேர்ந்தெடுக்கவும்.',
+  'ui.team.selectWorkingBranchAsBarber': 'இன்று பார்பராகப் பணிபுரியும் கிளையைத் தேர்ந்தெடுக்கவும்.',
+  'ui.team.managerAssignCashierBranch': 'மேலாளர் · முதலில் பணப்பெட்டிக்கான கிளையைத் தேர்ந்தெடுக்கவும்',
   'ui.team.assignmentsSaved': 'கிளை ஒதுக்கீடு சேமிக்கப்பட்டது.',
   'ui.team.workingAt': 'இன்று: {branch}',
   'ui.team.workBranchLocked': 'இன்று வேறொரு கிளையில் ஏற்கெனவே சேவை தொடங்கப்பட்டுள்ளது.',

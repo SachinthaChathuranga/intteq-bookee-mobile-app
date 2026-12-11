@@ -48,6 +48,7 @@ const { isPublishedBranch } = require('../src/features/salon/onboarding.ts');
 const { summarizeBranchPeriod, summarizeMonthlyFinances } = require('../src/features/salon/branchReports.ts');
 const { getStaffAdvances, getStaffPayBalances, payWorkdayKey, summarizeStaffWorkdays } = require('../src/features/salon/payroll.ts');
 const { summarizePettyCash } = require('../src/features/salon/pettyCash.ts');
+const { isAssignedBranchBarber } = require('../src/features/salon/staffScheduling.ts');
 const { getLocalTodayIso } = require('../src/utils/bookingSlots.ts');
 const { formatBookingDate, getBookingIsoDate, shiftIsoDate } = require('../src/utils/reportDates.ts');
 
@@ -78,6 +79,25 @@ beforeEach(async () => {
   setState(initial);
   state().quickDemoLogin('owner');
   setState({ bookings: [], barberPayouts: [], dailyExpenses: [], openingPettyCash: {}, closingPettyCashAdjustments: {} });
+});
+
+test('a barber service enables their branch menu, and a manager works as a barber at one assigned branch', () => {
+  const serviceId = 'srv-2';
+  setState({ staff: state().staff.map((item) => item.id === 'st-1' ? { ...item, assignedServiceIds: [] } : item) });
+  assert.equal(state().toggleBranchService(branchId, serviceId), true);
+  assert.ok(!branch().assignedServiceIds.includes(serviceId));
+  assert.equal(state().setStaffServices('st-1', [serviceId]), true);
+  assert.ok(branch().assignedServiceIds.includes(serviceId));
+
+  const manager = state().staff.find((item) => item.role === 'MANAGER');
+  assert.equal(state().assignManagerBranches(manager.id, [branchId, 'br-2'], branchId, false), true);
+  assert.equal(state().toggleBranchBarber('br-2', manager.id), true);
+  assert.equal(member(manager.id).role, 'MANAGER');
+  assert.equal(isAssignedBranchBarber(member(manager.id), branchId), false);
+  assert.equal(isAssignedBranchBarber(member(manager.id), 'br-2'), true);
+  assert.deepEqual(new Set(member(manager.id).managedBranchIds), new Set([branchId, 'br-2']));
+  assert.equal(state().toggleBranchBarber('br-2', manager.id), true);
+  assert.equal(isAssignedBranchBarber(member(manager.id), 'br-2'), false);
 });
 
 test('booking ownership and favourites follow the account after a rename and account switch', () => {

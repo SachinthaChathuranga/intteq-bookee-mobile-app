@@ -43,6 +43,7 @@ export interface BranchRecord {
   hours?: { day: number; opens: string; closes: string }[];
   gallery?: { id: string; title: string; url: string }[];
   services?: ServiceRecord[];
+  serviceIds?: string[];
   barberCount?: number;
   serviceCount?: number;
 }
@@ -166,7 +167,8 @@ export function branchModel(record: BranchRecord, ownerId?: string): SalonBranch
     onlineBookingsPaused: record.onlineBookingsPaused, openHours: '', timeZone: record.timeZone,
     workingHours: record.hours?.map((day) => ({ dayOfWeek: day.day, openMinute: hoursToMinutes(day.opens),
       closeMinute: hoursToMinutes(day.closes), isClosed: false })),
-    assignedServiceIds: record.services?.filter(({ active }) => active !== false).map((service) => service.templateId ?? service.id) ?? [],
+    assignedServiceIds: record.services?.filter(({ active }) => active !== false).map((service) => service.templateId ?? service.id)
+      ?? record.serviceIds ?? [],
     description: record.description ?? '', coverUri: mediaUri(record.coverUrl), isFavorite: false,
     rating: record.rating ?? 0, barberCount: record.barberCount, serviceCount: record.serviceCount,
     gallery: (record.gallery ?? []).map((item) => ({ id: item.id, title: item.title, tone: 'primary', imageUri: mediaUri(item.url) })),

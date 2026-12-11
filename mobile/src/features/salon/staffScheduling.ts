@@ -44,7 +44,11 @@ export function getNextWalkInForChair(
 
 export function canTakeBookings(member: StaffMember) {
   return member.role === 'BARBER' ||
-    (member.assignedServiceIds ? member.assignedServiceIds.length > 0 : member.canPerformServices === true);
+    (member.canPerformServices ?? Boolean(member.assignedServiceIds?.length));
+}
+
+export function isAssignedBranchBarber(member: StaffMember, branchId: string) {
+  return member.assignedBranchId === branchId && canTakeBookings(member);
 }
 
 export function coversBooking(member: StaffMember, booking: SalonBooking, services: MasterService[]) {
@@ -141,7 +145,7 @@ export function getStaffWorkspaceMember({ role, staff, currentUser, loggedInBarb
   ));
   if (role !== 'barber') return owned.find((member) => staffWorkspaceRoles[member.role] === role);
   return owned.find((member) => member.id === loggedInBarberId && canTakeBookings(member)) ??
-    owned.find((member) => member.role === 'BARBER');
+    owned.find((member) => member.role === 'BARBER') ?? owned.find(canTakeBookings);
 }
 
 export function getStaffWorkspaceBranch(state: Parameters<typeof getStaffWorkspaceMember>[0] & {

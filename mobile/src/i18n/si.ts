@@ -1318,6 +1318,8 @@ export const si: Translations = {
   'ui.team.setupBonusRates': 'ප්‍රසාද අනුපාත සකසන්න',
   'ui.team.selectManagedBranches': 'මෙම කළමනාකරුට මුදල් කවුළු භාර ගත හැකි ශාඛා තෝරන්න.',
   'ui.team.selectWorkingBranch': 'අද වැඩ කරන ශාඛාව තෝරන්න.',
+  'ui.team.selectWorkingBranchAsBarber': 'අද බාබර්වරයෙකු ලෙස වැඩ කරන ශාඛාව තෝරන්න.',
+  'ui.team.managerAssignCashierBranch': 'කළමනාකරු · පළමුව මුදල් කවුළුව භාර ශාඛාව තෝරන්න',
   'ui.team.assignmentsSaved': 'ශාඛා පැවරීම සුරකින ලදී.',
   'ui.team.workingAt': 'අද: {branch}',
   'ui.team.workBranchLocked': 'අද වෙනත් ශාඛාවක සේවාවක් දැනටමත් ආරම්භ කර ඇත.',

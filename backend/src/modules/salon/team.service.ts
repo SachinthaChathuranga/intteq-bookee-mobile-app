@@ -4,6 +4,7 @@ import { Database } from '../../database/database.js';
 import { normalizeContact } from '../auth/credentials.js';
 import { AuthRateLimit } from '../auth/rate-limit.js';
 import { SalonRealtime } from './realtime.service.js';
+import { enableBranchTemplates } from './branch-services.js';
 import type { BonusScheduleInput, PatchStaffInput, StaffInput } from './team.inputs.js';
 import { lockWorkUsers, requireDailyWorkBranch } from './work-branch.js';
 
@@ -93,9 +94,8 @@ export class TeamService {
     if (!name) throw new BadRequestException({ code:'STAFF_NAME_REQUIRED' });
     const id = await this.write(async (client) => {
       const branchIds = input.branchIds ?? [];
-      const serviceIds = input.serviceIds ?? [];
       await this.checkBranches(client, ownerId, branchIds);
-      await this.checkServices(client, ownerId, serviceIds);
+      const serviceIds = await this.resolveServices(client, ownerId, input.serviceIds ?? []);
       const workingBranch = this.managerWorkBranch(input.role, branchIds, input.workingBranchId);
       const user = await client.query<{ id: string }>('INSERT INTO users (name) VALUES ($1) RETURNING id', [name]);
       const member = (await client.query<Member>(
@@ -120,33 +120,35 @@ export class TeamService {
       const member = await this.lockMember(client, ownerId, staffId);
       const oldBranches = await this.branchIds(client, staffId);
       const branchIds = input.branchIds ?? oldBranches;
-      const serviceIds = input.serviceIds ?? member.assigned_service_ids;
+      const serviceIds = input.serviceIds === undefined ? member.assigned_service_ids
+        : await this.resolveServices(client, ownerId, input.serviceIds);
       const contact = input.identifier === undefined ? member.contact : contactIdentifier(input.identifier);
       const hasApp = input.hasSmartphone ?? member.has_smartphone;
       const role = input.role ?? member.role;
       const commission = input.commissionType ?? member.commission_type;
       const value = input.commissionValue ?? Number(member.commission_value);
       const rateChanged = commission !== member.commission_type || value !== Number(member.commission_value);
-      const serviceAssignmentChanged = input.serviceIds !== undefined || role !== member.role;
-      const performer = input.canPerformServices ?? (serviceAssignmentChanged ? role !== 'BARBER' && serviceIds.length > 0 : member.can_perform_services);
+      const addedServices = serviceIds.filter((id) => !member.assigned_service_ids.includes(id));
+      const removedServices = member.assigned_service_ids.filter((id) => !serviceIds.includes(id));
+      const performer = input.canPerformServices ?? (role !== member.role || addedServices.length > 0
+        ? role !== 'BARBER' && serviceIds.length > 0 : member.can_perform_services);
       const inviteChanged = contact !== member.contact || (hasApp && !member.has_smartphone);
       this.checkSettings(role, commission, value, hasApp, contact, branchIds);
       await this.checkBranches(client, ownerId, branchIds);
-      if (input.serviceIds !== undefined) await this.checkServices(client, ownerId, serviceIds);
       const membershipChanged = oldBranches.length !== branchIds.length || oldBranches.some((id) => !branchIds.includes(id));
       const workingBranch = this.managerWorkBranch(role, branchIds, input.workingBranchId, member.working_branch_id);
       const previousWork = member.role === 'MANAGER'
         ? this.managerWorkBranch(member.role, oldBranches, undefined, member.working_branch_id) : oldBranches[0] ?? null;
       const nextWork = role === 'MANAGER' ? workingBranch : branchIds[0] ?? null;
       const workChanged = previousWork !== nextWork || (role !== 'MANAGER' && membershipChanged);
-      const removedService = input.serviceIds !== undefined && member.assigned_service_ids.some((id) => !serviceIds.includes(id));
       const identityChanged = Boolean(member.accepted_at && (inviteChanged || !hasApp));
       if (workChanged || identityChanged) {
         await lockWorkUsers(client, [member.user_id]);
         await requireDailyWorkBranch(client, [member.user_id], identityChanged ? null : nextWork);
       }
-      if (workChanged || removedService || role !== member.role || performer !== member.can_perform_services || inviteChanged ||
+      if (workChanged || role !== member.role || performer !== member.can_perform_services || inviteChanged ||
           hasApp !== member.has_smartphone) await this.checkNoBookings(client, member);
+      else if (removedServices.length) await this.checkNoBookings(client, member, removedServices);
       let workerId = member.user_id;
       if (identityChanged) {
         workerId = (await client.query<{ id: string }>('INSERT INTO users (name) VALUES ($1) RETURNING id',
@@ -171,8 +173,13 @@ export class TeamService {
       }
       if (membershipChanged) await this.saveBranches(client, staffId, branchIds);
       await client.query('UPDATE users SET name = $2 WHERE id = $1 AND registered_at IS NULL', [workerId, updated.name]);
-      await this.projectRoles(client, updated);
-      return rateChanged ? [...new Set([...oldBranches, ...branchIds])] : [];
+      const previousServiceBranches = member.role === 'MANAGER' ? oldBranches.filter((id) => id === previousWork) : oldBranches;
+      await this.projectRoles(client, updated, {
+        branches: branchIds.filter((id) => !(member.role === 'BARBER' || member.can_perform_services) || !previousServiceBranches.includes(id)),
+        services: addedServices,
+      });
+      return rateChanged || workChanged || addedServices.length > 0 || removedServices.length > 0 || performer !== member.can_perform_services
+        ? [...new Set([...oldBranches, ...branchIds])] : [];
     });
     for (const branchId of affected) this.realtime.publish({ type:'cashier.changed', branchId });
     return this.detail(ownerId, staffId);
@@ -258,7 +265,7 @@ export class TeamService {
         `INSERT INTO salon_staff (owner_id, user_id, name, contact, role, accepted_at)
          SELECT id, id, name, COALESCE(phone,email), 'BARBER', now() FROM users WHERE id = $1 RETURNING *`, [ownerId],
       )).rows[0];
-      const services = await client.query<{ id: string }>('SELECT id FROM services WHERE branch_id = $1 AND is_active', [branchId]);
+      const services = await client.query<{ id: string }>('SELECT COALESCE(template_id,id) AS id FROM services WHERE branch_id = $1 AND is_active', [branchId]);
       member.assigned_service_ids = services.rows.map((row) => row.id);
       await client.query('UPDATE salon_staff SET assigned_service_ids = $2 WHERE id = $1', [member.id, member.assigned_service_ids]);
       await this.saveBranches(client, member.id, [branchId]);
@@ -335,15 +342,20 @@ export class TeamService {
     if (result.rowCount !== branchIds.length) throw new BadRequestException({ code: 'INVALID_STAFF_BRANCH' });
   }
 
-  private async checkServices(client: PoolClient, ownerId: string, serviceIds: string[]) {
-    const result = await client.query(
-      `SELECT id FROM service_templates WHERE owner_id = $1 AND archived_at IS NULL AND id = ANY($2::uuid[])
+  private async resolveServices(client: PoolClient, ownerId: string, serviceIds: string[]) {
+    if (!serviceIds.length) return [];
+    const result = await client.query<{ selected: string; id: string }>(
+      `SELECT id AS selected, id FROM service_templates WHERE owner_id = $1 AND archived_at IS NULL AND id = ANY($2::uuid[])
        UNION
-       SELECT s.id FROM services s JOIN branches br ON br.id = s.branch_id JOIN businesses b ON b.id = br.business_id
-       WHERE b.owner_id = $1 AND s.id = ANY($2::uuid[]) AND s.is_active AND br.archived_at IS NULL`,
+       SELECT s.id AS selected, COALESCE(s.template_id,s.id) AS id FROM services s
+       JOIN branches br ON br.id = s.branch_id JOIN businesses b ON b.id = br.business_id
+       LEFT JOIN service_templates t ON t.id = s.template_id
+       WHERE b.owner_id = $1 AND s.id = ANY($2::uuid[]) AND br.archived_at IS NULL
+         AND (t.archived_at IS NULL AND (s.template_id IS NULL OR t.owner_id = $1))`,
       [ownerId, serviceIds],
     );
-    if (result.rowCount !== serviceIds.length) throw new BadRequestException({ code: 'SERVICE_UNAVAILABLE' });
+    if (new Set(result.rows.map(({ selected }) => selected)).size !== serviceIds.length) throw new BadRequestException({ code: 'SERVICE_UNAVAILABLE' });
+    return [...new Set(result.rows.map(({ id }) => id))];
   }
 
   private async saveBranches(client: PoolClient, staffId: string, branchIds: string[]) {
@@ -356,14 +368,18 @@ export class TeamService {
       WHERE b.owner_id = $1 AND br.archived_at IS NULL ORDER BY br.id FOR UPDATE OF br`, [ownerId]);
   }
 
-  private async checkNoBookings(client: PoolClient, member: Member) {
+  private async checkNoBookings(client: PoolClient, member: Member, serviceIds: string[] | null = null) {
     const active = await client.query(
       `SELECT 1 FROM appointments a JOIN branches br ON br.id = a.branch_id JOIN businesses b ON b.id = br.business_id
        WHERE a.barber_id = $1 AND b.owner_id = $2 AND a.status IN ('PENDING','SUGGESTED','APPROVED')
-         AND a.end_at > now()
+         AND a.end_at > now() AND ($3::uuid[] IS NULL OR EXISTS (
+           SELECT 1 FROM appointment_services ap JOIN services svc ON svc.id=ap.service_id
+           WHERE ap.appointment_id=a.id AND COALESCE(svc.template_id,svc.id)=ANY($3)))
        UNION ALL SELECT 1 FROM salon_queue q JOIN branches br ON br.id=q.branch_id JOIN businesses b ON b.id=br.business_id
        WHERE q.barber_id=$1 AND b.owner_id=$2 AND q.service_date=(now() AT TIME ZONE br.time_zone)::date
-         AND q.status IN ('WAITING','CALLED','IN_SERVICE') LIMIT 1`, [member.user_id, member.owner_id],
+         AND q.status IN ('WAITING','CALLED','IN_SERVICE') AND ($3::uuid[] IS NULL OR EXISTS (
+           SELECT 1 FROM salon_queue_services qs JOIN services svc ON svc.id=qs.service_id
+           WHERE qs.entry_id=q.id AND COALESCE(svc.template_id,svc.id)=ANY($3))) LIMIT 1`, [member.user_id, member.owner_id, serviceIds],
     );
     if (active.rowCount) throw new ConflictException({ code: 'STAFF_HAS_ACTIVE_BOOKINGS' });
   }
@@ -379,7 +395,7 @@ export class TeamService {
     values);
   }
 
-  private async projectRoles(client: PoolClient, member: Member) {
+  private async projectRoles(client: PoolClient, member: Member, added?: { branches: string[]; services: string[] }) {
     await this.removeRoles(client, member);
     if (member.has_smartphone && !member.accepted_at) return;
     const roles: Role[] = member.role === 'BARBER' || !member.can_perform_services ? [member.role] : [member.role, 'BARBER'];
@@ -392,6 +408,10 @@ export class TeamService {
       WHERE sb.staff_id = $2 AND br.archived_at IS NULL AND (granted.role <> 'BARBER' OR $4::uuid IS NULL OR br.id = $4)
       ON CONFLICT DO NOTHING`, assignments);
     if (!roles.includes('BARBER')) return;
+    const serviceBranches = workingBranch ? [workingBranch] : branches;
+    await enableBranchTemplates(client, member.owner_id, serviceBranches, added?.services ?? member.assigned_service_ids);
+    if (added) await enableBranchTemplates(client, member.owner_id,
+      serviceBranches.filter((id) => added.branches.includes(id)), member.assigned_service_ids);
     await client.query(`INSERT INTO barber_booking_settings (branch_id, barber_id, accepts_appointments, has_app)
       SELECT br.id,$1,true,$3 FROM salon_staff_branches sb JOIN branches br ON br.id = sb.branch_id
       WHERE sb.staff_id = $2 AND br.archived_at IS NULL AND ($4::uuid IS NULL OR br.id = $4)

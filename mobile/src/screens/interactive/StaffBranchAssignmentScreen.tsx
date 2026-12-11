@@ -1,9 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { AppText } from '../../components/AppText';
-import { getManagedBranchIds, isOwnedBranch } from '../../features/salon/staffScheduling';
+import { canTakeBookings, getManagedBranchIds, isOwnedBranch } from '../../features/salon/staffScheduling';
 import { useT } from '../../i18n';
 import type { InteractiveStackParams } from '../../navigation/InteractiveNavigator';
 import { type StaffMember } from '../../store/mockAppStore';
@@ -39,6 +39,7 @@ function BranchChoices({ member, onSave }: { member: StaffMember; onSave: () => 
   const [selected, setSelected] = useState<string[]>(() =>
     multiple ? getManagedBranchIds(member) : member.assignedBranchId ? [member.assignedBranchId] : []);
   const [primary, setPrimary] = useState(member.assignedBranchId);
+  const [worksAsBarber, setWorksAsBarber] = useState(() => canTakeBookings(member));
   const workingBranch = primary && selected.includes(primary) ? primary : selected[0] ?? null;
   const options = multiple ? branches : [...branches, { id: null, name: t('ui.sheet.unassignToday'), area: '' }];
 
@@ -67,7 +68,7 @@ function BranchChoices({ member, onSave }: { member: StaffMember; onSave: () => 
         </Pressable>;
       })}
       {multiple && selected.length > 0 && <>
-        <AppText variant="caption">{t('ui.team.selectWorkingBranch')}</AppText>
+        <AppText variant="caption">{t('ui.team.selectWorkingBranchAsBarber')}</AppText>
         {branches.filter((branch) => selected.includes(branch.id)).map((branch) => {
           const checked = branch.id === workingBranch;
           return <Pressable key={branch.id} accessibilityRole="radio" accessibilityState={{ checked }}
@@ -80,9 +81,14 @@ function BranchChoices({ member, onSave }: { member: StaffMember; onSave: () => 
               name={checked ? 'radio-button-on' : 'radio-button-off'} />
           </Pressable>;
         })}
+        <View style={styles.choice}>
+          <AppText variant="bodyBold" style={styles.flex}>{t('ui.owner.workAsBarber')}</AppText>
+          <Switch accessibilityLabel={t('ui.owner.workAsBarber')} value={worksAsBarber} onValueChange={setWorksAsBarber}
+            trackColor={{ false: colors.border, true: colors.primary }} />
+        </View>
       </>}
       <Button label={t('common.save')} leftIcon="checkmark-outline" onPress={async () => {
-        const saved = multiple ? await assignMany(member.id, selected, workingBranch)
+        const saved = multiple ? await assignMany(member.id, selected, workingBranch, worksAsBarber)
           : member.userId === ownerId && workingBranch ? await enableOwnerBarber(workingBranch, false)
             : await assignOne(member.id, workingBranch);
         if (!saved) {
