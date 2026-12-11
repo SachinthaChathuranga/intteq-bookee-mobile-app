@@ -2,7 +2,7 @@ import { uuid } from 'expo';
 import { refreshBookeeMoney } from '../../api/queries';
 import { ApiError } from '../../api/client';
 import { bookee, useBookeeSession, type BookeeProfile } from '../../api/bookee';
-import type { BookingFlowState, MockAppState, SalonBranch } from '../../store/mockAppStore';
+import type { BookingFlowState, BookingStatus, MockAppState, SalonBranch } from '../../store/mockAppStore';
 import { signOutOfBookee } from '../../store/bookeeAuth';
 import { roundMoney, type BonusTier } from './payroll';
 import { useBonusSettingsStore } from './bonusSettingsStore';
@@ -10,11 +10,12 @@ import { readTimedSlot } from '../../utils/bookingSlots';
 import { normalizeProfileContact, type ProfileContactField } from '../../utils/profileContact';
 import { validateSalonLocations } from './onboarding';
 import { appRoles, branchDate, fromProfile, localTime, serviceCategories, type StaffRecord } from './bookeeModels';
-import { activeProfile, bookeeWorkspace, branchServiceIds, liveState, loadBranch,
-  loadCustomerBookings, loadFloor, openLiveBooking, refreshWorkspace, userBarberId } from './bookeeWorkspace';
+import { activeProfile, bookeeWorkspace, branchServiceIds, customerBarber, customerBarberById, liveState, loadBranch,
+  loadCustomerBookings, loadFloor, openLiveBooking, refreshWorkspace, rememberCustomerBooking, useCustomerData, userBarberId } from './bookeeWorkspace';
 
 type Params<K extends keyof MockAppState> = MockAppState[K] extends (...args: infer P) => unknown ? P : never;
 const findBooking = (id: string) => liveState().bookings.find((item) => item.id === id);
+const findCustomerBooking = (id: string) => useCustomerData.getState().bookings.find((item) => item.id === id);
 const findBranch = (id: string) => liveState().branches.find((item) => item.id === id);
 const findStaff = (id: string) => liveState().staff.find((item) => item.id === id);
 const branchRoute = (id: string) => `/salon/branches/${id}`;
@@ -33,11 +34,11 @@ async function success(run: () => Promise<unknown>, revalidate?: () => Promise<u
 }
 
 export async function customerSlots(flow: BookingFlowState) {
-  const branch = findBranch(flow.branchId);
+  const branch = useCustomerData.getState().branches[flow.branchId]?.branch;
   const result = flow.reschedulingBookingId
     ? await bookee<{ startAt: string; tightGap: boolean }[]>(`/customer/bookings/${flow.reschedulingBookingId}/slots`)
     : await bookee<{ startAt: string; tightGap: boolean }[]>(`/customer/salons/${flow.branchId}/slots`, 'POST', {
-      serviceIds: branchServiceIds(flow.branchId, flow.selectedServiceIds), barberId: userBarberId(flow.barberId),
+      serviceIds: flow.selectedServiceIds, barberId: customerBarber(flow.branchId, flow.barberId)?.userId,
     });
   return result.map((slot) => ({ ...slot, slot: localTime(slot.startAt, branch?.timeZone),
     state: slot.tightGap ? 'TIGHT_GAP' as const : 'FREE' as const }));
@@ -115,10 +116,13 @@ export const bookeeActions = {
     return saved;
   },
   toggleBarberFav: async (id: string) => {
-    const member = findStaff(id);
+    const member = customerBarberById(id);
     if (!member?.assignedBranchId || !member.userId) return null;
     const saved = !liveState().currentUser.favoriteStaffIds?.includes(id);
     if (!await success(() => bookee(`/customer/favourites/branches/${member.assignedBranchId}/barbers/${member.userId}`, 'PUT', { saved }))) return null;
+    useCustomerData.setState(({ favouriteBarbers }) => ({ favouriteBarbers: saved
+      ? [...favouriteBarbers.filter((item) => item.id !== id), member]
+      : favouriteBarbers.filter((item) => item.id !== id) }));
     bookeeWorkspace.setState(({ currentUser }) => ({ currentUser: { ...currentUser, favoriteStaffIds: saved
       ? [...new Set([...(currentUser.favoriteStaffIds ?? []), id])]
       : currentUser.favoriteStaffIds?.filter((item) => item !== id) } }));
@@ -127,42 +131,75 @@ export const bookeeActions = {
   acceptMyStaffInvite: async (id: string) => success(() => bookee(`/staff-invitations/${id}/accept`, 'POST'), refreshWorkspace),
   declineMyStaffInvite: async (id: string) => success(() => bookee(`/staff-invitations/${id}/decline`, 'POST'), refreshWorkspace),
   cancelBooking: async (id: string) => {
-    const booking = findBooking(id);
+    const booking = findCustomerBooking(id);
     return success(() => booking?.isWalkIn && booking.queueEntryId ? bookee(`/customer/queue/${booking.queueEntryId}`, 'DELETE')
       : bookee(`/customer/bookings/${id}/change`, 'POST', { action: 'cancel' }), loadCustomerBookings);
   },
   acceptSuggestedTime: async (id: string) => success(() => bookee(`/customer/bookings/${id}/change`, 'POST', { action: 'accept' }), loadCustomerBookings),
   openFullScreenSalonBooking: async (branchId: string, barberId?: string) => {
-    if (!await success(() => loadBranch(branchId))) return;
-    openLiveBooking(branchId, barberId);
+    try {
+      await loadBranch(branchId);
+      openLiveBooking(branchId, customerBarber(branchId, barberId)?.id);
+      return true;
+    } catch { return false; }
   },
   openRescheduleBookingFlow: async (id: string) => {
-    const booking = findBooking(id);
+    const booking = findCustomerBooking(id);
     if (!booking || !await success(() => loadBranch(booking.branchId))) return false;
-    openLiveBooking(booking.branchId, booking.requestedBarberId ?? booking.barberId);
+    const barber = booking.requestedBarberId ?? booking.barberId;
+    openLiveBooking(booking.branchId, customerBarber(booking.branchId, barber)?.id ?? barber);
     bookeeWorkspace.setState(({ bookingFlow }) => ({ bookingFlow: { ...bookingFlow, step: 3,
       selectedServiceIds: booking.serviceIds ?? [], reschedulingBookingId: id } }));
     return true;
   },
+  setBookingBarber: (barberId: string) => {
+    bookeeWorkspace.setState(({ bookingFlow }) => {
+      const coverage = customerBarber(bookingFlow.branchId, barberId)?.assignedServiceIds;
+      return { bookingFlow: { ...bookingFlow, barberId, timeSlot: '',
+        selectedServiceIds: coverage ? bookingFlow.selectedServiceIds.filter((id) => coverage.includes(id)) : bookingFlow.selectedServiceIds } };
+    });
+  },
   confirmCustomerAppointment: async (selectedStartAt?: string) => {
     const flow = liveState().bookingFlow;
-    const barberId = userBarberId(flow.barberId);
+    const detail = useCustomerData.getState().branches[flow.branchId];
+    if (!detail) return null;
+    const barber = customerBarber(flow.branchId, flow.barberId);
+    if (flow.barberId !== 'ANY' && !barber && !flow.reschedulingBookingId) return null;
+    const barberId = barber?.userId;
     let startAt: string;
-    try { startAt = selectedStartAt ?? bookingTime(flow.timeSlot, findBranch(flow.branchId)); } catch { return null; }
+    try { startAt = selectedStartAt ?? bookingTime(flow.timeSlot, detail.branch); } catch { return null; }
     const isReschedule = Boolean(flow.reschedulingBookingId);
-    const serviceIds = branchServiceIds(flow.branchId, flow.selectedServiceIds);
-    const retryKey = JSON.stringify([useBookeeSession.getState().revision, flow.branchId, barberId, startAt, [...serviceIds].sort()]);
+    const serviceIds = flow.selectedServiceIds;
+    const revision = useBookeeSession.getState().revision;
+    const retryKey = JSON.stringify([revision, flow.branchId, barberId, startAt, [...serviceIds].sort()]);
     if (bookingRetry?.key !== retryKey) bookingRetry = { key: retryKey, requestId: uuid.v4() };
-    const done = await success(() => isReschedule
-      ? bookee(`/customer/bookings/${flow.reschedulingBookingId}/change`, 'POST', { action: 'reschedule', startAt })
-      : bookee(`/customer/salons/${flow.branchId}/bookings`, 'POST', {
-        startAt, barberId, serviceIds, requestId: bookingRetry?.requestId,
-      }), loadCustomerBookings);
-    if (!done) return null;
+    try {
+      const receipt = isReschedule
+        ? await bookee<{ id: string; status: BookingStatus }>(`/customer/bookings/${flow.reschedulingBookingId}/change`, 'POST', { action: 'reschedule', startAt })
+        : await bookee<{ id: string; status: BookingStatus }>(`/customer/salons/${flow.branchId}/bookings`, 'POST', {
+          startAt, barberId, serviceIds, requestId: bookingRetry.requestId,
+        });
+      if (useBookeeSession.getState().revision !== revision) return null;
+      const previous = findCustomerBooking(receipt.id);
+      const services = detail.services.filter((item) => serviceIds.includes(item.id));
+      const date = branchDate(startAt, detail.branch.timeZone);
+      const current = liveState().currentUser;
+      rememberCustomerBooking({
+        ...previous, id: receipt.id, branchId: flow.branchId, branchName: detail.branch.name, timeZone: detail.branch.timeZone,
+        customerId: current.id, customerName: current.name, barberId: barber?.id ?? previous?.barberId ?? 'ANY',
+        historicalBarberName: barber?.name ?? previous?.historicalBarberName, requestedBarberId: flow.barberId,
+        startsAt: startAt, isoDate: date, dateKey: date, timeSlot: localTime(startAt, detail.branch.timeZone),
+        serviceIds, serviceNames: previous?.serviceNames ?? services.map(({ name }) => name),
+        amount: previous?.amount ?? services.reduce((total, service) => total + service.price, 0),
+        duration: previous?.duration ?? services.reduce((total, service) => total + service.duration, 0),
+        status: receipt.status, canChange: receipt.status === 'PENDING', isWalkIn: false, paymentMethod: null,
+      });
+    } catch { return null; }
     if (bookingRetry?.key === retryKey) bookingRetry = undefined;
     bookeeWorkspace.setState({ bookingOverlayOpen: false, customerTab: 'bookings', custBookingTab: 'UPCOMING' });
+    void loadCustomerBookings().catch(() => {});
     return { slot: flow.timeSlot, isReschedule,
-      routedTo: flow.barberId !== 'ANY' && findStaff(flow.barberId)?.hasSmartphone ? 'BARBER' as const : 'RECEPTIONIST' as const };
+      routedTo: barber?.hasSmartphone ? 'BARBER' as const : 'RECEPTIONIST' as const };
   },
   approveBookingRequest: async (id: string, barber?: string): Promise<ReturnType<MockAppState['approveBookingRequest']>> => {
     const item = findBooking(id);

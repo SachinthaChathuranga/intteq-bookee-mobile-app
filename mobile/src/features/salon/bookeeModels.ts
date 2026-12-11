@@ -74,6 +74,8 @@ export interface BarberRecord {
   role?: StaffMember['role'];
   specialty?: string;
   hasApp: boolean;
+  onShift?: boolean;
+  rating?: number | null;
   serviceIds: string[];
   avatarUrl?: string | null;
 }
@@ -81,12 +83,15 @@ export interface BarberRecord {
 export interface BookingRecord {
   id: string;
   branchId: string;
-  customerId: string | null;
+  branchName?: string;
+  timeZone?: string;
+  customerId?: string | null;
   barberId: string | null;
+  barberName?: string;
+  canChange?: boolean;
   customerName?: string;
   customerPhone?: string | null;
   date?: string;
-  timeZone?: string;
   startAt?: string;
   suggestedFromStartAt?: string | null;
   suggestedStartAt?: string | null;
@@ -142,7 +147,7 @@ export function fromProfile(profile: BookeeProfile): RegisteredUser {
 
 export function serviceModel(record: ServiceRecord, ownerId: string, id = record.id): MasterService {
   const categoryId: FixedCategoryId = categoryIds[record.category ?? 'STANDARD'];
-  return { id, ownerId, name: record.name, categoryId, price: record.priceLkr, duration: record.durationMinutes,
+  return { id, ownerId, name: record.name, categoryId, price: Number(record.priceLkr), duration: record.durationMinutes,
     tone: 'primary', imgLabel: record.name, archived: false };
 }
 
@@ -185,7 +190,7 @@ export function barberModel(record: BarberRecord, branch: SalonBranch): StaffMem
     role: record.role ?? 'BARBER', specialty: record.specialty ?? '', hasSmartphone: record.hasApp,
     inviteStatus: record.hasApp ? 'ACCEPTED' : 'NO_PHONE', assignedBranchId: branch.id, isFavorite: false,
     commissionType: 'PERCENT', commissionValue: 0, assignedServiceIds: record.serviceIds,
-    avatarUrl: mediaUri(record.avatarUrl), canPerformServices: true,
+    avatarUrl: mediaUri(record.avatarUrl), canPerformServices: true, onShift: record.onShift, rating: record.rating,
   };
 }
 
@@ -204,7 +209,8 @@ export function bookingModel(record: BookingRecord, staff: StaffMember[], branch
   const visit = record.completedAt ?? (status === 'COMPLETED' ? record.closedAt : null);
   return {
     id: record.appointmentId ?? record.id, queueEntryId: record.queueEntryId ?? (record.source ? record.id : undefined),
-    startsAt: record.startAt, branchId: record.branchId, barberId: record.barberId ? memberId(record.barberId) : 'ANY',
+    startsAt: record.startAt, timeZone: zone, branchId: record.branchId, branchName: record.branchName,
+    barberId: record.barberId ? memberId(record.barberId) : 'ANY', historicalBarberName: record.barberName, canChange: record.canChange,
     customerId: record.customerId ?? undefined, customerName: record.customerName ??
       (record.tokenNumber ? `W-${String(record.tokenNumber).padStart(2, '0')}` : ''),
     customerPhone: record.customerPhone ?? undefined, dateKey: date, isoDate: date,

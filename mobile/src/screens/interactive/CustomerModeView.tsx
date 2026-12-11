@@ -1,5 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { customerSlots } from '../../features/salon/bookeeActions';
+import { branchDate } from '../../features/salon/bookeeModels';
+import { loadCustomerBookings, refreshWorkspace, useCustomerData } from '../../features/salon/bookeeWorkspace';
 import { useInteractiveMode } from '../../store/interactiveStore';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
@@ -23,7 +25,7 @@ import { ModalToastViewport } from '../../ui/Toast';
 import { AppText } from '../../components/AppText';
 import { SUPPORTED_LANGUAGES, useT, type Language } from '../../i18n';
 import type { TranslationKey } from '../../i18n/en';
-import { type AudienceFilter, type AudienceType, type FixedCategoryId, type SalonBooking, type ServiceIconName, type ServiceTone } from '../../store/mockAppStore';
+import { type AudienceFilter, type AudienceType, type FixedCategoryId, type SalonBooking, type ServiceIconName, type ServiceTone, type StaffMember } from '../../store/mockAppStore';
 import { useInteractiveStore } from '../../store/interactiveStore';
 import { useSettingsStore, type ThemePreference } from '../../store/settingsStore';
 import { useTheme } from '../../theme/ThemeProvider';
@@ -144,6 +146,20 @@ export function getBranchCover(branchId: string, coverIndex?: number, coverUri?:
   return SALON_COVERS[2]!;
 }
 
+function CustomerBarberIdentity({ member }: { member: StaffMember }) {
+  const t = useT();
+  return <View style={[styles.rowGapSm, styles.flex]}>
+    <Avatar name={member.name} uri={member.avatarUrl} size="sm" />
+    <View style={styles.flex}>
+      <AppText variant="bodyBold">{member.name}</AppText>
+      {member.specialty ? <AppText variant="caption">{member.specialty}</AppText> : null}
+      {member.onShift !== undefined && <StatusDotLabel size="xs" tone={member.onShift ? 'success' : 'muted'}
+        label={t(member.onShift ? 'owner.status.onShift' : 'owner.status.off')} />}
+      {member.rating != null && <AppText variant="caption">{`★ ${member.rating.toFixed(1)}`}</AppText>}
+    </View>
+  </View>;
+}
+
 export function CustomerModeView() {
   const navigation = useNavigation<NativeStackNavigationProp<InteractiveStackParams>>();
   const now = useMinuteClock();
@@ -165,10 +181,14 @@ export function CustomerModeView() {
   const setUserLocation = useInteractiveStore((s) => s.setUserLocation);
 
   const allBranches = useInteractiveStore((s) => s.branches);
-  const branches = useMemo(() => allBranches.filter(isPublishedBranch), [allBranches]);
   const staff = useInteractiveStore((s) => s.staff);
   const staffHistoryName = useStaffHistoryName();
-  const bookings = useInteractiveStore((s) => s.bookings);
+  const demoBookings = useInteractiveStore((s) => s.bookings);
+  const demo = useInteractiveMode((s) => s.demo);
+  const { directory, branches: catalog, favouriteBarbers, bookings: savedBookings } = useCustomerData();
+  const branches = useMemo(() => demo ? allBranches.filter(isPublishedBranch) : directory, [demo, allBranches, directory]);
+  const bookings = demo ? demoBookings : savedBookings;
+  const [refreshing, setRefreshing] = useState(false);
   const currentUser = useInteractiveStore((s) => s.currentUser);
   const { favoriteBranchIds: favoriteBranches, favoriteStaffIds: favoriteStaff } = currentUser;
   const switchRole = useInteractiveStore((s) => s.switchRole);
@@ -182,6 +202,28 @@ export function CustomerModeView() {
   const openRescheduleBookingFlow = useInteractiveStore((s) => s.openRescheduleBookingFlow);
   const openFullScreenSalonBooking = useInteractiveStore((s) => s.openFullScreenSalonBooking);
   const signOutToAuth = useInteractiveStore((s) => s.signOutToAuth);
+
+  const openSalon = async (branchId: string, barberId?: string) => {
+    if (await openFullScreenSalonBooking(branchId, barberId) === false) {
+      showToast({ title: t('common.error.network'), tone: 'warning' });
+    }
+  };
+
+  const refresh = async () => {
+    if (demo) {
+      triggerSkeleton(420);
+      return;
+    }
+    setRefreshing(true);
+    try {
+      if (customerTab === 'bookings') await loadCustomerBookings();
+      else await refreshWorkspace();
+    } catch {
+      showToast({ title: t('common.error.network'), tone: 'warning' });
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   const language = useSettingsStore((s) => s.language) ?? 'en';
   const setLanguage = useSettingsStore((s) => s.setLanguage);
@@ -253,8 +295,8 @@ export function CustomerModeView() {
     haptics.light();
     const added = (await toggleSalonFav(branchId));
     showToast({
-      title: added ? t('ui.toast.addedFav') : t('ui.toast.removedFav'),
-      tone: 'success',
+      title: t(added === null ? 'ui.action.saveFailed' : added ? 'ui.toast.addedFav' : 'ui.toast.removedFav'),
+      tone: added === null ? 'warning' : 'success',
     });
   };
 
@@ -262,8 +304,8 @@ export function CustomerModeView() {
     haptics.light();
     const added = (await toggleBarberFav(barberId));
     showToast({
-      title: added ? t('ui.toast.addedFav') : t('ui.toast.removedFav'),
-      tone: 'success',
+      title: t(added === null ? 'ui.action.saveFailed' : added ? 'ui.toast.addedFav' : 'ui.toast.removedFav'),
+      tone: added === null ? 'warning' : 'success',
     });
   };
 
@@ -273,8 +315,10 @@ export function CustomerModeView() {
 
   const today = getLocalTodayIso(now);
   const isUpcoming = (booking: SalonBooking) =>
-    SCHEDULE_ACTIVE_STATUSES.has(booking.status) && getBookingIsoDate(booking) >= today;
-  const nextBooking = bookings.find((booking) => isMyBooking(booking) && isUpcoming(booking));
+    SCHEDULE_ACTIVE_STATUSES.has(booking.status) &&
+      getBookingIsoDate(booking) >= (demo ? today : branchDate(now.toISOString(), booking.timeZone));
+  const nextBooking = bookings.filter((booking) => isMyBooking(booking) && isUpcoming(booking))
+    .sort((a, b) => (a.startsAt ?? '').localeCompare(b.startsAt ?? ''))[0];
   const nextBranch = nextBooking
     ? branches.find((b) => b.id === nextBooking.branchId)
     : null;
@@ -401,7 +445,7 @@ export function CustomerModeView() {
   };
 
   const favSalons = branches.filter((b) => favoriteBranches?.includes(b.id));
-  const favBarbers = staff.filter((member) => canTakeBookings(member) && favoriteStaff?.includes(member.id) &&
+  const favBarbers = !demo ? favouriteBarbers : staff.filter((member) => canTakeBookings(member) && favoriteStaff?.includes(member.id) &&
     !allBranches.some((branch) => branch.id === member.assignedBranchId && !isPublishedBranch(branch)));
 
   return (
@@ -413,8 +457,8 @@ export function CustomerModeView() {
         keyboardShouldPersistTaps="handled"
         refreshControl={
           <RefreshControl
-            refreshing={isLoading}
-            onRefresh={() => triggerSkeleton(420)}
+            refreshing={demo ? isLoading : refreshing}
+            onRefresh={() => { void refresh(); }}
             tintColor={colors.primary}
           />
         }
@@ -443,7 +487,7 @@ export function CustomerModeView() {
                   </AppText>
                   <View style={styles.rowGapSm}>
                     <AppText variant="caption" numberOfLines={1} style={[styles.flex, { color: colors.onInkMuted }]}>
-                      {nextBranch?.name ?? t('term.salon')}
+                      {nextBranch?.name ?? nextBooking.branchName ?? t('term.salon')}
                     </AppText>
                     <AppText
                       variant="caption"
@@ -611,9 +655,9 @@ export function CustomerModeView() {
               </View>
             ) : (
               filteredBranches.map(({ branch: br, distanceKm }) => {
-                const branchBarbers = staff.filter(
+                const branchBarbers = demo ? staff.filter(
                   (s) => canTakeBookings(s) && s.assignedBranchId === br.id,
-                );
+                ) : catalog[br.id]?.barbers ?? [];
                 const isOpen = branchOpenNow(br, now);
                 return (
                   <Pressable
@@ -621,7 +665,7 @@ export function CustomerModeView() {
                     accessibilityRole="button"
                     onPress={() => {
                       haptics.light();
-                      void openFullScreenSalonBooking(br.id);
+                      void openSalon(br.id);
                     }}
                     style={({ pressed }) => [
                       styles.salonCard,
@@ -719,11 +763,11 @@ export function CustomerModeView() {
                             style={{ color: colors.text, fontSize: 11 }}
                           >
                             {t('ui.cust.barbersCount', {
-                              count: branchBarbers.length,
+                              count: demo ? branchBarbers.length : br.barberCount ?? branchBarbers.length,
                             })}
                           </AppText>
                           {` • ${t('ui.cust.servicesCount', {
-                            count: br.assignedServiceIds.length,
+                            count: demo ? br.assignedServiceIds.length : br.serviceCount ?? br.assignedServiceIds.length,
                           })}`}
                         </AppText>
                       </View>
@@ -803,7 +847,7 @@ export function CustomerModeView() {
                 const suggestedBar = b.suggestedBarberId
                   ? staff.find((x) => x.id === b.suggestedBarberId)
                   : bar;
-                const canCancel = canCustomerChangeBookingTime(b, now);
+                const canCancel = b.canChange !== false && canCustomerChangeBookingTime(b, now);
 
                 const statusMeta: { tone: StatusTone; label: string } =
                   b.status === 'PENDING'
@@ -929,7 +973,7 @@ export function CustomerModeView() {
                               slot: b.suggestedTimeSlot,
                               barber: suggestedBar
                                 ? suggestedBar.name
-                                : t('ui.booking.anyBarber'),
+                                : b.historicalBarberName ?? t('ui.booking.anyBarber'),
                             })}
                           </AppText>
                         </View>
@@ -1008,7 +1052,7 @@ export function CustomerModeView() {
 
                     <View>
                       <AppText variant="heading3">
-                        {br ? br.name : t('term.salon')}
+                        {br?.name ?? b.branchName ?? t('term.salon')}
                       </AppText>
                       <AppText variant="caption">
                         {t('ui.cust.barberLabel', {
@@ -1016,7 +1060,7 @@ export function CustomerModeView() {
                             b.requestedBarberId === 'ANY' &&
                             b.status === 'PENDING'
                               ? t('ui.booking.anyBarber')
-                              : staffHistoryName(b.barberId) ?? t('ui.booking.anyBarber'),
+                              : b.historicalBarberName ?? staffHistoryName(b.barberId) ?? t('ui.booking.anyBarber'),
                         })}
                       </AppText>
                     </View>
@@ -1286,7 +1330,7 @@ export function CustomerModeView() {
                           />
                         </Pressable>
                         <Pressable
-                          onPress={() => void openFullScreenSalonBooking(br.id)}
+                          onPress={() => void openSalon(br.id)}
                           style={[
                             styles.bookSlotBtn,
                             { backgroundColor: colors.primary },
@@ -1389,7 +1433,7 @@ export function CustomerModeView() {
                         {br ? (
                           <Pressable
                             onPress={() =>
-                              void openFullScreenSalonBooking(br.id, bar.id)
+                              void openSalon(br.id, bar.id)
                             }
                             style={[
                               styles.bookSlotBtn,
@@ -1836,10 +1880,14 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
   const portfolioVisible = useInteractiveStore((s) => s.portfolioOverlayOpen);
   const visible = bookingVisible || portfolioVisible;
   const bookingFlow = useInteractiveStore((s) => s.bookingFlow);
+  const demo = useInteractiveMode((state) => state.demo);
+  const detail = useCustomerData((state) => state.branches[bookingFlow.branchId]);
   const branches = useInteractiveStore((s) => s.branches);
   const staff = useInteractiveStore((s) => s.staff);
   const { favoriteBranchIds: favoriteBranches, favoriteStaffIds: favoriteStaff } = useInteractiveStore((s) => s.currentUser);
-  const bookings = useInteractiveStore((s) => s.bookings);
+  const demoBookings = useInteractiveStore((s) => s.bookings);
+  const savedBookings = useCustomerData((state) => state.bookings);
+  const bookings = demo ? demoBookings : savedBookings;
   const masterServices = useInteractiveStore((s) => s.masterServices);
   const userLocation = useInteractiveStore((s) => s.userLocation);
 
@@ -1864,28 +1912,26 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
   );
   const [confirmSheetOpen, setConfirmSheetOpen] = useState(false);
 
-  const branch = branches.find((b) => b.id === bookingFlow.branchId && isPublishedBranch(b));
+  const branch = demo ? branches.find((b) => b.id === bookingFlow.branchId && isPublishedBranch(b)) : detail?.branch;
   const drawerClosed = useInteractiveStore((state) => Boolean(state.cashierVerifications[`${bookingFlow.branchId}:${getLocalTodayIso(now)}`]));
   const onlineBookingAvailable = branch !== undefined && !drawerClosed && canRequestOnlineBooking(branch, now);
 
   const branchServices = useMemo(
     () =>
-      branch
+      !demo ? detail?.services ?? [] : branch
         ? masterServices.filter((s) => branch.assignedServiceIds.includes(s.id))
         : [],
-    [branch, masterServices],
+    [demo, detail, branch, masterServices],
   );
 
   const pickedServices = useMemo(
     () =>
-      masterServices.filter((s) =>
-        bookingFlow.selectedServiceIds.includes(s.id),
-      ),
-    [masterServices, bookingFlow.selectedServiceIds],
+      branchServices.filter((s) => bookingFlow.selectedServiceIds.includes(s.id)),
+    [branchServices, bookingFlow.selectedServiceIds],
   );
   const previous = bookings.find((booking) => booking.id === bookingFlow.reschedulingBookingId);
   const originalIds = previous ? bookingServiceIds(previous, pickedServices) : [];
-  const keepOriginal = previous && pickedServices.length > 0 && originalIds.length === pickedServices.length;
+  const keepOriginal = previous && (!demo || (pickedServices.length > 0 && originalIds.length === pickedServices.length));
   const totalAmount = keepOriginal ? previous.amount : pickedServices.reduce((sum, service) => sum + service.price, 0);
   const totalDuration = keepOriginal ? previous.duration : pickedServices.reduce((sum, service) => sum + service.duration, 0);
 
@@ -1922,10 +1968,9 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
     bookings,
   ]);
 
-  const demo = useInteractiveMode((state) => state.demo);
   const slots = useQuery({
     queryKey: ['bookee-slots', bookingFlow.branchId, bookingFlow.barberId, bookingFlow.selectedServiceIds, bookingFlow.reschedulingBookingId],
-    enabled: !demo && visible && bookingFlow.step >= 3 && pickedServices.length > 0,
+    enabled: !demo && visible && bookingFlow.step >= 3 && (pickedServices.length > 0 || Boolean(bookingFlow.reschedulingBookingId)),
     queryFn: () => customerSlots(bookingFlow),
     refetchInterval: 30_000,
   });
@@ -1964,9 +2009,8 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
     branch.lng,
   );
 
-  const branchBarbers = [...staff]
-    .filter((s) => canTakeBookings(s) && s.assignedBranchId === branch.id)
-    .sort((a, b) => Number(!!favoriteStaff?.includes(b.id)) - Number(!!favoriteStaff?.includes(a.id)));
+  const branchBarbers = [...(demo ? staff.filter((s) => canTakeBookings(s) && s.assignedBranchId === branch.id)
+    : detail?.barbers ?? [])].sort((a, b) => Number(!!favoriteStaff?.includes(b.id)) - Number(!!favoriteStaff?.includes(a.id)));
 
   // Fixed 3 catalog tabs: All / Special / Packages
   const fixedCatalogTabs: { id: 'ALL' | FixedCategoryId; label: string }[] = [
@@ -1988,7 +2032,7 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
   const selectedBarberObj =
     bookingFlow.barberId === 'ANY'
       ? null
-      : staff.find((s) => s.id === bookingFlow.barberId);
+      : branchBarbers.find((s) => s.id === bookingFlow.barberId);
 
   const requestTargetLabel =
     selectedBarberObj &&
@@ -2003,13 +2047,13 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
     if (bookingFlow.step === 1) {
       goToBookingStep(2);
     } else if (bookingFlow.step === 2) {
-      if (bookingFlow.selectedServiceIds.length === 0) {
+      if (bookingFlow.selectedServiceIds.length === 0 && !bookingFlow.reschedulingBookingId) {
         showToast({ title: t('ui.toast.selectOneService'), tone: 'warning' });
         return;
       }
       goToBookingStep(3);
     } else {
-      if (bookingFlow.selectedServiceIds.length === 0) {
+      if (bookingFlow.selectedServiceIds.length === 0 && !bookingFlow.reschedulingBookingId) {
         showToast({ title: t('ui.toast.selectOneService'), tone: 'warning' });
         goToBookingStep(2);
         return;
@@ -2287,6 +2331,7 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
               </Pressable>
 
               {/* Branch Barbers */}
+              {branchBarbers.length === 0 && <AppText variant="caption">{t('barber.noBarbers')}</AppText>}
               {branchBarbers.map((b) => {
                 const selected = bookingFlow.barberId === b.id;
                 return (
@@ -2303,27 +2348,7 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
                       },
                     ]}
                   >
-                    <View style={[styles.rowGapSm, styles.flex]}>
-                      <View
-                        style={[
-                          styles.initialSquare,
-                          { backgroundColor: colors.secondaryLight },
-                        ]}
-                      >
-                        <AppText
-                          variant="bodyBold"
-                          style={{ color: colors.primary }}
-                        >
-                          {b.name.charAt(0)}
-                        </AppText>
-                      </View>
-                      <View style={styles.flex}>
-                        <AppText variant="bodyBold" style={{ fontSize: 13 }}>
-                          {b.name}
-                        </AppText>
-                        <AppText variant="caption">{b.specialty}</AppText>
-                      </View>
-                    </View>
+                    <CustomerBarberIdentity member={b} />
 
                     <View style={styles.rowGapSm}>
                       <Pressable
@@ -2557,7 +2582,7 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
                     ]}
                   >
                     <AppText variant="caption" style={{ textAlign: 'center' }}>
-                      {t('ui.booking.noSlotsToday')}
+                      {t(!demo && slots.isError ? 'common.error.network' : !demo && slots.isLoading ? 'app.loading' : 'ui.booking.noSlotsToday')}
                     </AppText>
                   </View>
                 ) : (
@@ -2918,6 +2943,9 @@ function SalonPortfolioContent({ now }: { now: Date }) {
   const { showToast } = useToast();
 
   const bookingFlow = useInteractiveStore((s) => s.bookingFlow);
+  const demo = useInteractiveMode((state) => state.demo);
+  const detail = useCustomerData((state) => state.branches[bookingFlow.branchId]);
+  const directory = useCustomerData((state) => state.directory);
   const branches = useInteractiveStore((s) => s.branches);
   const staff = useInteractiveStore((s) => s.staff);
   const favoriteStaff = useInteractiveStore((s) => s.currentUser.favoriteStaffIds);
@@ -2931,17 +2959,15 @@ function SalonPortfolioContent({ now }: { now: Date }) {
   );
   const toggleBarberFav = useInteractiveStore((s) => s.toggleBarberFav);
 
-  const branch = branches.find((b) => b.id === bookingFlow.branchId && isPublishedBranch(b));
+  const branch = demo ? branches.find((b) => b.id === bookingFlow.branchId && isPublishedBranch(b)) : detail?.branch;
   const drawerClosed = useInteractiveStore((state) => Boolean(state.cashierVerifications[`${bookingFlow.branchId}:${getLocalTodayIso(now)}`]));
   if (!branch) return null;
 
-  const services = masterServices.filter((s) =>
-    branch.assignedServiceIds.includes(s.id),
-  );
-  const barbers = staff.filter(
+  const services = demo ? masterServices.filter((s) => branch.assignedServiceIds.includes(s.id)) : detail?.services ?? [];
+  const barbers = demo ? staff.filter(
     (s) => canTakeBookings(s) && s.assignedBranchId === branch.id,
-  );
-  const otherBranches = branches.filter(
+  ) : detail?.barbers ?? [];
+  const otherBranches = (demo ? branches : directory).filter(
     (b) => b.id !== branch.id && isPublishedBranch(b) && isSameSalon(branch, b),
   );
 
@@ -3189,26 +3215,10 @@ function SalonPortfolioContent({ now }: { now: Date }) {
             <AppText variant="bodyBold" style={{ fontSize: 13 }}>
               {t('ui.portfolio.assignedBarbers', { count: barbers.length })}
             </AppText>
+            {barbers.length === 0 && <AppText variant="caption">{t('barber.noBarbers')}</AppText>}
             {barbers.map((b) => (
               <View key={b.id} style={styles.rowBetween}>
-                <View style={styles.rowGapSm}>
-                  <View
-                    style={[
-                      styles.initialSquare,
-                      { backgroundColor: colors.primaryLight },
-                    ]}
-                  >
-                    <AppText variant="bodyBold" style={{ color: colors.primary }}>
-                      {b.name.charAt(0)}
-                    </AppText>
-                  </View>
-                  <View>
-                    <AppText variant="bodyBold" style={{ fontSize: 12 }}>
-                      {b.name}
-                    </AppText>
-                    <AppText variant="caption">{b.specialty}</AppText>
-                  </View>
-                </View>
+                <CustomerBarberIdentity member={b} />
                 <Pressable
                   onPress={async () => {
                     haptics.light();
@@ -3255,7 +3265,11 @@ function SalonPortfolioContent({ now }: { now: Date }) {
                   key={ob.id}
                   onPress={() => {
                     haptics.light();
-                    void openFullScreenSalonBooking(ob.id);
+                    void (async () => {
+                      if (await openFullScreenSalonBooking(ob.id) === false) {
+                        showToast({ title: t('common.error.network'), tone: 'warning' });
+                      }
+                    })();
                   }}
                   style={[
                     styles.nestedItemRow,

@@ -1,6 +1,7 @@
+import { create } from 'zustand';
 import { ApiError } from '../../api/client';
 import { bookee, useBookeeSession, type BookeeProfile, type BusinessStatus } from '../../api/bookee';
-import { createInteractiveStore, type MockAppState, type RegisteredUser, type SalonBooking, type SalonBranch, type StaffMember } from '../../store/mockAppStore';
+import { createInteractiveStore, type MasterService, type MockAppState, type RegisteredUser, type SalonBooking, type SalonBranch, type StaffMember } from '../../store/mockAppStore';
 import { useSettingsStore } from '../../store/settingsStore';
 import { DEFAULT_SRI_LANKA_LOCATION } from '../../utils/location';
 import { getLocalTodayIso } from '../../utils/bookingSlots';
@@ -25,6 +26,30 @@ const emptyWorkspace = {
 
 interface BranchDetail extends BranchRecord {
   barbers?: BarberRecord[];
+}
+interface CustomerBranch {
+  branch: SalonBranch;
+  barbers: StaffMember[];
+  services: MasterService[];
+}
+const emptyCustomerData = {
+  directory: [] as SalonBranch[],
+  branches: {} as Record<string, CustomerBranch>,
+  favouriteBarbers: [] as StaffMember[],
+  bookings: [] as SalonBooking[],
+};
+export const useCustomerData = create(() => emptyCustomerData);
+
+export function customerBarber(branchId: string, id?: string | null) {
+  const { branches, favouriteBarbers } = useCustomerData.getState();
+  return branches[branchId]?.barbers.find((member) => member.id === id || member.userId === id) ??
+    favouriteBarbers.find((member) => member.assignedBranchId === branchId && (member.id === id || member.userId === id));
+}
+
+export function customerBarberById(id: string) {
+  const { branches, favouriteBarbers } = useCustomerData.getState();
+  return Object.values(branches).flatMap(({ barbers }) => barbers).find((member) => member.id === id) ??
+    favouriteBarbers.find((member) => member.id === id);
 }
 interface Invitation {
   id: string;
@@ -54,14 +79,15 @@ export let activeProfile: BookeeProfile | undefined;
 const servicesByBranch = new Map<string, ServiceRecord[]>();
 const chairsByBranch = new Map<string, Floor['shifts']>();
 const floorBookings = new Map<string, SalonBooking[]>();
-let customerBookings: SalonBooking[] = [];
+let customerLoad = 0;
+let appliedCustomerLoad = 0;
 
 export function resetWorkspace() {
   activeProfile = undefined;
   servicesByBranch.clear();
   chairsByBranch.clear();
   floorBookings.clear();
-  customerBookings = [];
+  useCustomerData.setState(emptyCustomerData);
   bookeeWorkspace.setState({ ...localState, ...emptyWorkspace, authStage: 'auth' });
 }
 resetWorkspace();
@@ -86,20 +112,23 @@ function mergeById<T extends { id: string }>(current: T[], items: T[]) {
 }
 
 export function publishBookings() {
-  bookeeWorkspace.setState({ bookings: mergeById(customerBookings, [...floorBookings.values()].flat()) });
+  bookeeWorkspace.setState({ bookings: mergeById(useCustomerData.getState().bookings, [...floorBookings.values()].flat()) });
 }
 
-export function rememberBranch(record: BranchDetail, ownerId?: string) {
+export function rememberCustomerBooking(booking: SalonBooking) {
+  appliedCustomerLoad = ++customerLoad;
+  useCustomerData.setState((state) => ({ bookings: mergeById(state.bookings, [booking]) }));
+  publishBookings();
+}
+
+function rememberOwnerBranch(record: BranchRecord, ownerId?: string) {
   const existing = liveState().branches.find((item) => item.id === record.id);
   const branch = branchModel(record, ownerId ?? existing?.ownerId);
   if (record.services) servicesByBranch.set(branch.id, record.services);
-  if (record.services) branch.assignedServiceIds = record.services.map(({ id, templateId }) => templateId ?? id);
-  const serviceKey = (id: string) => record.services?.find((service) => service.id === id)?.templateId ?? id;
   const services = (record.services ?? []).map((item) => serviceModel(item, branch.ownerId ?? branch.id, item.templateId ?? item.id));
   bookeeWorkspace.setState((state) => ({
     branches: mergeById(state.branches, [branch]),
     masterServices: mergeById(state.masterServices, services.filter((item) => !state.masterServices.some(({ id }) => id === item.id))),
-    staff: mergeById(state.staff, (record.barbers ?? []).map((barber) => barberModel({ ...barber, serviceIds: barber.serviceIds.map(serviceKey) }, branch))),
   }));
   return branch;
 }
@@ -108,7 +137,14 @@ export async function loadBranch(branchId: string, kind: 'customer' | 'owner' = 
   const revision = useBookeeSession.getState().revision;
   const record = await bookee<BranchDetail>(kind === 'owner' ? `/owner/branches/${branchId}` : `/customer/salons/${branchId}`);
   if (useBookeeSession.getState().revision !== revision) throw new ApiError(401, 'SESSION_EXPIRED');
-  return rememberBranch(record, kind === 'owner' ? activeProfile?.id : undefined);
+  if (kind === 'owner') return rememberOwnerBranch(record, activeProfile?.id);
+  const branch = branchModel(record);
+  useCustomerData.setState((state) => ({ branches: { ...state.branches, [branchId]: {
+    branch,
+    services: (record.services ?? []).map((item) => serviceModel(item, branchId)),
+    barbers: (record.barbers ?? []).map((barber) => barberModel({ ...barber, staffId: null }, branch)),
+  } } }));
+  return branch;
 }
 
 export async function loadFloor(branchId: string) {
@@ -167,14 +203,23 @@ async function listAppointments() {
 
 export async function loadCustomerBookings() {
   const revision = useBookeeSession.getState().revision;
+  const request = ++customerLoad;
+  const customerId = liveState().currentUser.id;
   const today = getLocalTodayIso();
   const [appointments, queue, history] = await Promise.all([
     listAppointments(), bookee<BookingRecord[]>('/customer/queue'),
     bookee<BookingRecord[]>(`/customer/queue/history?from=${shiftIsoDate(today, -365)}&to=${today}`),
   ]);
-  if (useBookeeSession.getState().revision !== revision) return;
-  customerBookings = mergeById(mergeById(history, queue).filter((row) => !row.appointmentId), appointments).map((row) =>
-    bookingModel(row, liveState().staff, liveState().branches.find((item) => item.id === row.branchId)));
+  if (useBookeeSession.getState().revision !== revision || request < appliedCustomerLoad) return;
+  appliedCustomerLoad = request;
+  const catalog = useCustomerData.getState().branches;
+  const bookings = mergeById(mergeById(history, queue).filter((row) => !row.appointmentId), appointments).map((row) => {
+    const detail = catalog[row.branchId];
+    // Both endpoints are scoped to the signed-in customer. Older API builds omit customerId on appointments.
+    return bookingModel({ ...row, customerId: row.customerId ?? customerId }, detail?.barbers ?? [],
+      detail?.branch ?? liveState().branches.find((item) => item.id === row.branchId));
+  });
+  useCustomerData.setState({ bookings });
   publishBookings();
 }
 
@@ -185,7 +230,7 @@ export async function refreshWorkspace(enter = false) {
   const admin = profile.roles.includes('SUPER_ADMIN');
   const [publicBranches, favourites, memberships, invitations, owned, team, templates, salons, bonusTiers] = await Promise.all([
     bookee<BranchRecord[]>('/customer/salons'),
-    bookee<{ branches: { id: string }[]; barbers: { id: string; branchId: string }[] }>('/customer/favourites'),
+    bookee<{ branches: { id: string }[]; barbers: (BarberRecord & { id: string; branchId: string })[] }>('/customer/favourites'),
     bookee<StaffRecord[]>('/salon/staff/me'), bookee<Invitation[]>('/staff-invitations'),
     owner ? bookee<BranchRecord[]>('/owner/branches') : [],
     owner ? bookee<StaffRecord[]>('/owner/team') : [],
@@ -195,10 +240,15 @@ export async function refreshWorkspace(enter = false) {
   ]);
   if (useBookeeSession.getState().revision !== revision) return;
   activeProfile = profile;
+  const catalogueBranches = new Map(publicBranches.map((record) => [record.id, branchModel(record)]));
+  const favouriteBarbers = favourites.barbers.flatMap((barber) => {
+    const branch = catalogueBranches.get(barber.branchId);
+    return branch ? [barberModel({ ...barber, staffId: null }, branch)] : [];
+  });
+  useCustomerData.setState({ directory: [...catalogueBranches.values()], favouriteBarbers });
   if (bonusTiers) useBonusSettingsStore.getState().setTiers(profile.id, bonusTiers);
   const currentUser = { ...fromProfile(profile), favoriteBranchIds: favourites.branches.map(({ id }) => id),
-    favoriteStaffIds: favourites.barbers.map(({ id, branchId }) =>
-      team.find((member) => member.userId === id && member.branchIds.includes(branchId))?.id ?? `${branchId}:${id}`) };
+    favoriteStaffIds: favouriteBarbers.map(({ id }) => id) };
   const companies = salons.flatMap((salon) => salon.branches.map((branch) => branchModel({
     ...branch, businessId: salon.id, businessName: salon.name, businessStatus: salon.status,
   }, salon.owner.id)));

@@ -193,7 +193,8 @@ export class BookingService {
     }
     const result = await this.database.query<QueryResultRow & { id: string }>(
       `SELECT a.id, a.status, a.start_at AS "startAt", a.end_at AS "endAt", a.tight_gap AS "tightGap",
-         a.branch_id AS "branchId", a.barber_id AS "barberId", br.name AS "branchName", b.name AS "salonName", u.name AS "barberName",
+         a.branch_id AS "branchId", a.customer_id AS "customerId", a.barber_id AS "barberId", br.name AS "branchName",
+         b.name AS "salonName", COALESCE(staff.name,u.name) AS "barberName",
          a.booking_mode AS "bookingMode",a.request_target AS "requestTarget",a.original_requested_barber_id AS "requestedBarberId",
          ${timingFields},
          a.decision_note AS "suggestedNote", a.rejection_reason AS "rejectionReason",
@@ -203,9 +204,10 @@ export class BookingService {
            'durationMinutes', s.duration_minutes) ORDER BY s.service_name) FILTER (WHERE s.service_id IS NOT NULL), '[]') AS services
        FROM appointments a JOIN branches br ON br.id = a.branch_id JOIN businesses b ON b.id = br.business_id
        JOIN users u ON u.id = a.barber_id LEFT JOIN appointment_services s ON s.appointment_id = a.id
+       LEFT JOIN salon_staff staff ON staff.owner_id=b.owner_id AND staff.user_id=u.id AND staff.archived_at IS NULL
        LEFT JOIN salon_queue q ON q.appointment_id=a.id LEFT JOIN salon_visit_payments p ON p.appointment_id=a.id
        WHERE a.customer_id=$1 AND ($4::timestamptz IS NULL OR a.start_at<$4 OR (a.start_at=$4 AND a.id>$5::uuid))
-       GROUP BY a.id,br.id,b.id,u.id,q.id,p.id ORDER BY a.start_at DESC,a.id LIMIT $3`,
+       GROUP BY a.id,br.id,b.id,u.id,staff.id,q.id,p.id ORDER BY a.start_at DESC,a.id LIMIT $3`,
       [userId, changeCutoffMinutes, limit, before, cursor ?? null],
     );
     return result.rows;

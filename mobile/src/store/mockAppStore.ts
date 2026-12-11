@@ -149,6 +149,8 @@ export interface StaffMember {
   bonusRate?: number;
   bonusEnabled?: boolean;
   userId?: string;
+  onShift?: boolean;
+  rating?: number | null;
   name: string;
   phone: string;
   email?: string;
@@ -256,6 +258,9 @@ export interface SalonBooking {
   id: string;
   queueEntryId?: string;
   startsAt?: string;
+  timeZone?: string;
+  branchName?: string;
+  canChange?: boolean;
   historicalBarberName?: string;
   historicalBarberArchived?: boolean;
   branchId: string;

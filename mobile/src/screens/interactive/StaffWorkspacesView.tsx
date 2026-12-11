@@ -3,6 +3,7 @@ import { bookee } from '../../api/bookee';
 import { useInteractiveMode } from '../../store/interactiveStore';
 import { normalizeProfileContact } from '../../utils/profileContact';
 import { BookeeShiftControls, BookeeShiftHistory } from './BookeeShifts';
+import { loadBranch, loadFloor, refreshWorkspace } from '../../features/salon/bookeeWorkspace';
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
 import { useIsFocused, useNavigation } from '@react-navigation/native';
@@ -1724,6 +1725,28 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
   ) : children;
 
   const floorBranch = ownerTab === 'desk' ? deskBranch : role !== 'owner' ? staffBranch : undefined;
+  const [refreshingWorkspace, setRefreshingWorkspace] = useState(false);
+  const requests = useQuery({
+    queryKey: ['bookee-requests', currentUser.id, requestBranchId],
+    enabled: !demo && isFocused && Boolean(requestBranchId),
+    queryFn: async () => { await loadFloor(requestBranchId!); return true; },
+  });
+  const refresh = async () => {
+    if (demo) {
+      triggerSkeleton(420);
+      return;
+    }
+    setRefreshingWorkspace(true);
+    try {
+      await refreshWorkspace();
+      if (requestBranchId) await requests.refetch({ throwOnError: true });
+      else if (floorBranch) await loadFloor(floorBranch.id);
+    } catch {
+      showToast({ title: t('common.error.network'), tone: 'warning' });
+    } finally {
+      setRefreshingWorkspace(false);
+    }
+  };
 
   return wrapsPage(
     <View style={styles.flex}>
@@ -1854,8 +1877,8 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
         keyboardShouldPersistTaps="handled"
         refreshControl={
           <RefreshControl
-            refreshing={isLoading}
-            onRefresh={() => triggerSkeleton(420)}
+            refreshing={demo ? isLoading : refreshingWorkspace}
+            onRefresh={() => { void refresh(); }}
             tintColor={colors.primary}
           />
         }
@@ -1867,7 +1890,9 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
           (role !== 'owner' || ownedBranchIds.has(requestBranchId)) ? (
           <View style={styles.subStack}>
             <AppText variant="heading3">{branches.find((branch) => branch.id === requestBranchId)?.name}</AppText>
-            {renderRequests(requestBranchId)}
+            {requests.isLoading ? <AppText>{t('app.loading')}</AppText> : requests.isError
+              ? <Button label={t('common.retry')} onPress={() => { void requests.refetch(); }} />
+              : renderRequests(requestBranchId)}
           </View>
         ) : null}
         {page === 'staff' && detailMember && renderStaffDetails(detailMember)}
@@ -5005,6 +5030,13 @@ function FullScreenOwnerBranchDetailModal({
   const { showToast } = useToast();
 
   const branchId = useInteractiveStore((s) => s.ownerBranchDetailId);
+  const userId = useInteractiveStore((s) => s.currentUser.id);
+  const demo = useInteractiveMode((state) => state.demo);
+  const detail = useQuery({
+    queryKey: ['bookee-owner-branch', userId, branchId],
+    enabled: !demo && Boolean(branchId),
+    queryFn: () => loadBranch(branchId!, 'owner'),
+  });
   const branches = useInteractiveStore((s) => s.branches);
   const staff = useInteractiveStore((s) => s.staff);
   const masterServices = useInteractiveStore((s) => s.masterServices);
@@ -5041,6 +5073,12 @@ function FullScreenOwnerBranchDetailModal({
 
   const branch = branchId ? branches.find((b) => b.id === branchId) : null;
   if (!branch) return null;
+  if (!demo && !detail.data) return <Modal visible onRequestClose={closeOwnerBranchDetail} animationType="slide">
+    <WorkspacePage title={branch.name} onBack={closeOwnerBranchDetail}>
+      {detail.isError ? <Button label={t('common.retry')} onPress={() => { void detail.refetch(); }} />
+        : <AppText>{t('app.loading')}</AppText>}
+    </WorkspacePage>
+  </Modal>;
 
   const open = branchOpenNow(branch, now);
   const openEditSection = (section: BranchEditSection) => {

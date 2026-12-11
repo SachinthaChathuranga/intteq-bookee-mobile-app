@@ -45,16 +45,16 @@ export class CustomerCatalogService {
     if (!info.rows[0]) throw new NotFoundException({ code: 'SALON_UNAVAILABLE' });
     const [services, barbers, hours] = await Promise.all([
       this.database.query(
-        `SELECT id, name, description, category, duration_minutes AS "durationMinutes", price_lkr AS "priceLkr"
+        `SELECT id, name, description, category, duration_minutes AS "durationMinutes", price_lkr::float AS "priceLkr"
          FROM services WHERE branch_id = $1 AND is_active ORDER BY name, id`, [branchId],
       ),
       this.database.query(
-        `SELECT u.id,u.name${mobile ? ', '+barberMobileColumns : ''}
+        `SELECT u.id,${mobile ? 'COALESCE(staff.name,u.name) AS name, '+barberMobileColumns : 'u.name'}
          FROM barber_booking_settings s JOIN users u ON u.id = s.barber_id
          JOIN role_assignments r ON r.user_id = u.id AND r.branch_id = s.branch_id AND r.role = 'BARBER'
          ${mobile ? `JOIN branches br ON br.id=s.branch_id JOIN businesses b ON b.id=br.business_id
            LEFT JOIN salon_staff staff ON staff.owner_id=b.owner_id AND staff.user_id=u.id AND staff.archived_at IS NULL` : ''}
-         WHERE s.branch_id = $1 AND s.accepts_appointments ORDER BY u.name, u.id`, [branchId],
+         WHERE s.branch_id = $1 AND s.accepts_appointments ORDER BY name, u.id`, [branchId],
       ),
       this.database.query(
         `SELECT day_of_week AS day, to_char(opens_at, 'HH24:MI') AS opens, to_char(closes_at, 'HH24:MI') AS closes
@@ -80,14 +80,14 @@ export class CustomerCatalogService {
         [userId],
       ),
       this.database.query(
-        `SELECT u.id,u.name,br.id AS "branchId",br.name AS "branchName",b.name AS "salonName"
+        `SELECT u.id,${mobile ? 'COALESCE(staff.name,u.name) AS name' : 'u.name'},br.id AS "branchId",br.name AS "branchName",b.name AS "salonName"
            ${mobile ? ', '+barberMobileColumns : ''}
          FROM favourite_barbers f JOIN users u ON u.id = f.barber_id
          JOIN branches br ON br.id = f.branch_id JOIN businesses b ON b.id = br.business_id
          ${mobile ? `JOIN barber_booking_settings s ON s.branch_id=br.id AND s.barber_id=u.id AND s.accepts_appointments
            JOIN role_assignments r ON r.branch_id=br.id AND r.user_id=u.id AND r.role='BARBER'
            LEFT JOIN salon_staff staff ON staff.owner_id=b.owner_id AND staff.user_id=u.id AND staff.archived_at IS NULL` : ''}
-         WHERE f.user_id = $1 AND b.status = 'PUBLISHED' AND br.archived_at IS NULL ORDER BY u.name`, [userId],
+         WHERE f.user_id = $1 AND b.status = 'PUBLISHED' AND br.archived_at IS NULL ORDER BY name, br.id, u.id`, [userId],
       ),
     ]);
     return { branches: branches.rows, barbers: barbers.rows };

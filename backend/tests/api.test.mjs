@@ -346,11 +346,23 @@ test('customer web protects salon details and deletion requests and shares appoi
     });
     const barberRequests = () => mobileCall(`/appointments/branches/${branchId}/requests`, mobile.accessToken);
     const branchPath = `/salon/branches/${branchId}`;
+    const mobileSalon = await read(await mobileCall(`/customer/salons/${branchId}`, mobileCustomer.accessToken));
+    assert.equal(mobileSalon.barberCount, mobileSalon.barbers.length);
+    assert.ok(mobileSalon.barbers.some(({ id, serviceIds }) => id === selection.barberId && serviceIds.includes(selection.serviceIds[0])));
+    assert.equal(typeof mobileSalon.services[0].priceLkr, 'number');
+    assert.ok(mobileSalon.barbers.every((row) => typeof row.onShift === 'boolean'));
+    const ownHistory = '/appointments/mine/history';
     const deskBookings = [];
     for (const slot of [slots[1], slots[5]]) {
       const desk = await read(await post(bookingPath, {
         serviceIds: selection.serviceIds, startAt: slot.startAt, requestId: randomUUID(),
       }, customerCookie), 201);
+      const pending = (await read(await mobileCall(ownHistory, mobileCustomer.accessToken))).items.find(({ id }) => id === desk.id);
+      assert.equal(pending.customerId, customer.id);
+      assert.equal(pending.status, 'PENDING');
+      assert.equal(pending.branchId, branchId);
+      assert.ok(pending.barberName);
+      assert.ok(!(await read(await mobileCall(ownHistory, mobileOwner.accessToken))).items.some(({ id }) => id === desk.id));
       assert.ok(!(await read(await barberRequests())).some((item) => item.id === desk.id));
       assert.equal((await mobileCall(`/appointments/staff/${desk.id}/decision`, mobile.accessToken, 'POST', { action: 'approve' })).status, 403);
       await read(await mobileCall(`/appointments/staff/${desk.id}/decision`, deskManager.accessToken, 'POST', { action: 'approve' }));

@@ -34,8 +34,10 @@ export function BookeeWorkspaceSync() {
     let socket: WebSocket | undefined;
     let disconnected = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
-    const refresh = () => branchId ? loadFloor(branchId) : loadCustomerBookings();
-    const revalidate = () => { void refresh().catch(() => {}); };
+    const revalidate = () => {
+      if (branchId) void loadFloor(branchId).catch(() => {});
+      void loadCustomerBookings().catch(() => {});
+    };
     function connect() {
       if (Platform.OS === 'web' || disconnected) return;
       const base = BOOKEE_API_URL.replace(/^http/, 'ws');
