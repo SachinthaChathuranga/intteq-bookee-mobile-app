@@ -97,6 +97,7 @@ Phase 1 only builds salon features, but the code must not assume the platform is
 - Invite barbers to a branch via phone number or invite code.
 - Set commission per barber: **percentage** (e.g. 40% of each service) **or fixed amount**.
 - A pay rate or pay type change applies to the whole current workday in the branch’s local calendar. It recalculates today's earnings and the remaining balance using payments already made, and keeps earlier days at their recorded rates.
+- Owners set bonus rates by daily completed service income and enable bonuses per team member. Bonus changes apply from the current workday. At a shared endpoint, the tier starting at that amount applies.
 - A barber's attendance is recorded when a shift or service starts. Completing a visit directly also records the workday.
 - Live shift status: who is on shift right now.
 - Assigning a service to a barber enables it on the menu of their working branch if needed. The branch menu and the barber’s service selection can also be edited separately.

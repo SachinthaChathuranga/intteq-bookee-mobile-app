@@ -152,10 +152,11 @@ export function summarizeStaffDay(
     (income !== settlement.income || completed.length !== settlement.completed);
   if (settlement && (!serviceTotalChanged || rule.type === 'DAILY')) base = settlement.base;
   const legacyRate = bonusEnabled === undefined ? (recorded ? recorded.bonusRate : member.bonusRate) : undefined;
-  const bonusRate = settlement?.bonusRate ?? legacyRate ?? tier?.rate ?? 0;
+  const bonusSnapshot = recorded ? undefined : settlement;
+  const bonusRate = bonusSnapshot?.bonusRate ?? legacyRate ?? tier?.rate ?? 0;
   base = roundMoney(base);
   const bonusBasis = legacyRate === undefined ? income : base;
-  const bonus = settlement?.bonus ?? roundMoney(bonusBasis * bonusRate / 100);
+  const bonus = bonusSnapshot?.bonus ?? roundMoney(bonusBasis * bonusRate / 100);
   const paidOff = (Boolean(settlement) || base + bonus > 0) && paid >= roundMoney(base + bonus);
   return {
     date, income, bookingCount, pending, workDuration, branchIds, base, bonus, bonusRate, paid, rule,

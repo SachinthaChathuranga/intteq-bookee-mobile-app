@@ -903,6 +903,18 @@ test('PostgreSQL foundation supports OTP, social linking, session rotation, and 
       assert.equal(older.days[0].baseLkr, 1500);
       const oldBranchReport = await readJson(await ownerRequest(`/reports?from=${oldPayDate}&to=${oldPayDate}&branchId=${assigned.id}`, 'GET'));
       assert.deepEqual(oldBranchReport.attendance.map(({ staffId }) => staffId), [desk.id]);
+      const updateBonus = (bonusEnabled) => ownerRequest(`/team/${desk.id}`, 'PATCH', { bonusEnabled });
+      assert.equal((await updateBonus(true)).status, 200);
+      const withBonus = (await history()).days[0];
+      assert.equal(withBonus.bonusRate, 3);
+      assert.equal(withBonus.bonusLkr, 30);
+      assert.equal(withBonus.paidLkr, 2000);
+      assert.equal((await ownerRequest('/bonus-tiers', 'PUT', { tiers: [
+        { min: 0, max: 1000, rate: 2 }, { min: 1000, max: null, rate: 7 },
+      ] })).status, 200);
+      assert.equal((await history()).days[0].bonusLkr, 70);
+      assert.equal((await updateBonus(false)).status, 200);
+      assert.equal((await history()).days[0].bonusLkr, 0);
       assert.equal((await updateRate('DAILY', 2000)).status, 200);
       const drawer = await readJson(await on(`/finance/cashier?date=${date}`, 'GET'));
       assert.equal(drawer.cashIncomeLkr, 1000);

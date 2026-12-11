@@ -128,6 +128,8 @@ export class TeamService {
       const commission = input.commissionType ?? member.commission_type;
       const value = input.commissionValue ?? Number(member.commission_value);
       const rateChanged = commission !== member.commission_type || value !== Number(member.commission_value);
+      const bonusEnabled = input.bonusEnabled ?? member.bonus_enabled;
+      const bonusChanged = bonusEnabled !== member.bonus_enabled;
       const addedServices = serviceIds.filter((id) => !member.assigned_service_ids.includes(id));
       const removedServices = member.assigned_service_ids.filter((id) => !serviceIds.includes(id));
       const performer = input.canPerformServices ?? (role !== member.role || addedServices.length > 0
@@ -164,12 +166,19 @@ export class TeamService {
            working_branch_id = $14
          WHERE id = $1 RETURNING *`,
         [staffId, workerId, input.name?.trim() ?? member.name, contact, role, input.specialty?.trim() ?? member.specialty,
-          hasApp, performer, commission, value, input.bonusEnabled ?? member.bonus_enabled, serviceIds, inviteChanged, workingBranch],
+          hasApp, performer, commission, value, bonusEnabled, serviceIds, inviteChanged, workingBranch],
       )).rows[0];
       if (rateChanged) {
         await client.query(`UPDATE salon_workdays w SET commission_type=$2, commission_value=$3, rate_updated_at=clock_timestamp()
           FROM branches br WHERE w.staff_id=$1 AND w.branch_id=br.id
             AND w.service_date=(now() AT TIME ZONE br.time_zone)::date`, [staffId, commission, value]);
+      }
+      if (bonusChanged) {
+        await client.query(`UPDATE salon_workdays w SET bonus_enabled=$2, bonus_tiers=COALESCE((SELECT jsonb_agg(
+          jsonb_build_object('min',t.minimum,'max',t.maximum,'rate',t.rate) ORDER BY t.minimum)
+          FROM owner_bonus_tiers t WHERE t.owner_id=$3),'[]'::jsonb), bonus_updated_at=clock_timestamp()
+          FROM branches br WHERE w.staff_id=$1 AND w.branch_id=br.id
+            AND w.service_date=(now() AT TIME ZONE br.time_zone)::date`, [staffId, bonusEnabled, ownerId]);
       }
       if (membershipChanged) await this.saveBranches(client, staffId, branchIds);
       await client.query('UPDATE users SET name = $2 WHERE id = $1 AND registered_at IS NULL', [workerId, updated.name]);
@@ -178,7 +187,7 @@ export class TeamService {
         branches: branchIds.filter((id) => !(member.role === 'BARBER' || member.can_perform_services) || !previousServiceBranches.includes(id)),
         services: addedServices,
       });
-      return rateChanged || workChanged || addedServices.length > 0 || removedServices.length > 0 || performer !== member.can_perform_services
+      return rateChanged || bonusChanged || workChanged || addedServices.length > 0 || removedServices.length > 0 || performer !== member.can_perform_services
         ? [...new Set([...oldBranches, ...branchIds])] : [];
     });
     for (const branchId of affected) this.realtime.publish({ type:'cashier.changed', branchId });
@@ -289,13 +298,21 @@ export class TeamService {
       (index > 0 && (sorted[index - 1].max ?? Infinity) > tier.min))) {
       throw new BadRequestException({ code: 'BONUS_TIER_CONFLICT' });
     }
-    await this.database.transaction(async (client) => {
+    const affected = await this.database.transaction(async (client) => {
+      await this.lockOwnerBranches(client, ownerId);
       await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [ownerId]);
       await client.query('DELETE FROM owner_bonus_tiers WHERE owner_id = $1', [ownerId]);
       await client.query(`INSERT INTO owner_bonus_tiers (owner_id, minimum, maximum, rate)
         SELECT $1, min, max, rate FROM jsonb_to_recordset($2::jsonb) AS t(min numeric,max numeric,rate numeric)`,
         [ownerId, JSON.stringify(sorted)]);
+      return (await client.query<{ branch_id: string }>(`UPDATE salon_workdays w SET bonus_enabled=s.bonus_enabled,
+          bonus_tiers=$2::jsonb, bonus_updated_at=clock_timestamp()
+        FROM salon_staff s, branches br WHERE w.staff_id=s.id AND s.owner_id=$1 AND s.archived_at IS NULL AND br.id=w.branch_id
+          AND w.service_date=(now() AT TIME ZONE br.time_zone)::date AND (w.bonus_enabled OR s.bonus_enabled)
+          AND (w.bonus_enabled,w.bonus_tiers) IS DISTINCT FROM (s.bonus_enabled,$2::jsonb) RETURNING w.branch_id`,
+      [ownerId,JSON.stringify(sorted)])).rows;
     });
+    for (const branchId of new Set(affected.map(({ branch_id }) => branch_id))) this.realtime.publish({ type:'cashier.changed',branchId });
     return sorted;
   }
 

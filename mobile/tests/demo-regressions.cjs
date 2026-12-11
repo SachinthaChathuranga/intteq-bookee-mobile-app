@@ -616,6 +616,7 @@ test('past earnings keep their rates and settlements post to the worked branch',
   assert.equal(state().saveOwnerBonusTiers([{ min: 0, max: null, rate: 10 }]), true);
   const balances = getStaffPayBalances(summarizeStaffWorkdays(member(), state().bookings, [], [], today, state().staffWorkdays), []);
   assert.equal(balances.find((day) => day.date === today).base, 500);
+  assert.equal(balances.find((day) => day.date === today).bonus, 100);
   const worked = balances.filter((day) => day.date === yesterday);
   assert.deepEqual(worked.map((day) => [day.branchIds[0], day.base, day.bonus]), [
     [branchId, 400, 50], ['br-2', 800, 100],

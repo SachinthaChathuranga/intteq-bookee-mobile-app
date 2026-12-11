@@ -2750,7 +2750,7 @@ const createInteractiveState: StateCreator<MockAppState> = (set, get) => ({
     const workdays = captureWorkdays(state, [member]);
     const rate = { type: updated.commissionType, value: updated.commissionValue };
     const revised = Object.entries(workdays).filter(([, day]) => day.staffId === staffId && day.date === today)
-      .map(([key, day]) => [key, { ...day, rule: rate }] as const);
+      .map(([key, day]) => [key, { ...day, rule: rate, bonusEnabled: updated.bonusEnabled }] as const);
     set({ staffWorkdays: { ...workdays, ...Object.fromEntries(revised) },
       staff: state.staff.map((item) => item.id === staffId ? updated : item),
       branches: enableAssignedStaffServices(state.branches, updated, member.assignedBranchId !== updated.assignedBranchId || !canTakeBookings(member)
@@ -2935,7 +2935,14 @@ const createInteractiveState: StateCreator<MockAppState> = (set, get) => ({
     const state = get();
     if (state.authStage !== 'signedIn' || state.role !== 'owner' || validateBonusTiers(tiers).some(Boolean)) return false;
     state.recordWorkdays();
-    return useBonusSettingsStore.getState().setTiers(state.currentUser.id, tiers);
+    if (!useBonusSettingsStore.getState().setTiers(state.currentUser.id, tiers)) return false;
+    const today = getLocalTodayIso();
+    const ownStaff = new Set(state.staff.filter((member) => member.ownerId === state.currentUser.id).map((member) => member.id));
+    const workdays = get().staffWorkdays;
+    const revised = Object.entries(workdays).filter(([, day]) => ownStaff.has(day.staffId) && day.date === today)
+      .map(([key, day]) => [key, { ...day, tiers }] as const);
+    set({ staffWorkdays: { ...workdays, ...Object.fromEntries(revised) } });
+    return true;
   },
   settleStaffDays: (staffId, dates, expectedAmount, branchId) => {
     const state = get();

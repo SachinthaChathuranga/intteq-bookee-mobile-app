@@ -288,8 +288,10 @@ export class PayrollService {
   }
 
   private async day(client:Query,member:Member,branchId:string,date:string,activity?:DayActivity):Promise<Workday> {
-    const workday = (await client.query<{ commission_type:Rule; commission_value:number; bonus_enabled:boolean; bonus_tiers:Tier[]; rate_updated_at:string|null }>(
-      `SELECT commission_type,commission_value::float,bonus_enabled,bonus_tiers,rate_updated_at::text
+    const workday = (await client.query<{ commission_type:Rule; commission_value:number; bonus_enabled:boolean; bonus_tiers:Tier[];
+      rate_updated_at:string|null; compensation_updated_at:string|null }>(
+      `SELECT commission_type,commission_value::float,bonus_enabled,bonus_tiers,rate_updated_at::text,
+        GREATEST(rate_updated_at,bonus_updated_at)::text AS compensation_updated_at
        FROM salon_workdays WHERE staff_id=$1 AND branch_id=$2 AND service_date=$3`,[member.id,branchId,date])).rows[0];
     const amended = workday?.rate_updated_at ? workday : undefined;
     const totals = (await client.query<{
@@ -315,7 +317,7 @@ export class PayrollService {
         (array_agg(p.snapshot ORDER BY p.created_at DESC,p.id)
           FILTER (WHERE p.snapshot IS NOT NULL AND ($4::timestamptz IS NULL OR p.created_at >= $4)))[1] AS snapshot
        FROM salon_payouts p WHERE p.staff_id=$1 AND p.branch_id=$2 AND p.service_date=$3 AND p.voided_at IS NULL`,
-    [member.id,branchId,date,workday?.rate_updated_at ?? null])).rows[0];
+    [member.id,branchId,date,workday?.compensation_updated_at ?? null])).rows[0];
     let base = totals.calculated;
     if (workday?.commission_type === 'DAILY') {
       const first = (await client.query<{ branch_id:string }>(
