@@ -1368,10 +1368,14 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                             <Pressable
                               onPress={async () => {
                                 haptics.medium();
-                                const name = (await seatBooking(u.id));
-                                if (name) showToast({
+                                const result = await seatBooking(u.id);
+                                if (typeof result !== 'string' || !result) {
+                                  showToast({ title: t(typeof result === 'string' ? 'ui.desk.startUnavailable' : result.errorKey), tone: 'warning' });
+                                  return;
+                                }
+                                showToast({
                                   title: t('ui.toast.startedServiceFor', {
-                                    name,
+                                    name: result,
                                   }),
                                   tone: 'success',
                                 });

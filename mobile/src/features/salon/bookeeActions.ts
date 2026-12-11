@@ -3,6 +3,7 @@ import { refreshBookeeMoney } from '../../api/queries';
 import { ApiError } from '../../api/client';
 import { bookee, useBookeeSession, type BookeeProfile } from '../../api/bookee';
 import type { BookingFlowState, BookingStatus, MockAppState, SalonBranch } from '../../store/mockAppStore';
+import type { TranslationKey } from '../../i18n/en';
 import { signOutOfBookee } from '../../store/bookeeAuth';
 import { roundMoney, type BonusTier } from './payroll';
 import { useBonusSettingsStore } from './bonusSettingsStore';
@@ -23,6 +24,12 @@ const ownerBranch = (id: string) => `/owner/branches/${id}`;
 const finance = (id: string) => `${branchRoute(id)}/finance`;
 const teamMember = (id: string) => `/owner/team/${id}`;
 const decision = (id: string) => `/appointments/staff/${id}/decision`;
+const seatErrors: Record<string, TranslationKey> = {
+  CUSTOMER_ALREADY_IN_QUEUE: 'ui.desk.customerAlreadyInQueue',
+  BARBER_CHAIR_BUSY: 'ui.desk.barberChairBusy',
+  CASHIER_CLOSED: 'ui.audit.drawerClosed',
+  NETWORK_ERROR: 'common.error.network',
+};
 let bookingRetry: { key: string; requestId: string } | undefined;
 let contactChallenge: { challengeId: string; field: ProfileContactField; value: string } | undefined;
 
@@ -218,15 +225,20 @@ export const bookeeActions = {
     const item = findBooking(id);
     return Boolean(item && await success(() => bookee(decision(id), 'POST', { action: 'reject', note }), () => loadFloor(item.branchId)));
   },
-  seatBooking: async (id: string, worker?: string) => {
+  seatBooking: async (id: string, worker?: string): Promise<string | { errorKey: TranslationKey }> => {
     const item = findBooking(id);
-    if (!item) return '';
+    if (!item) return { errorKey: 'ui.audit.bookingChanged' };
     const base = branchRoute(item.branchId);
-    const ok = await success(async () => {
+    try {
       const entry = item.queueEntryId ?? (await bookee<{ id: string }>(`${base}/appointments/${id}/arrive`, 'POST')).id;
       await bookee(`${base}/queue/${entry}/seat`, 'POST', { barberId: userBarberId(worker) });
-    }, () => loadFloor(item.branchId));
-    return ok ? item.customerName : '';
+      void refreshBookeeMoney();
+      return item.customerName;
+    } catch (error) {
+      return { errorKey: (error instanceof ApiError ? seatErrors[error.code] : undefined) ?? 'ui.desk.startUnavailable' };
+    } finally {
+      await loadFloor(item.branchId).catch(() => {});
+    }
   },
   seatNextWalkIn: async (id: string) => {
     const branchId = findStaff(id)?.assignedBranchId;

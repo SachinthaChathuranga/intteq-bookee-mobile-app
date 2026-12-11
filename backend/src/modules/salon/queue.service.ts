@@ -244,6 +244,9 @@ export class QueueService {
       const appointment = await this.lockApprovedAppointment(client,branch,actorId,appointmentId);
       const existing = (await client.query<{ id: string }>('SELECT id FROM salon_queue WHERE appointment_id=$1', [appointmentId])).rows[0];
       if (existing) return this.readEntry(client, existing.id);
+      const active = await client.query(`SELECT 1 FROM salon_queue WHERE customer_id=$1 AND service_date=$2
+        AND status IN ('WAITING','CALLED','IN_SERVICE') LIMIT 1`, [appointment.customer_id,branch.today]);
+      if (active.rowCount) throw new ConflictException({ code:'CUSTOMER_ALREADY_IN_QUEUE' });
       const entry = (await client.query<{ id: string }>(
         `INSERT INTO salon_queue (branch_id,barber_id,customer_id,customer_name,appointment_id,service_date,source,created_by,no_show_flagged)
          VALUES ($1,$2,$3,$4,$5,$6,'APPOINTMENT',$7,$8) RETURNING id`,
@@ -639,6 +642,10 @@ export class QueueService {
   }
 
   private conflict(error: unknown): never {
+    if (typeof error === 'object' && error !== null && 'constraint' in error) {
+      if (error.constraint === 'salon_queue_active_customer') throw new ConflictException({ code:'CUSTOMER_ALREADY_IN_QUEUE' });
+      if (error.constraint === 'salon_queue_chair') throw new ConflictException({ code:'BARBER_CHAIR_BUSY' });
+    }
     if (typeof error === 'object' && error !== null && 'code' in error &&
       ['23505','23P01','40P01'].includes(String(error.code))) throw new ConflictException({ code: 'QUEUE_CHANGED' });
     throw error;

@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { AppState, Platform } from 'react-native';
 import { bookee, registerBookeePushDevice, useBookeeSession } from '../api/bookee';
-import { refreshBookeeMoney } from '../api/queries';
+import { refreshBookeeMoney, refreshBookeeReviews } from '../api/queries';
 import { APP_NAME } from '../config/app';
 import { BOOKEE_API_URL } from '../config/api';
 import { loadCustomerBookings, loadFloor } from '../features/salon/bookeeWorkspace';
@@ -37,6 +37,7 @@ export function BookeeWorkspaceSync() {
     const revalidate = () => {
       if (branchId) void loadFloor(branchId).catch(() => {});
       void loadCustomerBookings().catch(() => {});
+      void refreshBookeeReviews();
     };
     function connect() {
       if (Platform.OS === 'web' || disconnected) return;

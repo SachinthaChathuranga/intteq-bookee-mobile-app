@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { once } from 'node:events';
+import { on, once } from 'node:events';
 import { createServer } from 'node:net';
 import { test } from 'node:test';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
@@ -94,6 +94,7 @@ test('Swagger exposes the authentication, customer web and Super Admin contracts
     assert.deepEqual(docs.paths['/api/v1/owner/team/contact-lookup'].post.security, [{ bearer: [] }]);
     assert.ok(docs.paths['/api/v1/appointments/mine/history'].get);
     assert.ok(docs.paths['/api/v1/customer/visits/history'].get);
+    assert.deepEqual(docs.paths['/api/v1/customer/visits/unrated'].get.security, [{ bearer: [] }]);
     assert.deepEqual(docs.paths['/api/v1/salon/branches/{branchId}/barbers/{barberId}/shifts'].get.security, [{ bearer: [] }]);
     assert.deepEqual(docs.paths['/api/v1/admin/accounts'].get.security, [{ bearer: [] }]);
     assert.deepEqual(docs.paths['/api/v1/admin/accounts/{userId}/status'].patch.security, [{ bearer: [] }]);
@@ -389,6 +390,59 @@ test('customer web protects salon details and deletion requests and shares appoi
       assert.equal(item.status, 'NO_SHOW');
       assert.equal(item.noShowFlagged, false);
     }
+
+    const customerToken = mobileCustomer.accessToken;
+    const managerToken = deskManager.accessToken;
+    const createApproved = async () => {
+      const path = `/customer/salons/${branchId}`;
+      const [slot] = await read(await mobileCall(`${path}/slots`, customerToken, 'POST', selection));
+      const { id } = await read(await mobileCall(`${path}/bookings`, customerToken, 'POST', {
+        ...selection, startAt: slot.startAt, requestId: randomUUID(),
+      }), 201);
+      await read(await mobileCall(`/appointments/staff/${id}/decision`, managerToken, 'POST', { action: 'approve' }));
+      return id;
+    };
+    const firstVisit = await createApproved();
+    const secondVisit = await createApproved();
+    const arrive = (id) => mobileCall(`${branchPath}/appointments/${id}/arrive`, managerToken, 'POST');
+    const firstEntry = await read(await arrive(firstVisit));
+    await read(await mobileCall(`${branchPath}/queue/${firstEntry.id}/seat`, managerToken, 'POST', {}));
+    const blockedArrival = await arrive(secondVisit);
+    assert.equal(blockedArrival.status, 409);
+    assert.equal((await blockedArrival.json()).code, 'CUSTOMER_ALREADY_IN_QUEUE');
+    const unrated = (token) => mobileCall('/customer/visits/unrated', token);
+    assert.deepEqual(await read(await unrated(customerToken)), []);
+    const personalUrl = new URL(`${apiPrefix}/realtime`);
+    personalUrl.protocol = 'ws:';
+    const personalSocket = new WebSocket(personalUrl, { headers: { Authorization: `Bearer ${customerToken}` } });
+    const messages = on(personalSocket, 'message', { signal: AbortSignal.timeout(4000) });
+    let receipt;
+    try {
+      await once(personalSocket, 'open', { signal: AbortSignal.timeout(4000) });
+      receipt = await read(await mobileCall(`${branchPath}/queue/${firstEntry.id}/complete`, managerToken, 'POST', {}));
+      for await (const [raw] of messages) {
+        const event = JSON.parse(String(raw));
+        if (event.type !== 'queue.changed') continue;
+        assert.equal(event.branchId, branchId);
+        break;
+      }
+    } finally {
+      await messages.return();
+      personalSocket.close();
+    }
+    const [pendingReview] = await read(await unrated(customerToken));
+    assert.equal(pendingReview.id, receipt.id);
+    assert.equal(pendingReview.appointmentId, firstVisit);
+    assert.equal(pendingReview.queueEntryId, firstEntry.id);
+    assert.deepEqual(await read(await unrated(mobileOwner.accessToken)), []);
+    const saveRating = (token, stars) => mobileCall(`/customer/visits/${receipt.id}/review`, token, 'PUT', { stars });
+    assert.equal((await saveRating(mobileOwner.accessToken, 5)).status, 404);
+    assert.equal((await saveRating(customerToken, 0)).status, 400);
+    assert.equal((await read(await saveRating(customerToken, 5))).stars, 5);
+    assert.deepEqual(await read(await unrated(customerToken)), []);
+    assert.equal((await read(await mobileCall(`/customer/salons/${branchId}`, customerToken))).rating, 5);
+    const secondEntry = await read(await arrive(secondVisit));
+    await read(await mobileCall(`${branchPath}/queue/${secondEntry.id}/no-show`, managerToken, 'POST', {}));
 
     const oldRecords = await fixtures.query(`WITH historical AS (
       INSERT INTO appointments (customer_id,branch_id,barber_id,request_id,booking_mode,request_target,status,start_at,end_at)

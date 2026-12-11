@@ -1,10 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
 import { customerSlots } from '../../features/salon/bookeeActions';
 import { branchDate } from '../../features/salon/bookeeModels';
+import { useUnratedVisits } from '../../features/salon/bookeeReviews';
 import { loadCustomerBookings, refreshWorkspace, useCustomerData } from '../../features/salon/bookeeWorkspace';
 import { useInteractiveMode } from '../../store/interactiveStore';
 import { Ionicons } from '@expo/vector-icons';
-import { useNavigation } from '@react-navigation/native';
+import { useIsFocused, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { InteractiveStackParams } from '../../navigation/InteractiveNavigator';
 import { useEffect, useMemo, useState } from 'react';
@@ -58,6 +59,7 @@ import { useStaffHistoryName } from '../../features/salon/useStaffHistoryName';
 import { evaluateTodayCustomerSlots, getLocalTodayIso, SCHEDULE_ACTIVE_STATUSES } from '../../utils/bookingSlots';
 import { formatCurrency } from '../../utils/format';
 import { formatBookingDate, getBookingIsoDate } from '../../utils/reportDates';
+import { CustomerReviewSheet } from './CustomerReviewSheet';
 import {
   fetchCurrentGpsLocation,
   formatDistanceKm,
@@ -155,13 +157,14 @@ function CustomerBarberIdentity({ member }: { member: StaffMember }) {
       {member.specialty ? <AppText variant="caption">{member.specialty}</AppText> : null}
       {member.onShift !== undefined && <StatusDotLabel size="xs" tone={member.onShift ? 'success' : 'muted'}
         label={t(member.onShift ? 'owner.status.onShift' : 'owner.status.off')} />}
-      {member.rating != null && <AppText variant="caption">{`★ ${member.rating.toFixed(1)}`}</AppText>}
+      {member.rating != null && member.rating > 0 && <AppText variant="caption">{`★ ${member.rating.toFixed(1)}`}</AppText>}
     </View>
   </View>;
 }
 
 export function CustomerModeView() {
   const navigation = useNavigation<NativeStackNavigationProp<InteractiveStackParams>>();
+  const isFocused = useIsFocused();
   const now = useMinuteClock();
   const t = useT();
   const { colors, gradients } = useTheme();
@@ -190,6 +193,10 @@ export function CustomerModeView() {
   const bookings = demo ? demoBookings : savedBookings;
   const [refreshing, setRefreshing] = useState(false);
   const currentUser = useInteractiveStore((s) => s.currentUser);
+  const branchOverlayOpen = useInteractiveStore((s) => s.bookingOverlayOpen || s.portfolioOverlayOpen);
+  const unratedVisits = useUnratedVisits(currentUser.id, !demo);
+  const [requestedReviewId, setRequestedReviewId] = useState<string | null>(null);
+  const [deferredReviews, setDeferredReviews] = useState<Set<string>>(() => new Set());
   const { favoriteBranchIds: favoriteBranches, favoriteStaffIds: favoriteStaff } = currentUser;
   const switchRole = useInteractiveStore((s) => s.switchRole);
   const acceptMyStaffInvite = useInteractiveStore((s) => s.acceptMyStaffInvite);
@@ -290,6 +297,15 @@ export function CustomerModeView() {
   const bookingToCancelBarber = bookingToCancel
     ? staff.find((st) => st.id === bookingToCancel.barberId)
     : null;
+  const review = isFocused && !branchOverlayOpen && !locationPickerOpen && !bookingToCancel
+    ? unratedVisits.find((visit) => visit.id === requestedReviewId) ??
+      unratedVisits.find((visit) => !deferredReviews.has(visit.id))
+    : undefined;
+
+  const deferReviews = () => {
+    setDeferredReviews((previous) => new Set([...previous, ...unratedVisits.map(({ id }) => id)]));
+    setRequestedReviewId(null);
+  };
 
   const handleToggleSalonFav = async (branchId: string) => {
     haptics.light();
@@ -710,9 +726,9 @@ export function CustomerModeView() {
                       </View>
                       <View style={[styles.salonCoverInfo, { backgroundColor: colors.overlay }]}>
                         <View style={styles.salonRating}>
-                          <Ionicons name="star" size={13} color={colors.star} />
+                          {br.rating > 0 && <Ionicons name="star" size={13} color={colors.star} />}
                           <AppText variant="label" style={[styles.shrink, { color: colors.onInk }]}>
-                            {br.rating} · {formatDistanceKm(distanceKm)}
+                            {br.rating > 0 ? `${br.rating.toFixed(1)} · ` : ''}{formatDistanceKm(distanceKm)}
                           </AppText>
                         </View>
                         <View style={styles.salonMetaLine}>
@@ -843,6 +859,8 @@ export function CustomerModeView() {
             ) : (
               myBookings.map((b) => {
                 const br = branches.find((x) => x.id === b.branchId);
+                const visitToRate = b.status === 'COMPLETED' ? unratedVisits.find((visit) =>
+                  visit.appointmentId === b.id || (b.queueEntryId && visit.queueEntryId === b.queueEntryId)) : undefined;
                 const bar = staff.find((x) => x.id === b.barberId);
                 const suggestedBar = b.suggestedBarberId
                   ? staff.find((x) => x.id === b.suggestedBarberId)
@@ -1088,6 +1106,8 @@ export function CustomerModeView() {
                       <AppText variant="bodyBold">
                         {formatCurrency(b.amount)}
                       </AppText>
+                      {visitToRate && <Button label={t('ui.review.title')} size="sm" variant="secondary" fullWidth={false}
+                        leftIcon="star-outline" onPress={() => setRequestedReviewId(visitToRate.id)} />}
                       {!canCancel && b.status === 'APPROVED' && isUpcoming(b) && !b.isWalkIn &&
                         <AppText variant="caption" style={styles.flex}>{t('ui.booking.changeCutoff', { minutes: CUSTOMER_BOOKING_CHANGE_MINUTES })}</AppText>}
                       {canCancel && b.status !== 'SUGGESTED' ? (
@@ -1715,6 +1735,9 @@ export function CustomerModeView() {
       {/* FULL-SCREEN OVERLAY: CUSTOMER SALON BOOKING & PORTFOLIO SCREEN */}
       <FullScreenSalonBookingModal now={now} />
 
+      {review && <CustomerReviewSheet key={review.id} visit={review} userId={currentUser.id}
+        onClose={deferReviews} onSaved={() => setRequestedReviewId(null)} />}
+
       {/* CUSTOMER LOCATION MAP PICKER */}
       <LocationMapPicker
         visible={locationPickerOpen}
@@ -2175,15 +2198,12 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
                   •
                 </AppText>
                 <AudienceBadge audience={branch.audience} inverse />
-                <AppText variant="caption" style={{ color: colors.onGlassMuted }}>
-                  •
-                </AppText>
-                <AppText
-                  variant="label"
-                  style={{ color: colors.star, fontSize: 11 }}
-                >
-                  {`★ ${branch.rating}`}
-                </AppText>
+                {branch.rating > 0 && <>
+                  <AppText variant="caption" style={{ color: colors.onGlassMuted }}>•</AppText>
+                  <AppText variant="label" style={{ color: colors.star, fontSize: 11 }}>
+                    {`★ ${branch.rating.toFixed(1)}`}
+                  </AppText>
+                </>}
                 <AppText variant="caption" style={{ color: colors.onGlassMuted }}>
                   •
                 </AppText>
@@ -3064,15 +3084,12 @@ function SalonPortfolioContent({ now }: { now: Date }) {
                   •
                 </AppText>
                 <AudienceBadge audience={branch.audience} inverse />
-                <AppText variant="caption" style={{ color: colors.onGlassMuted }}>
-                  •
-                </AppText>
-                <AppText
-                  variant="label"
-                  style={{ color: colors.star, fontSize: 11 }}
-                >
-                  {`★ ${branch.rating}`}
-                </AppText>
+                {branch.rating > 0 && <>
+                  <AppText variant="caption" style={{ color: colors.onGlassMuted }}>•</AppText>
+                  <AppText variant="label" style={{ color: colors.star, fontSize: 11 }}>
+                    {`★ ${branch.rating.toFixed(1)}`}
+                  </AppText>
+                </>}
               </View>
               <AppText variant="caption" style={{ color: colors.onGlassMuted }}>
                 {branch.area}

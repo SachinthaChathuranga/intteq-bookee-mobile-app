@@ -16,6 +16,18 @@ export class VisitProfileService {
     return historyPage(await this.historyRows(userId,query.limit+1,query.cursor),query.limit);
   }
 
+  async unrated(userId:string) {
+    const { rows } = await this.database.query(`SELECT p.id,p.appointment_id AS "appointmentId",
+      p.queue_entry_id AS "queueEntryId",br.id AS "branchId",br.name AS "branchName",b.name AS "salonName",
+      COALESCE(staff.name,u.name) AS "barberName",p.completed_at AS "completedAt"
+      FROM salon_visit_payments p JOIN branches br ON br.id=p.branch_id JOIN businesses b ON b.id=br.business_id
+      JOIN users u ON u.id=p.barber_id LEFT JOIN salon_staff staff ON staff.id=p.staff_id
+      WHERE p.customer_id=$1 AND p.barber_id<>$1
+        AND NOT EXISTS (SELECT 1 FROM salon_reviews r WHERE r.payment_id=p.id)
+      ORDER BY p.completed_at DESC,p.id LIMIT 50`,[userId]);
+    return rows;
+  }
+
   private async historyRows(userId:string, limit:number, cursor?:string) {
     let before: string | null = null;
     if (cursor) {

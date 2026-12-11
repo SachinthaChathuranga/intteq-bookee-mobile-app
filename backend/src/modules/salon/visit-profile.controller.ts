@@ -38,6 +38,11 @@ export class VisitProfileController {
     return this.visits.pagedHistory(user.userId,query);
   }
 
+  @Get('visits/unrated')
+  unrated(@CurrentUser() user:SignedInUser) {
+    return this.visits.unrated(user.userId);
+  }
+
   @Get('salons/:branchId/barbers/:barberId')
   barber(@Param('branchId',uuid) branchId:string,@Param('barberId',uuid) barberId:string) {
     return this.visits.barber(branchId,barberId);
