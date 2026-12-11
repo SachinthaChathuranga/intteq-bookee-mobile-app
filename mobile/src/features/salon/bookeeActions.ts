@@ -4,7 +4,8 @@ import { ApiError } from '../../api/client';
 import { bookee, useBookeeSession, type BookeeProfile } from '../../api/bookee';
 import type { BookingFlowState, MockAppState, SalonBranch } from '../../store/mockAppStore';
 import { signOutOfBookee } from '../../store/bookeeAuth';
-import { roundMoney } from './payroll';
+import { roundMoney, type BonusTier } from './payroll';
+import { useBonusSettingsStore } from './bonusSettingsStore';
 import { readTimedSlot } from '../../utils/bookingSlots';
 import { normalizeProfileContact, type ProfileContactField } from '../../utils/profileContact';
 import { validateSalonLocations } from './onboarding';
@@ -359,7 +360,11 @@ export const bookeeActions = {
   }),
   setStaffServices: (id: string, serviceIds: string[]) => updateStaff(id, { serviceIds }),
   enableOwnerBarber: (id: string) => success(() => bookee(`${ownerBranch(id)}/owner-barber`, 'POST'), refreshWorkspace),
-  saveOwnerBonusTiers: (tiers: Params<'saveOwnerBonusTiers'>[0]) => success(() => bookee('/owner/bonus-tiers', 'PUT', { tiers })),
+  saveOwnerBonusTiers: (tiers: Params<'saveOwnerBonusTiers'>[0]) => success(async () => {
+    const ownerId = liveState().currentUser.id;
+    const saved = await bookee<BonusTier[]>('/owner/bonus-tiers', 'PUT', { tiers });
+    useBonusSettingsStore.getState().setTiers(ownerId, saved);
+  }),
   reviewSalon: (id: string, action: Params<'reviewSalon'>[1]) => success(() =>
     bookee(`/admin/salons/${findBranch(id)?.businessId}/decision`, 'POST', { action }), refreshWorkspace),
   renameSalon: (id: string, name: string) => success(() =>

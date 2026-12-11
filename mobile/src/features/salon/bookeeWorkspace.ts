@@ -5,6 +5,8 @@ import { useSettingsStore } from '../../store/settingsStore';
 import { DEFAULT_SRI_LANKA_LOCATION } from '../../utils/location';
 import { getLocalTodayIso } from '../../utils/bookingSlots';
 import { shiftIsoDate } from '../../utils/reportDates';
+import { useBonusSettingsStore } from './bonusSettingsStore';
+import type { BonusTier } from './payroll';
 import {
   appRoles, barberModel, bookingModel, branchModel, fromProfile, serviceModel, staffModel, workspaceOrder,
   type BarberRecord, type BookingRecord, type BranchRecord, type ServiceRecord, type StaffRecord,
@@ -181,7 +183,7 @@ export async function refreshWorkspace(enter = false) {
   const profile = await bookee<BookeeProfile>('/auth/me');
   const owner = profile.roles.includes('OWNER');
   const admin = profile.roles.includes('SUPER_ADMIN');
-  const [publicBranches, favourites, memberships, invitations, owned, team, templates, salons] = await Promise.all([
+  const [publicBranches, favourites, memberships, invitations, owned, team, templates, salons, bonusTiers] = await Promise.all([
     bookee<BranchRecord[]>('/customer/salons'),
     bookee<{ branches: { id: string }[]; barbers: { id: string; branchId: string }[] }>('/customer/favourites'),
     bookee<StaffRecord[]>('/salon/staff/me'), bookee<Invitation[]>('/staff-invitations'),
@@ -189,9 +191,11 @@ export async function refreshWorkspace(enter = false) {
     owner ? bookee<StaffRecord[]>('/owner/team') : [],
     owner ? bookee<ServiceRecord[]>('/owner/service-templates') : [],
     admin ? bookee<AdminSalon[]>('/admin/salons') : [],
+    owner ? bookee<BonusTier[]>('/owner/bonus-tiers').catch(() => null) : null,
   ]);
   if (useBookeeSession.getState().revision !== revision) return;
   activeProfile = profile;
+  if (bonusTiers) useBonusSettingsStore.getState().setTiers(profile.id, bonusTiers);
   const currentUser = { ...fromProfile(profile), favoriteBranchIds: favourites.branches.map(({ id }) => id),
     favoriteStaffIds: favourites.barbers.map(({ id, branchId }) =>
       team.find((member) => member.userId === id && member.branchIds.includes(branchId))?.id ?? `${branchId}:${id}`) };
