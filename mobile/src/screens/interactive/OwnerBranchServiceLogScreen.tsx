@@ -1,3 +1,4 @@
+import { reportBookings, useBookeeReports } from '../../features/salon/bookeeMoney';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { FlatList, StyleSheet, View } from 'react-native';
 import { AppText } from '../../components/AppText';
@@ -7,7 +8,8 @@ import { isOwnedBranch } from '../../features/salon/staffScheduling';
 import { useStaffHistoryName } from '../../features/salon/useStaffHistoryName';
 import { useT } from '../../i18n';
 import type { InteractiveStackParams } from '../../navigation/InteractiveNavigator';
-import { useMockAppStore, type SalonBooking } from '../../store/mockAppStore';
+import { type SalonBooking } from '../../store/mockAppStore';
+import { useInteractiveStore } from '../../store/interactiveStore';
 import { useTheme } from '../../theme/ThemeProvider';
 import { Card, spacing } from '../../ui';
 import { formatMinutesToTimeSlot, readTimedSlot } from '../../utils/bookingSlots';
@@ -28,17 +30,18 @@ export function OwnerBranchServiceLogScreen({ route, navigation }: NativeStackSc
   const { branchId, startIso, endIso } = route.params;
   const t = useT();
   const { colors } = useTheme();
-  const branch = useMockAppStore((state) => state.role === 'owner'
+  const branch = useInteractiveStore((state) => state.role === 'owner'
     ? state.branches.find((item) => item.id === branchId && isOwnedBranch(item, state.currentUser.id)) : undefined);
-  const bookings = useMockAppStore((state) => state.bookings);
+  const bookings = useInteractiveStore((state) => state.bookings);
   const staffHistoryName = useStaffHistoryName();
   const title = t('ui.owner.serviceLog');
+  const report = useBookeeReports(startIso, endIso, branchId, Boolean(branch));
   if (!branch) return <WorkspacePage title={title} onBack={navigation.goBack}>{null}</WorkspacePage>;
   const isRange = startIso !== endIso;
   const periodLabel = isRange
     ? t('ui.date.rangeFromTo', { from: formatIsoDateReadable(startIso), to: formatIsoDateReadable(endIso) })
     : formatIsoDateReadable(startIso);
-  const rows = getBranchReportBookings(bookings, { branchId, startIso, endIso })
+  const rows = (report.data ? reportBookings(report.data) : getBranchReportBookings(bookings, { branchId, startIso, endIso }))
     .filter((booking) => booking.status === 'COMPLETED')
     .map((booking) => ({ booking, date: getBookingIsoDate(booking), time: serviceTime(booking) }))
     .sort((a, b) => a.date.localeCompare(b.date) || (a.time ?? 1440) - (b.time ?? 1440));
@@ -63,7 +66,7 @@ export function OwnerBranchServiceLogScreen({ route, navigation }: NativeStackSc
             </View>
           </View>
         )}
-        ListEmptyComponent={<Card><AppText variant="caption">{t('ui.owner.noWorkHistory')}</AppText></Card>}
+        ListEmptyComponent={<Card><AppText variant="caption">{t(report.isError ? 'ui.expenses.saveUnavailable' : report.isLoading ? 'app.loading' : 'ui.owner.noWorkHistory')}</AppText></Card>}
         ItemSeparatorComponent={() => <View style={[styles.divider, { backgroundColor: colors.divider }]} />}
         renderItem={({ item: { booking, date, time } }) => (
           <View style={[styles.row, { backgroundColor: colors.surface }]}>
@@ -72,7 +75,7 @@ export function OwnerBranchServiceLogScreen({ route, navigation }: NativeStackSc
               {isRange && <AppText variant="caption">{formatIsoDateShort(date)}</AppText>}
             </View>
             <View style={styles.staffCell}>
-              <AppText variant="bodyBold">{staffHistoryName(booking.barberId) ?? t('ui.owner.formerStaff')}</AppText>
+              <AppText variant="bodyBold">{staffHistoryName(booking.barberId) ?? booking.historicalBarberName ?? t('ui.owner.formerStaff')}</AppText>
               <AppText variant="caption" numberOfLines={2}>{booking.serviceNames.join(' · ')}</AppText>
               {booking.priceAdjustment && <AppText variant="caption" tone="secondary">{t('ui.booking.priceAdjustmentLog', {
                 amount: formatCurrency(booking.priceAdjustment.originalAmount),

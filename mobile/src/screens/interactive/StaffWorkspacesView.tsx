@@ -1,3 +1,8 @@
+import { useQuery } from '@tanstack/react-query';
+import { bookee } from '../../api/bookee';
+import { useInteractiveMode } from '../../store/interactiveStore';
+import { normalizeProfileContact } from '../../utils/profileContact';
+import { BookeeShiftControls, BookeeShiftHistory } from './BookeeShifts';
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
 import { useIsFocused, useNavigation } from '@react-navigation/native';
@@ -24,21 +29,8 @@ import { ModalToastViewport } from '../../ui/Toast';
 import { AppText } from '../../components/AppText';
 import { SUPPORTED_LANGUAGES, useT, type Language } from '../../i18n';
 import type { TranslationKey } from '../../i18n/en';
-import {
-  detectIdentifierKind,
-  findMatchingRegisteredUser,
-  useMockAppStore,
-  type AudienceType,
-  type CommissionType,
-  type FixedCategoryId,
-  type GalleryItem,
-  type MasterService,
-  type SalonBooking,
-  type SalonBranch,
-  type ServiceCategory,
-  type StaffMember,
-  type StaffMemberRole,
-} from '../../store/mockAppStore';
+import { detectIdentifierKind, findMatchingRegisteredUser, type AudienceType, type CommissionType, type FixedCategoryId, type GalleryItem, type MasterService, type SalonBooking, type SalonBranch, type ServiceCategory, type StaffMember, type StaffMemberRole } from '../../store/mockAppStore';
+import { useInteractiveStore } from '../../store/interactiveStore';
 import { useSettingsStore, type ThemePreference } from '../../store/settingsStore';
 import { useTheme } from '../../theme/ThemeProvider';
 import {
@@ -312,65 +304,65 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
   const { colors, gradients } = useTheme();
   const { showToast } = useToast();
 
-  const role = useMockAppStore((s) => s.role);
-  const isLoading = useMockAppStore((s) => s.isLoading);
-  const triggerSkeleton = useMockAppStore((s) => s.triggerSkeleton);
+  const role = useInteractiveStore((s) => s.role);
+  const isLoading = useInteractiveStore((s) => s.isLoading);
+  const triggerSkeleton = useInteractiveStore((s) => s.triggerSkeleton);
 
-  const homeTab = useMockAppStore((s) => s.ownerTab);
+  const homeTab = useInteractiveStore((s) => s.ownerTab);
   const ownerTab = page === 'services' ? 'catalog' : page === 'branches' ? 'branches' : page ? null : homeTab;
-  const switchOwnerTab = useMockAppStore((s) => s.switchOwnerTab);
+  const switchOwnerTab = useInteractiveStore((s) => s.switchOwnerTab);
   const ownerCatalogSub = page === 'services' ? 'CATALOG' : 'TEAM';
-  const ownerDeskBranchId = useMockAppStore((s) => s.ownerDeskBranchId);
-  const setOwnerDeskBranch = useMockAppStore((s) => s.setOwnerDeskBranch);
+  const ownerDeskBranchId = useInteractiveStore((s) => s.ownerDeskBranchId);
+  const setOwnerDeskBranch = useInteractiveStore((s) => s.setOwnerDeskBranch);
 
-  const workspaceMember = useMockAppStore(getStaffWorkspaceMember);
-  const staffBranch = useMockAppStore(getStaffWorkspaceBranch);
-  const selectManagerBranch = useMockAppStore((state) => state.selectManagerBranch);
+  const workspaceMember = useInteractiveStore(getStaffWorkspaceMember);
+  const staffBranch = useInteractiveStore(getStaffWorkspaceBranch);
+  const selectManagerBranch = useInteractiveStore((state) => state.selectManagerBranch);
 
-  const categories = useMockAppStore((s) => s.categories);
-  const allServices = useMockAppStore((s) => s.masterServices);
-  const staff = useMockAppStore((s) => s.staff);
-  const branches = useMockAppStore((s) => s.branches);
-  const bookings = useMockAppStore((s) => s.bookings);
+  const categories = useInteractiveStore((s) => s.categories);
+  const allServices = useInteractiveStore((s) => s.masterServices);
+  const staff = useInteractiveStore((s) => s.staff);
+  const branches = useInteractiveStore((s) => s.branches);
+  const bookings = useInteractiveStore((s) => s.bookings);
 
-  const openOwnerBranchDetail = useMockAppStore((s) => s.openOwnerBranchDetail);
-  const setBranchOpenStatus = useMockAppStore((s) => s.setBranchOpenStatus);
-  const toggleBranchService = useMockAppStore((s) => s.toggleBranchService);
-  const toggleBranchBarber = useMockAppStore((s) => s.toggleBranchBarber);
-  const createBranch = useMockAppStore((s) => s.createBranch);
-  const addMasterService = useMockAppStore((s) => s.addMasterService);
-  const updateMasterService = useMockAppStore((s) => s.updateMasterService);
-  const removeMasterService = useMockAppStore((s) => s.removeMasterService);
-  const registeredUsers = useMockAppStore((s) => s.registeredUsers);
-  const addStaffMemberByIdentifier = useMockAppStore((s) => s.addStaffMemberByIdentifier);
-  const updateStaffMember = useMockAppStore((s) => s.updateStaffMember);
-  const removeStaffMember = useMockAppStore((s) => s.removeStaffMember);
-  const resendStaffInvite = useMockAppStore((s) => s.resendStaffInvite);
-  const simulateAcceptInvite = useMockAppStore((s) => s.simulateAcceptInvite);
-  const seatBooking = useMockAppStore((s) => s.seatBooking);
-  const seatNextWalkIn = useMockAppStore((s) => s.seatNextWalkIn);
-  const approveBookingRequest = useMockAppStore((s) => s.approveBookingRequest);
-  const suggestBookingTime = useMockAppStore((s) => s.suggestBookingTime);
-  const rejectBookingRequest = useMockAppStore((s) => s.rejectBookingRequest);
-  const toggleBookingNoShowFlag = useMockAppStore(
+  const openOwnerBranchDetail = useInteractiveStore((s) => s.openOwnerBranchDetail);
+  const setBranchOpenStatus = useInteractiveStore((s) => s.setBranchOpenStatus);
+  const toggleBranchService = useInteractiveStore((s) => s.toggleBranchService);
+  const toggleBranchBarber = useInteractiveStore((s) => s.toggleBranchBarber);
+  const createBranch = useInteractiveStore((s) => s.createBranch);
+  const addMasterService = useInteractiveStore((s) => s.addMasterService);
+  const updateMasterService = useInteractiveStore((s) => s.updateMasterService);
+  const removeMasterService = useInteractiveStore((s) => s.removeMasterService);
+  const registeredUsers = useInteractiveStore((s) => s.registeredUsers);
+  const addStaffMemberByIdentifier = useInteractiveStore((s) => s.addStaffMemberByIdentifier);
+  const updateStaffMember = useInteractiveStore((s) => s.updateStaffMember);
+  const removeStaffMember = useInteractiveStore((s) => s.removeStaffMember);
+  const resendStaffInvite = useInteractiveStore((s) => s.resendStaffInvite);
+  const simulateAcceptInvite = useInteractiveStore((s) => s.simulateAcceptInvite);
+  const seatBooking = useInteractiveStore((s) => s.seatBooking);
+  const seatNextWalkIn = useInteractiveStore((s) => s.seatNextWalkIn);
+  const approveBookingRequest = useInteractiveStore((s) => s.approveBookingRequest);
+  const suggestBookingTime = useInteractiveStore((s) => s.suggestBookingTime);
+  const rejectBookingRequest = useInteractiveStore((s) => s.rejectBookingRequest);
+  const toggleBookingNoShowFlag = useInteractiveStore(
     (s) => s.toggleBookingNoShowFlag,
   );
-  const confirmEndOfDayNoShows = useMockAppStore(
+  const confirmEndOfDayNoShows = useInteractiveStore(
     (s) => s.confirmEndOfDayNoShows,
   );
-  const addWalkInBooking = useMockAppStore((s) => s.addWalkInBooking);
-  const updateQueueBooking = useMockAppStore((s) => s.updateQueueBooking);
-  const removeQueueBooking = useMockAppStore((s) => s.removeQueueBooking);
-  const completeBookingWork = useMockAppStore((s) => s.completeBookingWork);
-  const signOutToAuth = useMockAppStore((s) => s.signOutToAuth);
-  const currentUser = useMockAppStore((s) => s.currentUser);
+  const addWalkInBooking = useInteractiveStore((s) => s.addWalkInBooking);
+  const updateQueueBooking = useInteractiveStore((s) => s.updateQueueBooking);
+  const removeQueueBooking = useInteractiveStore((s) => s.removeQueueBooking);
+  const completeBookingWork = useInteractiveStore((s) => s.completeBookingWork);
+  const signOutToAuth = useInteractiveStore((s) => s.signOutToAuth);
+  const currentUser = useInteractiveStore((s) => s.currentUser);
   const serviceOwner = role === 'owner' ? currentUser.id : staffBranch?.ownerId ?? workspaceMember?.ownerId;
   const masterServices = allServices.filter((service) => service.ownerId === serviceOwner && !service.archived);
   const bonusTiers = useOwnerBonusTiers(currentUser.id);
   const teamMembers = staff.filter((member) => !member.ownerId || member.ownerId === currentUser.id);
   const detailMember = role === 'owner' ? teamMembers.find((member) => member.id === detailStaffId) : undefined;
-  const enableOwnerBarber = useMockAppStore((s) => s.enableOwnerBarber);
-  const switchRole = useMockAppStore((s) => s.switchRole);
+  const enableOwnerBarber = useInteractiveStore((s) => s.enableOwnerBarber);
+  const switchRole = useInteractiveStore((s) => s.switchRole);
 
   const language = useSettingsStore((s) => s.language) ?? 'en';
   const setLanguage = useSettingsStore((s) => s.setLanguage);
@@ -390,8 +382,8 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
   const [assignBarbersBranchId, setAssignBarbersBranchId] = useState<string | null>(null);
   const [barberBranchPickerOpen, setBarberBranchPickerOpen] = useState(false);
 
-  const ensureOwnerStaff = useMockAppStore((state) => state.ensureOwnerStaff);
-  const setStaffServices = useMockAppStore((state) => state.setStaffServices);
+  const ensureOwnerStaff = useInteractiveStore((state) => state.ensureOwnerStaff);
+  const setStaffServices = useInteractiveStore((state) => state.setStaffServices);
   const [staffServicesId, setStaffServicesId] = useState<string | null>(null);
   const [draftServices, setDraftServices] = useState<string[]>([]);
   const [expandedChairs, setExpandedChairs] = useState<Record<string, boolean>>({});
@@ -428,8 +420,23 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
   const [stBranchId, setStBranchId] = useState<string | null>(null);
   const [stManagerBranches, setStManagerBranches] = useState<string[]>([]);
 
-  const matchedStaffUser = findMatchingRegisteredUser(registeredUsers, stIdentifier);
-  const stIdKind = detectIdentifierKind(stIdentifier);
+  const demo = useInteractiveMode((state) => state.demo);
+  const normalizedStaffContact = normalizeSlMobile(stIdentifier) || normalizeProfileContact('email', stIdentifier);
+  const [staffLookup, setStaffLookup] = useState('');
+  useEffect(() => {
+    if (demo || !addStaffOpen) return;
+    const timer = setTimeout(() => setStaffLookup(normalizedStaffContact || ''), 450);
+    return () => clearTimeout(timer);
+  }, [demo, addStaffOpen, normalizedStaffContact]);
+  const staffContact = useQuery({
+    queryKey: ['bookee-staff-lookup', currentUser.id, staffLookup], enabled: !demo && addStaffOpen && Boolean(staffLookup),
+    queryFn: () => bookee<{ name: string | null }>('/owner/team/contact-lookup', 'POST', { identifier: staffLookup }),
+    retry: false,
+  });
+  const matchedStaffUser = demo ? findMatchingRegisteredUser(registeredUsers, stIdentifier)
+    : staffLookup === normalizedStaffContact && staffContact.data?.name ? { name: staffContact.data.name } : undefined;
+  const detectedKind = detectIdentifierKind(stIdentifier);
+  const stIdKind = !demo && detectedKind === 'USERNAME' ? undefined : detectedKind;
 
   // Create Branch Sheet state (with exact map location!)
   const [newBranchOpen, setNewBranchOpen] = useState(false);
@@ -844,12 +851,12 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                     <View style={styles.approvalBtnRow}>
                       <Pressable
                         disabled={impact.state === 'CONFLICT'}
-                        onPress={() => {
+                        onPress={async () => {
                           if (!chosenBarberId) return;
-                          const res = approveBookingRequest(
+                          const res = (await approveBookingRequest(
                             req.id,
                             chosenBarberId,
-                          );
+                          ));
                           if (!res.ok) {
                             showToast({ title: t('ui.payroll.requestUnavailable'), tone: 'warning' });
                             return;
@@ -912,8 +919,8 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                       </Pressable>
 
                       {canDeclineRequest(req, role, workspaceMember) && <Pressable
-                        onPress={() => {
-                          if (!rejectBookingRequest(req.id)) {
+                        onPress={async () => {
+                          if (!(await rejectBookingRequest(req.id))) {
                             showToast({ title: t('ui.audit.bookingChanged'), tone: 'warning' });
                             return;
                           }
@@ -964,8 +971,8 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
         itemName: booking.customerName,
         itemDetails: `${booking.timeSlot} • ${booking.serviceNames.join(' + ')} • ${formatCurrency(booking.amount)}`,
         warningText: t('ui.delete.warningBooking'),
-        onConfirm: () => {
-          if (!removeQueueBooking(booking.id)) {
+        onConfirm: async () => {
+          if (!(await removeQueueBooking(booking.id))) {
             showToast({ title: t('ui.audit.bookingChanged'), tone: 'warning' });
             return;
           }
@@ -1042,9 +1049,9 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
               {t('ui.noshow.eodBannerSub')}
             </AppText>
             <Pressable
-              onPress={() => {
+              onPress={async () => {
                 haptics.medium();
-                const count = confirmEndOfDayNoShows(branchId);
+                const count = (await confirmEndOfDayNoShows(branchId));
                 showToast({
                   title: t('ui.noshow.eodConfirmedToast', { count }),
                   tone: 'warning',
@@ -1243,8 +1250,8 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                   size="sm"
                   leftIcon="play-outline"
                   label={t('ui.desk.startNext')}
-                  onPress={() => {
-                    const name = seatNextWalkIn(barber.id);
+                  onPress={async () => {
+                    const name = (await seatNextWalkIn(barber.id));
                     if (name) showToast({ title: t('ui.toast.startedServiceFor', { name }), tone: 'success' });
                   }}
                 />
@@ -1358,9 +1365,9 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                         <View style={styles.rowGapSm}>
                           {!inChair && (
                             <Pressable
-                              onPress={() => {
+                              onPress={async () => {
                                 haptics.medium();
-                                const name = seatBooking(u.id);
+                                const name = (await seatBooking(u.id));
                                 if (name) showToast({
                                   title: t('ui.toast.startedServiceFor', {
                                     name,
@@ -1388,9 +1395,9 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                           )}
 
                           <Pressable
-                            onPress={() => {
+                            onPress={async () => {
                               haptics.selection();
-                              const res = toggleBookingNoShowFlag(u.id);
+                              const res = (await toggleBookingNoShowFlag(u.id));
                               showToast({
                                 title: res.flagged
                                   ? t('ui.noshow.markedToast', {
@@ -1497,7 +1504,13 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
   );
   const wiPhone = normalizeSlMobile(wiCustPhone);
   const wiAccount = findWalkInCustomer(registeredUsers, wiPhone);
-  const wiRegisteredName = wiAccount?.isRegistered ? wiAccount.name : '';
+  const wiCustomer = useQuery({
+    queryKey: ['bookee-walk-in-lookup', currentUser.id, wiBranch?.id, wiPhone],
+    enabled: !demo && walkInOpen && Boolean(wiBranch && wiPhone),
+    queryFn: () => bookee<{ name: string | null }>(`/salon/branches/${wiBranch?.id}/walk-ins/customer?phone=${encodeURIComponent(wiPhone || '')}`),
+    retry: false,
+  });
+  const wiRegisteredName = demo ? wiAccount?.isRegistered ? wiAccount.name : '' : wiCustomer.data?.name ?? '';
 
   const managerBranches = getManagedBranchIds(workspaceMember);
   // Edit booking live availability & slot conflict evaluation
@@ -1638,6 +1651,9 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
     const hasCurrentBookings = hasCurrentStaffBookings(member.id, bookings, todayIso);
     return <View style={styles.sectionStack}>
       {renderStaffCard(member, true)}
+      {canTakeBookings(member) && member.userId && (member.assignedBranchId || managed[0]?.id) &&
+        <BookeeShiftHistory member={member} branchId={member.assignedBranchId ?? managed[0]!.id}
+          branchName={managed.find((item) => item.id === member.assignedBranchId)?.name ?? managed[0]?.name} />}
       <Card style={styles.subStack}>
         <AppText variant="heading3">{t('ui.team.details')}</AppText>
         {!!member.specialty && <AppText variant="body">{member.specialty}</AppText>}
@@ -1661,11 +1677,11 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
         <Button label={t('ui.sheet.editStaffTitle')} variant="secondary" leftIcon="create-outline"
           onPress={() => openEditStaffSheet(member.id)} />
         {member.inviteStatus === 'PENDING' && <Button label={t('ui.audit.resendInvite')} variant="secondary"
-          onPress={() => {
-            const sent = resendStaffInvite(member.id);
+          onPress={async () => {
+            const sent = (await resendStaffInvite(member.id));
             showToast({ title: t(sent ? 'ui.audit.inviteRenewed' : 'ui.audit.changeUnavailable'), tone: sent ? 'success' : 'warning' });
           }} />}
-        {member.inviteStatus === 'PENDING' && <Button label={t('ui.owner.simulateAccept')} variant="subtle" onPress={() => {
+        {demo && member.inviteStatus === 'PENDING' && <Button label={t('ui.owner.simulateAccept')} variant="subtle" onPress={() => {
           const accepted = simulateAcceptInvite(member.id);
           showToast({
             title: accepted ? t('ui.toast.acceptedInvite', { name: member.name }) : t('ui.payroll.moveBlocked'),
@@ -1678,8 +1694,8 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
             itemName: member.name,
             itemDetails: member.specialty,
             warningText: t('ui.delete.warningStaff'),
-            onConfirm: () => {
-              const result = removeStaffMember(member.id);
+            onConfirm: async () => {
+              const result = (await removeStaffMember(member.id));
               if (result !== 'removed') {
                 showToast({
                   title: t(result === 'activeBookings' ? 'ui.team.removeBlockedByBookings' : 'ui.team.removeUnavailable'),
@@ -1943,10 +1959,10 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
 
                         <View>
                           <Pressable accessibilityRole="button"
-                            onPress={() => {
+                            onPress={async () => {
                               haptics.light();
                               const isOpen = !branchOpenNow(br, now);
-                              const result = setBranchOpenStatus(br.id, isOpen);
+                              const result = (await setBranchOpenStatus(br.id, isOpen));
                               if (!result.ok) {
                                 showToast({ title: t('ui.owner.closeBlocked', { count: result.pendingCount }), tone: 'warning' });
                                 return;
@@ -2202,8 +2218,8 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                                       warningText: t(
                                         'ui.delete.warningService',
                                       ),
-                                      onConfirm: () => {
-                                        if (!removeMasterService(s.id)) {
+                                      onConfirm: async () => {
+                                        if (!(await removeMasterService(s.id))) {
                                           showToast({ title: t('ui.audit.serviceInUse'), tone: 'warning' });
                                           return;
                                         }
@@ -2598,6 +2614,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
             <ChairDeskSkeleton />
           ) : staffBranch ? (
             <View style={styles.sectionStack}>
+              {role === 'barber' && workspaceMember && <BookeeShiftControls member={workspaceMember} branchId={staffBranch.id} />}
               {role === 'manager' && <>
                 {managerBranches.length > 1 && <Button variant="secondary" label={staffBranch.name}
                   leftIcon="storefront-outline" rightIcon="chevron-down"
@@ -2706,8 +2723,8 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
       />
 
       <BottomSheet visible={Boolean(staffServicesId)} title={t('ui.payroll.staffServices')} onClose={() => setStaffServicesId(null)}
-        footer={<Button label={t('common.save')} onPress={() => {
-          if (staffServicesId && !setStaffServices(staffServicesId, draftServices)) {
+        footer={<Button label={t('common.save')} onPress={async () => {
+          if (staffServicesId && !(await setStaffServices(staffServicesId, draftServices))) {
             showToast({ title: t('ui.payroll.activeServices'), tone: 'warning' });
             return;
           }
@@ -2716,8 +2733,8 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
         <StaffServicesField services={masterServices} selected={draftServices} onChange={setDraftServices} />
       </BottomSheet>
       <BottomSheet visible={barberBranchPickerOpen} onClose={() => setBarberBranchPickerOpen(false)} title={t('ui.owner.selectBarberBranch')}>
-        {branches.map((branch) => <Pressable key={branch.id} onPress={() => {
-          if (enableOwnerBarber(branch.id)) {
+        {branches.map((branch) => <Pressable key={branch.id} onPress={async () => {
+          if ((await enableOwnerBarber(branch.id))) {
             setBarberBranchPickerOpen(false);
           } else {
             showToast({ title: t('ui.payroll.moveBlocked'), tone: 'warning' });
@@ -2884,9 +2901,9 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
               return (
                 <Pressable
                   key={s.id}
-                  onPress={() => {
+                  onPress={async () => {
                     haptics.selection();
-                    if (!toggleBranchService(assignServicesBranch.id, s.id)) showToast({ title: t('ui.audit.serviceInUse'), tone: 'warning' });
+                    if (!(await toggleBranchService(assignServicesBranch.id, s.id))) showToast({ title: t('ui.audit.serviceInUse'), tone: 'warning' });
                   }}
                   style={[
                     styles.sheetOptionCard,
@@ -2982,9 +2999,9 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                 return (
                   <Pressable
                     key={b.id}
-                    onPress={() => {
+                    onPress={async () => {
                       haptics.selection();
-                      if (!toggleBranchBarber(assignBarbersBranch.id, b.id)) {
+                      if (!(await toggleBranchBarber(assignBarbersBranch.id, b.id))) {
                         showToast({ title: t('ui.payroll.moveBlocked'), tone: 'warning' });
                       }
                     }}
@@ -3067,13 +3084,13 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
         title={t('ui.sheet.addTeamMember')}
         footer={
           <Pressable
-            onPress={() => {
+            onPress={async () => {
               haptics.medium();
               if (!isValidPay(stCommissionType, stCommissionValue)) {
                 showToast({ title: t('ui.payroll.payInvalid'), tone: 'warning' });
                 return;
               }
-              const res = addStaffMemberByIdentifier({
+              const res = (await addStaffMemberByIdentifier({
                 identifier: stIdentifier,
                 customName: stName,
                 role: stRole,
@@ -3085,7 +3102,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                 assignedBranchId: stBranchId,
                 commissionType: stCommissionType,
                 commissionValue: Number(stCommissionValue) || 0,
-              });
+              }));
               if (!res.ok) {
                 if (res.errorKey) {
                   showToast({
@@ -3217,7 +3234,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                   variant="caption"
                   style={{ color: colors.info, flex: 1, fontSize: 11 }}
                 >
-                  {t('ui.staff.unregisteredNewInfo', { kind: stIdKind })}
+                  {t('ui.staff.unregisteredNewInfo', { kind: stIdKind ?? '' })}
                 </AppText>
               </View>
             )
@@ -3383,10 +3400,10 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
         subtitle={t('ui.approval.suggestSheetSub')}
         footer={
           <Pressable
-            onPress={() => {
+            onPress={async () => {
               if (!suggestSheetBookingId || !suggestSlot) return;
               haptics.success();
-              if (!suggestBookingTime(suggestSheetBookingId, suggestSlot, suggestBarberId || undefined, suggestNote)) {
+              if (!(await suggestBookingTime(suggestSheetBookingId, suggestSlot, suggestBarberId || undefined, suggestNote))) {
                 showToast({ title: t('ui.payroll.requestUnavailable'), tone: 'warning' });
                 return;
               }
@@ -3539,7 +3556,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
         }
         footer={
           <Pressable
-            onPress={() => {
+            onPress={async () => {
               const name = newSrvName.trim();
               const price = parseCashAmount(newSrvPrice);
               const duration = newSrvDur.trim() ? Number(newSrvDur) : 30;
@@ -3552,7 +3569,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
               }
               haptics.medium();
               const service = { name, categoryId: newSrvCatId, price, duration };
-              const saved = editingSrvId ? updateMasterService(editingSrvId, service) : addMasterService(service);
+              const saved = editingSrvId ? (await updateMasterService(editingSrvId, service)) : (await addMasterService(service));
               if (!saved) {
                 showToast({ title: t('ui.audit.changeUnavailable'), tone: 'warning' });
                 return;
@@ -3684,7 +3701,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
         subtitle={t('ui.sheet.editStaffSub')}
         footer={
           <Pressable
-            onPress={() => {
+            onPress={async () => {
               if (!editingStaffId) return;
               if (!isValidPay(editStCommissionType, editStCommissionValue)) {
                 showToast({ title: t('ui.payroll.payInvalid'), tone: 'warning' });
@@ -3692,7 +3709,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
               }
               const name = editStName.trim() || 'Team Member';
               haptics.medium();
-              const updated = updateStaffMember(editingStaffId, {
+              const updated = (await updateStaffMember(editingStaffId, {
                 name,
                 role: editStRole,
                 specialty: editStSpecialty,
@@ -3702,7 +3719,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                 commissionValue: Number(editStCommissionValue),
                 bonusEnabled: editStBonusEnabled,
                 assignedServiceIds: editStServices,
-              });
+              }));
               if (!updated) {
                 showToast({ title: t('ui.payroll.moveBlocked'), tone: 'warning' });
                 return;
@@ -3870,7 +3887,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
         subtitle={t('ui.sheet.editBookingSub')}
         footer={
           <Pressable
-            onPress={() => {
+            onPress={async () => {
               if (!editingBookingId || !editingBooking) return;
               if (editBkServiceIds.length === 0) {
                 showToast({
@@ -3893,12 +3910,12 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
               const targetBarberId =
                 role === 'barber' ? editingBooking.barberId : editBkBarberId;
               haptics.medium();
-              const saved = updateQueueBooking(editingBookingId, {
+              const saved = (await updateQueueBooking(editingBookingId, {
                 customerName: name,
                 barberId: targetBarberId,
                 serviceIds: editBkServiceIds,
                 timeSlot: editBkTimeSlot,
-              });
+              }));
               if (!saved) {
                 showToast({ title: t('ui.payroll.requestUnavailable'), tone: 'warning' });
                 return;
@@ -4365,7 +4382,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
         title={t('ui.sheet.createNewBranch')}
         footer={
           <Pressable
-            onPress={() => {
+            onPress={async () => {
               const name = nbName.trim();
               if (!name) {
                 showToast({
@@ -4375,7 +4392,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                 return;
               }
               haptics.medium();
-              if (!createBranch({
+              if (!(await createBranch({
                 salonBranchId: salons.length > 1 ? nbSalonId : salons[0]?.id,
                 name,
                 area: nbArea.trim() || nbLocation?.label || 'Colombo',
@@ -4383,7 +4400,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                 lng: nbLocation?.lng,
                 description: nbDesc.trim(),
                 audience: nbAud,
-              })) {
+              }))) {
                 showToast({ title: t(salons.length > 1 && !nbSalonId ? 'ui.audit.chooseSalon' : 'ui.audit.changeUnavailable'), tone: 'warning' });
                 return;
               }
@@ -4565,7 +4582,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
           : t('ui.sheet.walkInReg')}
         footer={
           <Pressable
-            onPress={() => {
+            onPress={async () => {
               if (wiServiceIds.length === 0) {
                 showToast({
                   title: t('ui.multiSrv.minOneWarning'),
@@ -4587,13 +4604,13 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                 return;
               }
               haptics.medium();
-              const addedName = addWalkInBooking({
+              const addedName = (await addWalkInBooking({
                 branchId: wiBranchId,
                 barberId: wiBarberId,
                 serviceIds: wiServiceIds,
                 customerName: customerName || t('ui.walkin.guest'),
                 customerPhone: wiPhone,
-              });
+              }));
               if (!addedName) {
                 showToast({ title: t('ui.payroll.requestUnavailable'), tone: 'warning' });
                 return;
@@ -4705,7 +4722,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
         footer={
           <Pressable
             accessibilityRole="button"
-            onPress={() => {
+            onPress={async () => {
               if (!completingBooking) return;
               const amount = parseCashAmount(cwAmount);
               if (completionZeroRestricted) {
@@ -4716,9 +4733,9 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                 showToast({ title: t('ui.booking.priceAdjustmentRequired'), tone: 'warning' });
                 return;
               }
-              if (amount === null || !completeBookingWork({
+              if (amount === null || !(await completeBookingWork({
                 bookingId: completingBooking.id, amount, adjustmentReason: cwAdjustmentReason,
-              })) {
+              }))) {
                 showToast({ title: t('ui.audit.changeUnavailable'), tone: 'warning' });
                 return;
               }
@@ -4987,18 +5004,18 @@ function FullScreenOwnerBranchDetailModal({
   const insets = useSafeAreaInsets();
   const { showToast } = useToast();
 
-  const branchId = useMockAppStore((s) => s.ownerBranchDetailId);
-  const branches = useMockAppStore((s) => s.branches);
-  const staff = useMockAppStore((s) => s.staff);
-  const masterServices = useMockAppStore((s) => s.masterServices);
-  const closeOwnerBranchDetail = useMockAppStore(
+  const branchId = useInteractiveStore((s) => s.ownerBranchDetailId);
+  const branches = useInteractiveStore((s) => s.branches);
+  const staff = useInteractiveStore((s) => s.staff);
+  const masterServices = useInteractiveStore((s) => s.masterServices);
+  const closeOwnerBranchDetail = useInteractiveStore(
     (s) => s.closeOwnerBranchDetail,
   );
-  const setBranchAudience = useMockAppStore((s) => s.setBranchAudience);
-  const setBranchOpenStatus = useMockAppStore((s) => s.setBranchOpenStatus);
-  const toggleBranchService = useMockAppStore((s) => s.toggleBranchService);
-  const updateBranchDetails = useMockAppStore((s) => s.updateBranchDetails);
-  const removeBranch = useMockAppStore((s) => s.removeBranch);
+  const setBranchAudience = useInteractiveStore((s) => s.setBranchAudience);
+  const setBranchOpenStatus = useInteractiveStore((s) => s.setBranchOpenStatus);
+  const toggleBranchService = useInteractiveStore((s) => s.toggleBranchService);
+  const updateBranchDetails = useInteractiveStore((s) => s.updateBranchDetails);
+  const removeBranch = useInteractiveStore((s) => s.removeBranch);
 
   const [editSection, setEditSection] = useState<BranchEditSection | null>(null);
   const [editMapOpen, setEditMapOpen] = useState(false);
@@ -5064,7 +5081,7 @@ function FullScreenOwnerBranchDetailModal({
     (editSection === 'hours' && !isValidBranchHours(editHours)) ||
     (editSection === 'gallery' && editGallery.some((item) => !item.title.trim()));
 
-  const saveSection = () => {
+  const saveSection = async () => {
     if (!editSection || saveDisabled) return;
     const patches = {
       name: { name: editName.trim() },
@@ -5075,7 +5092,7 @@ function FullScreenOwnerBranchDetailModal({
       cover: { coverUri: editCoverUri },
       gallery: { gallery: editGallery.map((item) => ({ ...item, title: item.title.trim() })) },
     };
-    if (updateBranchDetails(branch.id, patches[editSection])) {
+    if ((await updateBranchDetails(branch.id, patches[editSection]))) {
       setEditSection(null);
       showToast({ title: t('ui.branchEdit.sectionSaved'), tone: 'success' });
     }
@@ -5257,7 +5274,7 @@ function FullScreenOwnerBranchDetailModal({
                     <Pressable
                       key={aud}
                       onPress={() => {
-                        setBranchAudience(branch.id, aud);
+                        void setBranchAudience(branch.id, aud);
                         showToast({
                           title: t('ui.toast.branchTypeUpdated', {
                             type: label,
@@ -5290,9 +5307,9 @@ function FullScreenOwnerBranchDetailModal({
               </View>
 
               <Pressable
-                onPress={() => {
+                onPress={async () => {
                   const isOpen = !branchOpenNow(branch);
-                  const result = setBranchOpenStatus(branch.id, isOpen);
+                  const result = (await setBranchOpenStatus(branch.id, isOpen));
                   if (!result.ok) {
                     showToast({ title: t('ui.owner.closeBlocked', { count: result.pendingCount }), tone: 'warning' });
                     return;
@@ -5452,8 +5469,8 @@ function FullScreenOwnerBranchDetailModal({
                         itemName: s.name,
                         itemDetails: `${t('ui.booking.mins', { mins: s.duration })} • ${formatCurrency(s.price)}`,
                         warningText: t('ui.delete.warningBranchService'),
-                        onConfirm: () => {
-                          if (!toggleBranchService(branch.id, s.id)) showToast({ title: t('ui.audit.serviceInUse'), tone: 'warning' });
+                        onConfirm: async () => {
+                          if (!(await toggleBranchService(branch.id, s.id))) showToast({ title: t('ui.audit.serviceInUse'), tone: 'warning' });
                         },
                       });
                     }}
@@ -5482,8 +5499,8 @@ function FullScreenOwnerBranchDetailModal({
               itemName: branch.name,
               itemDetails: `${branch.area} • ${formatBranchHours(branch, t)}`,
               warningText: t('ui.delete.warningBranch'),
-              onConfirm: () => {
-                const result = removeBranch(branch.id);
+              onConfirm: async () => {
+                const result = (await removeBranch(branch.id));
                 showToast({
                   title: t(result === 'archived' ? 'ui.audit.branchArchived' : result === 'activeBookings' ? 'ui.audit.branchInUse' : 'ui.audit.changeUnavailable'),
                   tone: result === 'archived' ? 'success' : 'warning',

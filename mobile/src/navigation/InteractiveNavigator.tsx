@@ -11,7 +11,7 @@ import { OwnerExpensesScreen } from '../screens/interactive/OwnerExpensesModal';
 import { OwnerBarberHistoryScreen, PastStaffPayScreen, StaffEarningsScreen } from '../screens/interactive/OwnerBarberDetailModal';
 import { StaffBranchAssignmentScreen } from '../screens/interactive/StaffBranchAssignmentScreen';
 import { StaffWorkspacesView } from '../screens/interactive/StaffWorkspacesView';
-import { useMockAppStore } from '../store/mockAppStore';
+import { useInteractiveStore } from '../store/interactiveStore';
 import { useTheme } from '../theme/ThemeProvider';
 
 export type InteractiveStackParams = {
@@ -38,8 +38,8 @@ const Stack = createNativeStackNavigator<InteractiveStackParams>();
 
 export function InteractiveNavigator() {
   const { colors } = useTheme();
-  const role = useMockAppStore((s) => s.role);
-  const signedIn = useMockAppStore((s) => s.authStage === 'signedIn');
+  const role = useInteractiveStore((s) => s.role);
+  const signedIn = useInteractiveStore((s) => s.authStage === 'signedIn');
   return (
     <Stack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
       <Stack.Screen name="Home" component={InteractiveAppShell} />

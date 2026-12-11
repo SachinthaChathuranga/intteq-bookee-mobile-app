@@ -1,3 +1,5 @@
+import { expenseModel, useBookeeSummary } from '../../features/salon/bookeeMoney';
+import { useInteractiveMode } from '../../store/interactiveStore';
 import { Ionicons } from '@expo/vector-icons';
 import { useIsFocused } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -11,7 +13,7 @@ import { canAccessCashier, getStaffWorkspaceMember } from '../../features/salon/
 import { useStaffHistoryName } from '../../features/salon/useStaffHistoryName';
 import { useT } from '../../i18n';
 import type { InteractiveStackParams } from '../../navigation/InteractiveNavigator';
-import { useMockAppStore } from '../../store/mockAppStore';
+import { useInteractiveStore } from '../../store/interactiveStore';
 import { useTheme } from '../../theme/ThemeProvider';
 import { BottomSheet, Button, Card, ConfirmationDialog, Input, SegmentedControl, StatusDotLabel, haptics, spacing, useToast } from '../../ui';
 import { ShimmerOverlay } from '../../ui/motion';
@@ -35,42 +37,58 @@ export function OwnerBranchSummaryScreen({ route, navigation }: NativeStackScree
   const { colors, gradients } = useTheme();
   const { showToast } = useToast();
   const isFocused = useIsFocused();
-  const role = useMockAppStore((state) => state.role);
+  const role = useInteractiveStore((state) => state.role);
   const manager = role === 'manager';
   const today = getLocalTodayIso();
   const yesterday = shiftIsoDate(today, -1);
-  const branch = useMockAppStore((state) => state.branches.find((item) => item.id === branchId &&
+  const branch = useInteractiveStore((state) => state.branches.find((item) => item.id === branchId &&
     canAccessCashier(state.role, getStaffWorkspaceMember(state), item, state.currentUser.id)));
-  const bookings = useMockAppStore((state) => state.bookings);
-  const expenses = useMockAppStore((state) => state.dailyExpenses);
-  const payouts = useMockAppStore((state) => state.barberPayouts);
+  const bookings = useInteractiveStore((state) => state.bookings);
+  const expenses = useInteractiveStore((state) => state.dailyExpenses);
+  const payouts = useInteractiveStore((state) => state.barberPayouts);
   const staffHistoryName = useStaffHistoryName();
-  const openings = useMockAppStore((state) => state.openingPettyCash);
-  const closingAdjustments = useMockAppStore((state) => state.closingPettyCashAdjustments);
-  const updatePettyCash = useMockAppStore((state) => state.updatePettyCash);
-  const verifyCashier = useMockAppStore((state) => state.verifyCashier);
-  const reopenCashier = useMockAppStore((state) => state.reopenCashier);
-  const cancelExpiredBookings = useMockAppStore((state) => state.cancelExpiredBookings);
-  const verification = useMockAppStore((state) => state.cashierVerifications[`${branchId}:${endIso}`]);
+  const openings = useInteractiveStore((state) => state.openingPettyCash);
+  const closingAdjustments = useInteractiveStore((state) => state.closingPettyCashAdjustments);
+  const updatePettyCash = useInteractiveStore((state) => state.updatePettyCash);
+  const verifyCashier = useInteractiveStore((state) => state.verifyCashier);
+  const reopenCashier = useInteractiveStore((state) => state.reopenCashier);
+  const cancelExpiredBookings = useInteractiveStore((state) => state.cancelExpiredBookings);
+  const demo = useInteractiveMode((state) => state.demo);
+  const validRange = isIsoDate(startIso) && isIsoDate(endIso) && startIso <= endIso && endIso <= today;
+  const summary = useBookeeSummary(branchId, startIso, endIso, Boolean(branch) && validRange);
+  const data = summary.data;
+  const demoVerification = useInteractiveStore((state) => state.cashierVerifications[`${branchId}:${endIso}`]);
   const [cashEdit, setCashEdit] = useState<CashEdit | null>(null);
   const [confirmReopen, setConfirmReopen] = useState(false);
   const [confirmExpired, setConfirmExpired] = useState(false);
 
-  const report = useMemo(() => {
+  const demoReport = useMemo(() => {
     if (!branch || !isIsoDate(startIso) || !isIsoDate(endIso) || startIso > endIso) return null;
-    return summarizeBranchPeriod({ branchId, startIso, endIso, bookings, expenses, payouts, openings, closingAdjustments, verifiedCarry: verification?.nextDayCash });
-  }, [branch, branchId, startIso, endIso, bookings, expenses, payouts, openings, closingAdjustments, verification]);
+    return summarizeBranchPeriod({ branchId, startIso, endIso, bookings, expenses, payouts, openings, closingAdjustments, verifiedCarry: demoVerification?.nextDayCash });
+  }, [branch, branchId, startIso, endIso, bookings, expenses, payouts, openings, closingAdjustments, demoVerification]);
+  const verification = demo ? demoVerification : data?.close;
+  const report = demo ? demoReport : data && {
+    income: data.incomeLkr, cashIncome: data.cashIncomeLkr, completedCount: data.completedCount,
+    expenseTotal: data.expenseTotalLkr, periodExpenses: data.periodExpenses.map((row) => expenseModel(row, branchId)),
+    paymentsByStaff: data.paymentsByStaff.map((row) => ({ ...row, key: row.staffId + ':' + row.paidById, amount: row.amountLkr })),
+    paidTotal: data.paidTotalLkr, openingCash: data.openingLkr, cashierCash: data.cashInDrawerLkr,
+    expectedCashierCash: data.expectedLkr, cashAdjustment: data.cashAdjustmentLkr,
+    nextDay: data.nextDay, nextDayCash: data.nextDayCashLkr, ownerTakeHome: data.ownerTakeHomeLkr,
+  };
 
   const title = t(manager ? 'ui.manager.cashier' : 'ui.owner.branchSummary');
   const managerDateAllowed = startIso === endIso && (endIso === today || endIso === yesterday);
-  if (!branch || !report || (manager && !managerDateAllowed)) return <WorkspacePage title={title} onBack={navigation.goBack}>{null}</WorkspacePage>;
+  if (!branch || !report || (manager && !managerDateAllowed)) return <WorkspacePage title={title} onBack={navigation.goBack}>
+    {summary.isError ? <Button label={t('ui.expenses.saveUnavailable')} onPress={() => { void summary.refetch(); }} />
+      : summary.isLoading ? <AppText>{t('app.loading')}</AppText> : null}
+  </WorkspacePage>;
 
   const startLabel = formatIsoDateReadable(startIso);
   const periodLabel = startIso === endIso ? startLabel : t('ui.date.rangeFromTo', { from: startLabel, to: formatIsoDateReadable(endIso) });
   const nextDayLabel = formatIsoDateReadable(report.nextDay);
   const endLabel = formatIsoDateReadable(endIso);
-  const canVerify = !verification && (manager ? endIso === today : endIso <= today);
-  const activeBookings = bookings.some((booking) => booking.branchId === branchId && getBookingIsoDate(booking) === endIso &&
+  const canVerify = data?.canVerify ?? (!verification && (manager ? endIso === today : endIso <= today));
+  const activeBookings = data?.hasPendingVisits ?? bookings.some((booking) => booking.branchId === branchId && getBookingIsoDate(booking) === endIso &&
     SCHEDULE_ACTIVE_STATUSES.has(booking.status));
   const canEditOpening = !manager && canVerify && startIso === endIso;
   const takeHomeAmount = formatCurrency(report.ownerTakeHome);
@@ -88,17 +106,17 @@ export function OwnerBranchSummaryScreen({ route, navigation }: NativeStackScree
     setCashEdit({
       kind: 'verify',
       counted: String(Math.max(0, report.cashierCash)),
-      carry: existingCarry === undefined ? undefined : String(report.nextDayCash),
+      carry: !data && existingCarry === undefined ? undefined : String(report.nextDayCash),
     });
   };
   const countedCash = cashEdit?.kind === 'verify' ? readNonNegativeCash(cashEdit.counted) : null;
   const carry = cashEdit?.kind === 'verify' && cashEdit.carry !== undefined ? readNonNegativeCash(cashEdit.carry) : countedCash;
   const carryTooHigh = countedCash !== null && carry !== null && carry > countedCash;
   const opening = cashEdit?.kind === 'opening' ? readNonNegativeCash(cashEdit.amount) : null;
-  const saveCash = () => {
+  const saveCash = async () => {
     const saved = cashEdit?.kind === 'opening'
-      ? opening !== null && updatePettyCash(branchId, startIso, { opening })
-      : countedCash !== null && carry !== null && !carryTooHigh && verifyCashier(branchId, endIso, { countedCash, nextDayCash: carry });
+      ? opening !== null && (await updatePettyCash(branchId, startIso, { opening }))
+      : countedCash !== null && carry !== null && !carryTooHigh && (await verifyCashier(branchId, endIso, { countedCash, nextDayCash: carry }));
     if (saved) {
       setCashEdit(null);
       haptics.success();
@@ -232,16 +250,16 @@ export function OwnerBranchSummaryScreen({ route, navigation }: NativeStackScree
       </BottomSheet>
       <ConfirmationDialog visible={confirmReopen && isFocused} title={t('ui.audit.reopenDrawer')} description={t('ui.audit.reopenDrawerHint')}
         cancelLabel={t('common.cancel')} confirmLabel={t('ui.audit.reopenDrawer')} onCancel={() => setConfirmReopen(false)}
-        onConfirm={() => {
+        onConfirm={async () => {
           setConfirmReopen(false);
-          const saved = reopenCashier(branchId, endIso);
+          const saved = (await reopenCashier(branchId, endIso));
           showToast({ title: t(saved ? 'ui.audit.drawerReopened' : 'ui.audit.changeUnavailable'), tone: saved ? 'success' : 'warning' });
         }} />
       <ConfirmationDialog visible={confirmExpired && isFocused} title={t('ui.audit.cancelExpired')} description={t('ui.audit.cancelExpiredHint')}
         cancelLabel={t('common.cancel')} confirmLabel={t('ui.audit.cancelExpired')} onCancel={() => setConfirmExpired(false)}
-        onConfirm={() => {
+        onConfirm={async () => {
           setConfirmExpired(false);
-          const count = cancelExpiredBookings(branchId, endIso);
+          const count = (await cancelExpiredBookings(branchId, endIso));
           showToast({ title: t(count ? 'ui.audit.expiredCancelled' : 'ui.audit.changeUnavailable'), tone: count ? 'success' : 'warning' });
         }} />
     </WorkspacePage>

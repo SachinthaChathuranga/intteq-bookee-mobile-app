@@ -1,3 +1,7 @@
+import { useMutation } from '@tanstack/react-query';
+import { recordBookeeAttendance } from '../../features/salon/bookeeActions';
+import { payrollModel, useBookeePayroll } from '../../features/salon/bookeeMoney';
+import { useInteractiveMode } from '../../store/interactiveStore';
 import { Ionicons } from '@expo/vector-icons';
 import { useIsFocused } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -11,7 +15,8 @@ import { parseCashAmount } from '../../features/salon/pettyCash';
 import { canPayStaffAtBranch, getStaffWorkspaceMember } from '../../features/salon/staffScheduling';
 import { useT } from '../../i18n';
 import type { InteractiveStackParams } from '../../navigation/InteractiveNavigator';
-import { useMockAppStore, type BarberPayoutRecord, type StaffMember } from '../../store/mockAppStore';
+import { type BarberPayoutRecord, type StaffMember } from '../../store/mockAppStore';
+import { useInteractiveStore } from '../../store/interactiveStore';
 import { useTheme } from '../../theme/ThemeProvider';
 import { Avatar, BottomSheet, Button, Card, ConfirmationDialog, IconButton, Input, SegmentedControl, StatusDotLabel, radius, spacing, useToast } from '../../ui';
 import { getLocalTodayIso } from '../../utils/bookingSlots';
@@ -48,7 +53,7 @@ export function StaffIdentity({ member, owner = false, former = false, roleLabel
   paymentStatus?: 'paid' | 'unpaid';
 }) {
   const t = useT();
-  const photo = useMockAppStore((s) => s.registeredUsers.find((user) => user.id === member.userId)?.avatarUrl);
+  const photo = useInteractiveStore((s) => s.registeredUsers.find((user) => user.id === member.userId)?.avatarUrl);
   const name = former ? t('ui.team.formerMemberName', { name: member.name })
     : owner ? t('ui.payroll.ownerYou', { name: member.name }) : member.name;
   return (
@@ -70,7 +75,7 @@ type Advance = ReturnType<typeof getStaffAdvances>[number];
 type HistoryPeriod = 'ALL' | 'WEEK' | 'MONTH';
 
 function usePaymentStaff(staffId?: string, branchId?: string) {
-  return useMockAppStore((state) => {
+  return useInteractiveStore((state) => {
     if (!staffId) return undefined;
     const member = state.staff.find((item) => item.id === staffId) ??
       (state.role === 'owner' ? state.formerStaff[staffId] : undefined);
@@ -86,23 +91,26 @@ function usePaymentStaff(staffId?: string, branchId?: string) {
 }
 
 function usePayroll(member: StaffMember | undefined, branchId?: string) {
-  const bookings = useMockAppStore((state) => state.bookings);
-  const payouts = useMockAppStore((state) => state.barberPayouts);
-  const ownerId = useMockAppStore((state) => state.role === 'owner' ? state.currentUser.id : member?.ownerId);
+  const bookings = useInteractiveStore((state) => state.bookings);
+  const payouts = useInteractiveStore((state) => state.barberPayouts);
+  const ownerId = useInteractiveStore((state) => state.role === 'owner' ? state.currentUser.id : member?.ownerId);
   const tiersByOwner = useBonusSettingsStore((state) => state.tiersByOwner);
-  const workdays = useMockAppStore((state) => state.staffWorkdays);
-  const branches = useMockAppStore((state) => state.branches);
+  const workdays = useInteractiveStore((state) => state.staffWorkdays);
+  const branches = useInteractiveStore((state) => state.branches);
   const today = getLocalTodayIso();
   const relatedBranchId = member?.assignedBranchId ??
     payouts.find((payout) => payout.barberId === member?.id)?.branchId ??
     bookings.find((booking) => booking.barberId === member?.id)?.branchId;
   const payrollOwner = ownerId ?? branches.find((branch) => branch.id === (branchId ?? relatedBranchId))?.ownerId;
   const tiers = (payrollOwner && tiersByOwner[payrollOwner]) || [];
-  const advances = member ? getStaffAdvances(member.id, payouts, today) : [];
-  const balances = member ? getStaffPayBalances(summarizeStaffWorkdays(member, bookings, payouts, tiers, today, workdays), advances)
+  const demo = useInteractiveMode((state) => state.demo);
+  const history = useBookeePayroll(member?.id, today, branchId);
+  const live = history.data && payrollModel(history.data);
+  const advances = !demo ? (live?.advances ?? []) : member ? getStaffAdvances(member.id, payouts, today) : [];
+  const balances = !demo ? (live?.days ?? []) : member ? getStaffPayBalances(summarizeStaffWorkdays(member, bookings, payouts, tiers, today, workdays), advances)
     .filter((day) => !branchId || (day.branchIds.length === 1 && day.branchIds[0] === branchId)) : [];
   const previousDays = balances.filter((day) => day.date < today).reverse();
-  const branchNames = (ids: string[]) => branches.filter((branch) => ids.includes(branch.id)).map((branch) => branch.name).join(' · ');
+  const branchNames = (ids: string[]) => ids.map((id) => live?.branchNames.get(id) ?? branches.find((branch) => branch.id === id)?.name).filter(Boolean).join(' · ');
   return { today, todayDays: balances.filter((day) => day.date === today), previousDays, advances: branchId ? advances.filter((advance) => advance.branchId === branchId) : advances, branchNames, balances };
 }
 
@@ -133,10 +141,10 @@ function DayMetrics({ day, branchNames }: { day: Day; branchNames: string }) {
 function PayoutCorrection({ payout }: { payout: BarberPayoutRecord }) {
   const t = useT();
   const { showToast } = useToast();
-  const voidPayout = useMockAppStore((state) => state.voidPayout);
-  const owner = useMockAppStore((state) => state.role === 'owner');
-  const closed = useMockAppStore((state) => Boolean(state.cashierVerifications[`${payout.branchId}:${payout.paidOn ?? payout.date}`]));
-  const allocated = useMockAppStore((state) => payout.type === 'ADVANCE' && state.barberPayouts.some((record) =>
+  const voidPayout = useInteractiveStore((state) => state.voidPayout);
+  const owner = useInteractiveStore((state) => state.role === 'owner');
+  const closed = useInteractiveStore((state) => Boolean(state.cashierVerifications[`${payout.branchId}:${payout.paidOn ?? payout.date}`]));
+  const allocated = useInteractiveStore((state) => payout.type === 'ADVANCE' && state.barberPayouts.some((record) =>
     !record.voidedBy && record.advanceAllocations?.some((allocation) => allocation.advanceId === payout.id)));
   if (payout.voidedBy) return <AppText variant="caption" tone="muted">{t('ui.audit.voided', { name: payout.voidedBy.name })}</AppText>;
   if (!owner || closed) return null;
@@ -148,8 +156,8 @@ function PayoutCorrection({ payout }: { payout: BarberPayoutRecord }) {
     }
     Alert.alert(label, t('ui.audit.voidConfirm'), [
       { text: t('common.cancel'), style: 'cancel' },
-      { text: label, style: 'destructive', onPress: () => {
-        const saved = voidPayout(payout.id);
+      { text: label, style: 'destructive', onPress: async () => {
+        const saved = (await voidPayout(payout.id, payout.branchId));
         showToast({ title: t(saved ? 'ui.audit.entryVoided' : 'ui.audit.changeUnavailable'), tone: saved ? 'success' : 'warning' });
       } },
     ]);
@@ -159,7 +167,7 @@ function PayoutCorrection({ payout }: { payout: BarberPayoutRecord }) {
 function PayDay({ day, onPay }: { day: Day; onPay?: (days: Day[]) => void }) {
   const t = useT();
   const { colors } = useTheme();
-  const closed = useMockAppStore((state) => Boolean(state.cashierVerifications[`${day.branchIds[0]}:${getLocalTodayIso()}`]));
+  const closed = useInteractiveStore((state) => Boolean(state.cashierVerifications[`${day.branchIds[0]}:${getLocalTodayIso()}`]));
   return (
     <View style={[styles.stack, styles.payDetail, { borderColor: colors.border }]}>
       <View style={styles.row}>
@@ -208,13 +216,13 @@ function PayDay({ day, onPay }: { day: Day; onPay?: (days: Day[]) => void }) {
 function usePayConfirmation(member: StaffMember | undefined, balances: Day[], branchId?: string) {
   const t = useT();
   const { showToast } = useToast();
-  const settle = useMockAppStore((state) => state.settleStaffDays);
-  const [selection, setSelection] = useState<null | { dates: string[]; amount: number; credit: number }>(null);
+  const settle = useInteractiveStore((state) => state.settleStaffDays);
+  const [selection, setSelection] = useState<null | { dates: string[]; amount: number; credit: number; quoted: { key: string; cashDue: number }[] }>(null);
   const confirm = (days: Day[]) => {
     const dates = days.map(payWorkdayKey);
-    const plan = planStaffPayments(balances, dates);
+    const plan = planStaffPayments(balances, dates).sort((a, b) => a.date.localeCompare(b.date));
     if (!plan.length) return;
-    const verifications = useMockAppStore.getState().cashierVerifications;
+    const verifications = useInteractiveStore.getState().cashierVerifications;
     const today = getLocalTodayIso();
     if (plan.some((day) => verifications[`${day.branchIds[0]}:${today}`])) {
       showToast({ title: t('ui.audit.drawerClosed'), tone: 'warning' });
@@ -222,12 +230,13 @@ function usePayConfirmation(member: StaffMember | undefined, balances: Day[], br
     }
     const amount = roundMoney(plan.reduce((sum, day) => sum + day.cashDue, 0));
     const credit = roundMoney(plan.reduce((sum, day) => sum + day.advanceCredit, 0));
-    setSelection({ dates: plan.map(payWorkdayKey), amount, credit });
+    setSelection({ dates: plan.map(payWorkdayKey), amount, credit,
+      quoted: plan.map((day) => ({ key: payWorkdayKey(day), cashDue: day.cashDue })) });
   };
   const cancel = () => setSelection(null);
-  const save = () => {
+  const save = async () => {
     if (!member || !selection) return;
-    const result = settle(member.id, selection.dates, selection.amount, branchId);
+    const result = (await settle(member.id, selection.dates, selection.amount, branchId, selection.quoted));
     cancel();
     showToast({
       title: result === null ? t('ui.payroll.paymentUnavailable')
@@ -277,16 +286,16 @@ function AdvanceSheet({ member, canPay, advances, branchId, visible, onClose }: 
 }) {
   const t = useT();
   const { showToast } = useToast();
-  const record = useMockAppStore((state) => state.recordStaffAdvance);
-  const closed = useMockAppStore((state) => Boolean(state.cashierVerifications[`${branchId ?? member.assignedBranchId}:${getLocalTodayIso()}`]));
+  const record = useInteractiveStore((state) => state.recordStaffAdvance);
+  const closed = useInteractiveStore((state) => Boolean(state.cashierVerifications[`${branchId ?? member.assignedBranchId}:${getLocalTodayIso()}`]));
   const [draft, setDraft] = useState('');
   const amount = parseCashAmount(draft);
   const valid = amount !== null && amount > 0;
   const balance = roundMoney(advances.reduce((total, advance) => total + advance.remaining, 0));
   return (
     <BottomSheet visible={visible} onClose={() => { setDraft(''); onClose(); }} title={t('ui.payroll.advances')}
-      footer={canPay && !closed ? <Button disabled={!valid} label={t('ui.payroll.recordAdvance')} onPress={() => {
-        if (!valid || !record(member.id, amount, branchId)) {
+      footer={canPay && !closed ? <Button disabled={!valid} label={t('ui.payroll.recordAdvance')} onPress={async () => {
+        if (!valid || !(await record(member.id, amount, branchId))) {
           showToast({ title: t('ui.payroll.advanceUnavailable'), tone: 'warning' });
           return;
         }
@@ -326,13 +335,13 @@ function AdvanceSheet({ member, canPay, advances, branchId, visible, onClose }: 
 export function OwnerBarberHistoryScreen({ route, navigation }: NativeStackScreenProps<InteractiveStackParams, 'StaffHistory'>) {
   const { staffId, branchId } = route.params;
   const member = usePaymentStaff(staffId, branchId);
-  const former = useMockAppStore((state) => Boolean(state.formerStaff[staffId]));
+  const former = useInteractiveStore((state) => Boolean(state.formerStaff[staffId]));
   return <StaffPayHome member={member} former={former} branchId={branchId} onBack={navigation.goBack} canPay
     openHistory={() => navigation.push('PastStaffPay', { staffId, branchId })} />;
 }
 
 export function StaffEarningsScreen({ navigation }: NativeStackScreenProps<InteractiveStackParams, 'MyEarnings'>) {
-  const member = useMockAppStore(getStaffWorkspaceMember);
+  const member = useInteractiveStore(getStaffWorkspaceMember);
   return <StaffPayHome member={member} onBack={navigation.goBack}
     openHistory={() => navigation.push('PastStaffPay', {})} />;
 }
@@ -350,6 +359,14 @@ function StaffPayHome({ member, onBack, canPay = false, former = false, branchId
   const [advancesOpen, setAdvancesOpen] = useState(false);
   const { todayDays, previousDays, advances, branchNames, balances } = usePayroll(member, branchId);
   const { confirm, dialog } = usePayConfirmation(member, balances, branchId);
+  const demo = useInteractiveMode((state) => state.demo);
+  const { showToast } = useToast();
+  const attendance = useMutation({
+    mutationFn: ({ branch, staff }: { branch: string; staff: string }) => recordBookeeAttendance(branch, staff),
+    onSuccess: (saved) => showToast({
+      title: t(saved ? 'ui.payroll.attendanceSaved' : 'ui.action.saveFailed'), tone: saved ? 'success' : 'warning',
+    }),
+  });
   return (
     <WorkspacePage title={t(canPay ? 'ui.owner.barberHistory' : 'ui.payroll.myEarnings')} onBack={onBack}>
       {member && <>
@@ -360,6 +377,11 @@ function StaffPayHome({ member, onBack, canPay = false, former = false, branchId
             <DayMetrics day={day} branchNames={branchNames(day.branchIds)} />
             <PayDay day={day} onPay={canPay ? confirm : undefined} />
           </Card>)}
+          {!demo && !former && member.assignedBranchId && (!branchId || branchId === member.assignedBranchId)
+            && attendance.data !== true &&
+              <Button label={t('ui.payroll.recordAttendance')} variant="secondary" leftIcon="checkmark-circle-outline"
+                loading={attendance.isPending}
+                onPress={() => attendance.mutate({ branch: member.assignedBranchId!, staff: member.id })} />}
           {canPay && <PayOutstanding days={previousDays} onPay={confirm} />}
           <Button label={t('ui.payroll.pastWork')} variant="secondary" leftIcon="calendar-outline"
             rightIcon="chevron-forward" onPress={openHistory} />
@@ -394,8 +416,8 @@ export function PastStaffPayScreen({ route, navigation }: NativeStackScreenProps
   const isFocused = useIsFocused();
   const { staffId, branchId } = route.params;
   const paymentMember = usePaymentStaff(staffId, branchId);
-  const former = useMockAppStore((state) => !!staffId && Boolean(state.formerStaff[staffId]));
-  const staff = useMockAppStore(getStaffWorkspaceMember);
+  const former = useInteractiveStore((state) => !!staffId && Boolean(state.formerStaff[staffId]));
+  const staff = useInteractiveStore(getStaffWorkspaceMember);
   const member = staffId ? paymentMember : staff;
   const canPay = !!paymentMember;
   const { previousDays, balances, today, branchNames } = usePayroll(member, branchId);

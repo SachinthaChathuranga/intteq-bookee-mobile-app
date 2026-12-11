@@ -1,12 +1,16 @@
+import { payrollModel, rememberFormerStaff, reportBookings, useBookeeExpenses, useBookeePayroll, useBookeeReports, useBookeeSummary } from '../../features/salon/bookeeMoney';
+import { loadBranch, loadFloor } from '../../features/salon/bookeeWorkspace';
+import { useInteractiveMode } from '../../store/interactiveStore';
 import { useIsFocused } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useMinuteClock } from '../../hooks/useMinuteClock';
 import { AppText } from '../../components/AppText';
 import { useT } from '../../i18n';
-import { useMockAppStore, type DateFilterKey } from '../../store/mockAppStore';
+import { type DateFilterKey, type StaffMember } from '../../store/mockAppStore';
+import { useInteractiveStore } from '../../store/interactiveStore';
 import { useTheme } from '../../theme/ThemeProvider';
 import { BottomSheet, Button, Card, Input, StatusDotLabel, haptics, radius, spacing, useToast } from '../../ui';
 import { getLocalTodayIso } from '../../utils/bookingSlots';
@@ -28,14 +32,14 @@ export function OwnerBranchAnalyticsScreen({ route, navigation }: NativeStackScr
   const t = useT();
   const { colors } = useTheme();
   const { showToast } = useToast();
-  const branch = useMockAppStore((s) => s.role === 'owner'
+  const branch = useInteractiveStore((s) => s.role === 'owner'
     ? s.branches.find((item) => item.id === branchId && isOwnedBranch(item, s.currentUser.id))
     : undefined);
-  const staff = useMockAppStore((s) => s.staff);
-  const formerStaff = useMockAppStore((s) => s.formerStaff);
-  const bookings = useMockAppStore((s) => s.bookings);
-  const payouts = useMockAppStore((s) => s.barberPayouts);
-  const workdays = useMockAppStore((s) => s.staffWorkdays);
+  const staff = useInteractiveStore((s) => s.staff);
+  const formerStaff = useInteractiveStore((s) => s.formerStaff);
+  const bookings = useInteractiveStore((s) => s.bookings);
+  const payouts = useInteractiveStore((s) => s.barberPayouts);
+  const workdays = useInteractiveStore((s) => s.staffWorkdays);
   const [dateKey, setDateKey] = useState<DateFilterKey>('TODAY');
   const [customDate, setCustomDate] = useState(getLocalTodayIso());
   const [customEndDate, setCustomEndDate] = useState('');
@@ -43,17 +47,31 @@ export function OwnerBranchAnalyticsScreen({ route, navigation }: NativeStackScr
   const [assignOpen, setAssignOpen] = useState(false);
   const [closeAttempted, setCloseAttempted] = useState(false);
   const now = useMinuteClock();
-  const toggleBarber = useMockAppStore((s) => s.toggleBranchBarber);
-  const setBranchOpenStatus = useMockAppStore((s) => s.setBranchOpenStatus);
-  const expenses = useMockAppStore((s) => s.dailyExpenses);
-  const openings = useMockAppStore((s) => s.openingPettyCash);
-  const adjustments = useMockAppStore((s) => s.closingPettyCashAdjustments);
-  const ownerId = useMockAppStore((s) => s.currentUser.id);
+  const toggleBarber = useInteractiveStore((s) => s.toggleBranchBarber);
+  const setBranchOpenStatus = useInteractiveStore((s) => s.setBranchOpenStatus);
+  const expenses = useInteractiveStore((s) => s.dailyExpenses);
+  const openings = useInteractiveStore((s) => s.openingPettyCash);
+  const adjustments = useInteractiveStore((s) => s.closingPettyCashAdjustments);
+  const ownerId = useInteractiveStore((s) => s.currentUser.id);
   const tiers = useOwnerBonusTiers(ownerId);
   const today = getLocalTodayIso(now);
   const meta = getDateFilterMeta(dateKey, t);
   const { startIso, endIso } = meta;
-  const drawerClosed = useMockAppStore((s) => Boolean(s.cashierVerifications[`${branchId}:${endIso}`]));
+  const demo = useInteractiveMode((state) => state.demo);
+  const summary = useBookeeSummary(branchId, startIso, endIso, Boolean(branch) && endIso <= today);
+  const report = useBookeeReports(startIso, endIso, branchId, Boolean(branch) && startIso <= today);
+  useEffect(() => {
+    if (report.data) rememberFormerStaff(report.data, ownerId);
+  }, [ownerId, report.data]);
+  const staffExpenses = useBookeeExpenses(branchId, startIso, Boolean(branch) && startIso === endIso && endIso <= today);
+  useEffect(() => {
+    if (!demo && isFocused && branchId) {
+      void loadBranch(branchId, 'owner').catch(() => {});
+      void loadFloor(branchId).catch(() => {});
+    }
+  }, [demo, isFocused, branchId]);
+  const demoDrawerClosed = useInteractiveStore((s) => Boolean(s.cashierVerifications[`${branchId}:${endIso}`]));
+  const drawerClosed = staffExpenses.data?.closed ?? demoDrawerClosed;
   const yesterday = getDateFilterMeta('YESTERDAY', t).startIso;
   const isSingleDay = meta.startIso === meta.endIso;
   const isToday = isSingleDay && startIso === today && !branch?.archived;
@@ -61,8 +79,8 @@ export function OwnerBranchAnalyticsScreen({ route, navigation }: NativeStackScr
   const branchBookings = useMemo(() => getBranchReportBookings(bookings, { branchId, startIso, endIso }),
     [bookings, branchId, startIso, endIso]);
   const completed = branchBookings.filter((booking) => booking.status === 'COMPLETED');
-  const income = completed.reduce((sum, booking) => sum + booking.amount, 0);
-  const workStaffIds = new Set(branchBookings.map((booking) => booking.barberId));
+  const income = summary.data?.incomeLkr ?? completed.reduce((sum, booking) => sum + booking.amount, 0);
+  const workStaffIds = new Set([...branchBookings, ...(report.data ? reportBookings(report.data) : [])].map((booking) => booking.barberId));
   const pastPaymentStaffIds = new Set(payouts.filter((payment) => payment.branchId === branchId &&
     payment.date >= startIso && payment.date <= endIso).map((payment) => payment.barberId));
   const barbers = [
@@ -70,21 +88,23 @@ export function OwnerBranchAnalyticsScreen({ route, navigation }: NativeStackScr
     ...Object.values(formerStaff).filter((member) => member.ownerId === ownerId &&
       (workStaffIds.has(member.id) || pastPaymentStaffIds.has(member.id))),
   ];
-  const expenseTotal = expenses.filter((item) => !item.voidedBy && item.branchId === branchId && item.date >= meta.startIso && item.date <= meta.endIso)
+  const expenseTotal = staffExpenses.data?.totalLkr ?? expenses.filter((item) => !item.voidedBy && item.branchId === branchId && item.date >= meta.startIso && item.date <= meta.endIso)
     .reduce((sum, item) => sum + item.amount, 0);
   const cash = useMemo(() => summarizePettyCash(branchId, endIso, bookings, expenses, openings, adjustments, payouts),
     [branchId, endIso, bookings, expenses, openings, adjustments, payouts]);
+  const closing = summary.data?.cashInDrawerLkr ?? cash.closing;
+  const bookingCount = report.data?.daily.reduce((total, row) => total + row.bookingCount, 0) ?? branchBookings.length;
   if (!branch) return <WorkspacePage title={t('ui.owner.salonBranches')} onBack={navigation.goBack}>{null}</WorkspacePage>;
   const open = branchOpenNow(branch, now);
   const pendingCloseCount = closeAttempted && isToday && open ? countBranchBookingsBlockingClose(bookings, branchId, today) : 0;
   const openDateSheet = () => setDateSheetOpen(true);
 
-  const toggleBranch = () => {
+  const toggleBranch = async () => {
     if (startIso !== getLocalTodayIso()) return;
-    const currentBranch = useMockAppStore.getState().branches.find((item) => item.id === branchId);
+    const currentBranch = useInteractiveStore.getState().branches.find((item) => item.id === branchId);
     if (!currentBranch) return;
     const wasOpen = branchOpenNow(currentBranch);
-    const result = setBranchOpenStatus(branchId, !wasOpen);
+    const result = (await setBranchOpenStatus(branchId, !wasOpen));
     setCloseAttempted(!result.ok && result.pendingCount > 0);
     if (result.ok) showToast({ title: t(wasOpen ? 'ui.owner.manuallyClosed' : 'ui.owner.manuallyOpened'), tone: 'success' });
   };
@@ -129,8 +149,8 @@ export function OwnerBranchAnalyticsScreen({ route, navigation }: NativeStackScr
             </View>
             <AppText variant="heading1" style={{ color: colors.onInk, fontVariant: ['tabular-nums'], fontSize: 28 }}>{formatCurrency(income)}</AppText>
             <View style={[styles.metrics, { borderTopColor: colors.inkBorder }]}>
-              <Metric label={t('ui.owner.totalBookings')} value={String(branchBookings.length)} onDark />
-              <Metric label={t('ui.owner.completedServices')} value={String(completed.length)} onDark />
+              <Metric label={t('ui.owner.totalBookings')} value={String(bookingCount)} onDark />
+              <Metric label={t('ui.owner.completedServices')} value={String(summary.data?.completedCount ?? completed.length)} onDark />
               <Metric label={t('ui.owner.activeBarbers')} value={String(barbers.length)} onDark />
             </View>
           </Card>
@@ -141,7 +161,7 @@ export function OwnerBranchAnalyticsScreen({ route, navigation }: NativeStackScr
               </View>
               <View style={styles.flex}>
                 <AppText variant="caption" tone="secondary">{t('ui.expenses.cashInDrawer')}</AppText>
-                <AppText variant="heading2" tone={cash.closing < 0 ? 'danger' : 'default'}>{formatCurrency(cash.closing)}</AppText>
+                <AppText variant="heading2" tone={closing < 0 ? 'danger' : 'default'}>{formatCurrency(closing)}</AppText>
               </View>
             </View>
             <Pressable accessibilityRole="button" onPress={() => navigation.push('BranchSummary', { branchId, startIso, endIso })}
@@ -183,17 +203,9 @@ export function OwnerBranchAnalyticsScreen({ route, navigation }: NativeStackScr
           {barbers.map((barber) => {
             const days = summarizeStaffWorkdays(barber, bookings, payouts, tiers, today, workdays)
               .filter((day) => day.branchIds[0] === branchId && day.date >= startIso && day.date <= endIso);
-            const totalPay = roundMoney(days.reduce((sum, day) => sum + day.base + day.bonus, 0));
-            const paid = totalPay > 0 && days.every((day) => day.paidOff || day.base + day.bonus === 0);
-            return (
-              <Card key={barber.id} padding="md" onPress={() => navigation.push('StaffHistory', { staffId: barber.id, branchId })}>
-                <View style={styles.person}>
-                  <StaffIdentity member={barber} former={Boolean(formerStaff[barber.id])} paymentStatus={paid ? 'paid' : 'unpaid'} />
-                  <AppText variant="bodyBold" style={styles.payAmount}>{formatCurrency(totalPay)}</AppText>
-                  <Ionicons name="chevron-forward" size={17} color={colors.textSecondary} />
-                </View>
-              </Card>
-            );
+            return <BarberPerformance key={barber.id} member={barber} branchId={branchId} today={today}
+              from={startIso} to={endIso} demoDays={days} former={Boolean(formerStaff[barber.id])}
+              onPress={() => navigation.push('StaffHistory', { staffId: barber.id, branchId })} />;
           })}
           {isToday && (
             <Card style={styles.branchControls}>
@@ -235,8 +247,8 @@ export function OwnerBranchAnalyticsScreen({ route, navigation }: NativeStackScr
         <BottomSheet visible={isFocused && isToday && assignOpen} onClose={() => setAssignOpen(false)} title={t('ui.owner.assignBarbersShort')}>
           {staff.filter((member) => member.ownerId === ownerId && member.role !== 'MANAGER' && canTakeBookings(member)).map((member) => (
             <Pressable key={member.id} style={[styles.option, { backgroundColor: colors.surface, borderColor: colors.border }]}
-              onPress={() => {
-                if (!toggleBarber(branch.id, member.id)) showToast({ title: t('ui.payroll.moveBlocked'), tone: 'warning' });
+              onPress={async () => {
+                if (!(await toggleBarber(branch.id, member.id))) showToast({ title: t('ui.payroll.moveBlocked'), tone: 'warning' });
               }}>
               <StaffIdentity member={member} />
               <Ionicons name={member.assignedBranchId === branch.id ? 'checkbox' : 'square-outline'} color={colors.primary} size={21} />
@@ -250,6 +262,34 @@ export function OwnerBranchAnalyticsScreen({ route, navigation }: NativeStackScr
 function Metric({ label, value, onDark = false }: { label: string; value: string; onDark?: boolean }) {
   const { colors } = useTheme();
   return <View style={styles.metric}><AppText variant="caption" style={{ color: onDark ? colors.onInkMuted : colors.textMuted, fontSize: 10 }} numberOfLines={2}>{label}</AppText><AppText variant="bodyBold" style={{ color: onDark ? colors.onInk : colors.text, fontVariant: ['tabular-nums'] }} numberOfLines={2}>{value}</AppText></View>;
+}
+
+function BarberPerformance({ member, branchId, today, from, to, demoDays, former, onPress }: {
+  member: StaffMember;
+  branchId: string;
+  today: string;
+  from: string;
+  to: string;
+  demoDays: ReturnType<typeof summarizeStaffWorkdays>;
+  former: boolean;
+  onPress: () => void;
+}) {
+  const t = useT();
+  const { colors } = useTheme();
+  const demo = useInteractiveMode((state) => state.demo);
+  const history = useBookeePayroll(member.id, today, branchId);
+  const days = demo ? demoDays : history.data ? payrollModel(history.data).days.filter((day) => day.date >= from && day.date <= to) : [];
+  const total = roundMoney(days.reduce((sum, day) => sum + day.base + day.bonus, 0));
+  const paid = total > 0 && days.every((day) => day.paidOff || day.base + day.bonus === 0);
+  return <Card padding="md" onPress={onPress}>
+    <View style={styles.person}>
+      <StaffIdentity member={member} former={former} paymentStatus={demo || history.data ? paid ? 'paid' : 'unpaid' : undefined} />
+      <AppText variant="bodyBold" style={styles.payAmount}>
+        {demo || history.data ? formatCurrency(total) : t(history.isError ? 'ui.expenses.saveUnavailable' : 'app.loading')}
+      </AppText>
+      <Ionicons name="chevron-forward" size={17} color={colors.textSecondary} />
+    </View>
+  </Card>;
 }
 
 const styles = StyleSheet.create({

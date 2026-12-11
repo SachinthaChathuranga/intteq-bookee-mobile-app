@@ -1,10 +1,10 @@
 import { useT } from '../../i18n';
-import { useMockAppStore } from '../../store/mockAppStore';
+import { useInteractiveStore } from '../../store/interactiveStore';
 
 export function useStaffHistoryName() {
   const t = useT();
-  const staff = useMockAppStore((state) => state.staff);
-  const formerStaff = useMockAppStore((state) => state.formerStaff);
+  const staff = useInteractiveStore((state) => state.staff);
+  const formerStaff = useInteractiveStore((state) => state.formerStaff);
 
   return (staffId: string) => {
     const former = formerStaff[staffId];

@@ -11,7 +11,7 @@ export class ApiError extends Error {
 }
 
 interface RequestOptions {
-  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
   auth?: boolean;
   baseUrl?: string;
@@ -68,5 +68,6 @@ export async function apiRequest<T = void>(path: string, options: RequestOptions
     throw new ApiError(res.status, data?.code ?? data?.error?.code ?? 'UNKNOWN_ERROR');
   }
   if (res.status === 204) return undefined as T;
-  return (await res.json()) as T;
+  const data = await res.text();
+  return (data ? JSON.parse(data) : undefined) as T;
 }

@@ -1,9 +1,10 @@
+import { watchForegroundFloor } from '../../navigation/BookeeWorkspaceSync';
 import { useEffect, useState } from 'react';
 import { AppState, StyleSheet, View } from 'react-native';
 import { WebView } from 'react-native-webview';
 import { getNewFloorRequests, getStaffWorkspaceMember } from '../../features/salon/staffScheduling';
 import { useT } from '../../i18n';
-import { useMockAppStore } from '../../store/mockAppStore';
+import { useInteractiveStore } from '../../store/interactiveStore';
 import { ConfirmationDialog, haptics } from '../../ui';
 import { getLocalTodayIso } from '../../utils/bookingSlots';
 
@@ -33,17 +34,18 @@ const chimeSource = { baseUrl: 'about:blank', html: `<!doctype html>
 export function FloorBookingRequestAlert({ branchId, onOpen, blocked }: { branchId: string; onOpen: () => void; blocked: boolean }) {
   const t = useT();
   const [ids, setIds] = useState<string[]>([]);
-  const booking = useMockAppStore((state) => state.bookings.find((item) => item.id === ids[0] && item.status === 'PENDING'));
+  const booking = useInteractiveStore((state) => state.bookings.find((item) => item.id === ids[0] && item.status === 'PENDING'));
 
   useEffect(() => {
-    const unsubscribe = useMockAppStore.subscribe((next, previous) => {
+    const stopWatchingFloor = watchForegroundFloor();
+    const unsubscribe = useInteractiveStore.subscribe((next, previous) => {
       if (AppState.currentState !== 'active' || next.authStage !== 'signedIn' || next.bookings === previous.bookings) return;
       const requests = getNewFloorRequests(next.bookings, previous.bookings, branchId, getLocalTodayIso(), next.role,
         getStaffWorkspaceMember(next));
       if (requests.length > 0) setIds((current) => [...new Set([...current, ...requests.map((item) => item.id)])]);
     });
     const subscription = AppState.addEventListener('change', (state) => { if (state !== 'active') setIds([]); });
-    return () => { unsubscribe(); subscription.remove(); };
+    return () => { unsubscribe(); subscription.remove(); stopWatchingFloor(); };
   }, [branchId]);
 
   const bookingId = booking?.id;

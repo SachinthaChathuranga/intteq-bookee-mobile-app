@@ -1,4 +1,8 @@
-import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { bookee } from '../../api/bookee';
+import { type BonusTier } from '../../features/salon/payroll';
+import { useInteractiveMode } from '../../store/interactiveStore';
+import { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { AppText } from '../../components/AppText';
@@ -6,7 +10,7 @@ import { useOwnerBonusTiers } from '../../features/salon/bonusSettingsStore';
 import { validateBonusTiers } from '../../features/salon/payroll';
 import { useT } from '../../i18n';
 import type { InteractiveStackParams } from '../../navigation/InteractiveNavigator';
-import { useMockAppStore } from '../../store/mockAppStore';
+import { useInteractiveStore } from '../../store/interactiveStore';
 import { Button, Card, IconButton, Input, spacing, useToast } from '../../ui';
 import { WorkspacePage } from './OwnerBarberDetailModal';
 
@@ -15,14 +19,22 @@ const fields = [['min', 'ui.payroll.bonusMin'], ['max', 'ui.payroll.bonusMax'], 
 export function OwnerBonusSettingsScreen({ navigation }: NativeStackScreenProps<InteractiveStackParams, 'BonusSettings'>) {
   const t = useT();
   const { showToast } = useToast();
-  const ownerId = useMockAppStore((state) => state.currentUser.id);
+  const ownerId = useInteractiveStore((state) => state.currentUser.id);
   const tiers = useOwnerBonusTiers(ownerId);
-  const saveTiers = useMockAppStore((state) => state.saveOwnerBonusTiers);
+  const saveTiers = useInteractiveStore((state) => state.saveOwnerBonusTiers);
   const [draft, setDraft] = useState(() => tiers.map((tier, id) => ({
     id, min: String(tier.min), max: tier.max === null ? '' : String(tier.max), rate: String(tier.rate),
   })));
   const [nextId, setNextId] = useState(tiers.length);
   const [attempted, setAttempted] = useState(false);
+  const demo = useInteractiveMode((state) => state.demo);
+  const query = useQuery({ queryKey: ['bookee-bonus', ownerId], enabled: !demo && Boolean(ownerId),
+    queryFn: () => bookee<BonusTier[]>('/owner/bonus-tiers') });
+  useEffect(() => {
+    if (!query.data) return;
+    setDraft(query.data.map((tier, id) => ({ id, min: String(tier.min), max: tier.max === null ? '' : String(tier.max), rate: String(tier.rate) })));
+    setNextId(query.data.length);
+  }, [query.data]);
   const values = draft.map(({ min, max, rate }) => ({
     min: min.trim() ? Number(min) : NaN,
     max: max.trim() ? Number(max) : null,
@@ -30,14 +42,18 @@ export function OwnerBonusSettingsScreen({ navigation }: NativeStackScreenProps<
   }));
   const issues = validateBonusTiers(values);
 
-  const save = () => {
-    if (!saveTiers(values)) {
+  const save = async () => {
+    if (!(await saveTiers(values))) {
       setAttempted(true);
       return;
     }
+    if (!demo) void query.refetch();
     showToast({ title: t('ui.payroll.bonusSaved'), tone: 'success' });
     navigation.goBack();
   };
+  if (!demo && !query.data) return <WorkspacePage title={t('ui.payroll.bonusSettings')} onBack={navigation.goBack}>
+    <AppText>{t(query.isError ? 'ui.expenses.saveUnavailable' : 'app.loading')}</AppText>
+  </WorkspacePage>;
   return (
     <WorkspacePage title={t('ui.payroll.bonusSettings')} onBack={navigation.goBack}>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">

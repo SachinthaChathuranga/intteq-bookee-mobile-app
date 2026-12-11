@@ -1,3 +1,6 @@
+import { useQuery } from '@tanstack/react-query';
+import { customerSlots } from '../../features/salon/bookeeActions';
+import { useInteractiveMode } from '../../store/interactiveStore';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -20,15 +23,8 @@ import { ModalToastViewport } from '../../ui/Toast';
 import { AppText } from '../../components/AppText';
 import { SUPPORTED_LANGUAGES, useT, type Language } from '../../i18n';
 import type { TranslationKey } from '../../i18n/en';
-import {
-  useMockAppStore,
-  type AudienceFilter,
-  type AudienceType,
-  type FixedCategoryId,
-  type SalonBooking,
-  type ServiceIconName,
-  type ServiceTone,
-} from '../../store/mockAppStore';
+import { type AudienceFilter, type AudienceType, type FixedCategoryId, type SalonBooking, type ServiceIconName, type ServiceTone } from '../../store/mockAppStore';
+import { useInteractiveStore } from '../../store/interactiveStore';
 import { useSettingsStore, type ThemePreference } from '../../store/settingsStore';
 import { useTheme } from '../../theme/ThemeProvider';
 import {
@@ -155,37 +151,37 @@ export function CustomerModeView() {
   const { colors, gradients } = useTheme();
   const { showToast } = useToast();
 
-  const isLoading = useMockAppStore((s) => s.isLoading);
-  const triggerSkeleton = useMockAppStore((s) => s.triggerSkeleton);
-  const customerTab = useMockAppStore((s) => s.customerTab);
-  const switchCustomerTab = useMockAppStore((s) => s.switchCustomerTab);
-  const custAudience = useMockAppStore((s) => s.custAudience);
-  const setCustAudience = useMockAppStore((s) => s.setCustAudience);
-  const custSearch = useMockAppStore((s) => s.custSearch);
-  const setCustSearch = useMockAppStore((s) => s.setCustSearch);
-  const custBookingTab = useMockAppStore((s) => s.custBookingTab);
-  const setCustBookingTab = useMockAppStore((s) => s.setCustBookingTab);
-  const userLocation = useMockAppStore((s) => s.userLocation);
-  const setUserLocation = useMockAppStore((s) => s.setUserLocation);
+  const isLoading = useInteractiveStore((s) => s.isLoading);
+  const triggerSkeleton = useInteractiveStore((s) => s.triggerSkeleton);
+  const customerTab = useInteractiveStore((s) => s.customerTab);
+  const switchCustomerTab = useInteractiveStore((s) => s.switchCustomerTab);
+  const custAudience = useInteractiveStore((s) => s.custAudience);
+  const setCustAudience = useInteractiveStore((s) => s.setCustAudience);
+  const custSearch = useInteractiveStore((s) => s.custSearch);
+  const setCustSearch = useInteractiveStore((s) => s.setCustSearch);
+  const custBookingTab = useInteractiveStore((s) => s.custBookingTab);
+  const setCustBookingTab = useInteractiveStore((s) => s.setCustBookingTab);
+  const userLocation = useInteractiveStore((s) => s.userLocation);
+  const setUserLocation = useInteractiveStore((s) => s.setUserLocation);
 
-  const allBranches = useMockAppStore((s) => s.branches);
+  const allBranches = useInteractiveStore((s) => s.branches);
   const branches = useMemo(() => allBranches.filter(isPublishedBranch), [allBranches]);
-  const staff = useMockAppStore((s) => s.staff);
+  const staff = useInteractiveStore((s) => s.staff);
   const staffHistoryName = useStaffHistoryName();
-  const bookings = useMockAppStore((s) => s.bookings);
-  const currentUser = useMockAppStore((s) => s.currentUser);
+  const bookings = useInteractiveStore((s) => s.bookings);
+  const currentUser = useInteractiveStore((s) => s.currentUser);
   const { favoriteBranchIds: favoriteBranches, favoriteStaffIds: favoriteStaff } = currentUser;
-  const switchRole = useMockAppStore((s) => s.switchRole);
-  const acceptMyStaffInvite = useMockAppStore((s) => s.acceptMyStaffInvite);
-  const declineMyStaffInvite = useMockAppStore((s) => s.declineMyStaffInvite);
+  const switchRole = useInteractiveStore((s) => s.switchRole);
+  const acceptMyStaffInvite = useInteractiveStore((s) => s.acceptMyStaffInvite);
+  const declineMyStaffInvite = useInteractiveStore((s) => s.declineMyStaffInvite);
 
-  const toggleSalonFav = useMockAppStore((s) => s.toggleSalonFav);
-  const toggleBarberFav = useMockAppStore((s) => s.toggleBarberFav);
-  const cancelBooking = useMockAppStore((s) => s.cancelBooking);
-  const acceptSuggestedTime = useMockAppStore((s) => s.acceptSuggestedTime);
-  const openRescheduleBookingFlow = useMockAppStore((s) => s.openRescheduleBookingFlow);
-  const openFullScreenSalonBooking = useMockAppStore((s) => s.openFullScreenSalonBooking);
-  const signOutToAuth = useMockAppStore((s) => s.signOutToAuth);
+  const toggleSalonFav = useInteractiveStore((s) => s.toggleSalonFav);
+  const toggleBarberFav = useInteractiveStore((s) => s.toggleBarberFav);
+  const cancelBooking = useInteractiveStore((s) => s.cancelBooking);
+  const acceptSuggestedTime = useInteractiveStore((s) => s.acceptSuggestedTime);
+  const openRescheduleBookingFlow = useInteractiveStore((s) => s.openRescheduleBookingFlow);
+  const openFullScreenSalonBooking = useInteractiveStore((s) => s.openFullScreenSalonBooking);
+  const signOutToAuth = useInteractiveStore((s) => s.signOutToAuth);
 
   const language = useSettingsStore((s) => s.language) ?? 'en';
   const setLanguage = useSettingsStore((s) => s.setLanguage);
@@ -253,18 +249,18 @@ export function CustomerModeView() {
     ? staff.find((st) => st.id === bookingToCancel.barberId)
     : null;
 
-  const handleToggleSalonFav = (branchId: string) => {
+  const handleToggleSalonFav = async (branchId: string) => {
     haptics.light();
-    const added = toggleSalonFav(branchId);
+    const added = (await toggleSalonFav(branchId));
     showToast({
       title: added ? t('ui.toast.addedFav') : t('ui.toast.removedFav'),
       tone: 'success',
     });
   };
 
-  const handleToggleBarberFav = (barberId: string) => {
+  const handleToggleBarberFav = async (barberId: string) => {
     haptics.light();
-    const added = toggleBarberFav(barberId);
+    const added = (await toggleBarberFav(barberId));
     showToast({
       title: added ? t('ui.toast.addedFav') : t('ui.toast.removedFav'),
       tone: 'success',
@@ -345,8 +341,8 @@ export function CustomerModeView() {
         </AppText>
         <View style={styles.rowGapSm}>
           <Pressable
-            onPress={() => {
-              if (!acceptMyStaffInvite(myPendingInvite.id)) {
+            onPress={async () => {
+              if (!(await acceptMyStaffInvite(myPendingInvite.id))) {
                 showToast({ title: t('ui.payroll.moveBlocked'), tone: 'warning' });
                 return;
               }
@@ -376,7 +372,7 @@ export function CustomerModeView() {
           <Pressable
             onPress={() => {
               haptics.light();
-              declineMyStaffInvite(myPendingInvite.id);
+              void declineMyStaffInvite(myPendingInvite.id);
               showToast({
                 title: t('ui.invite.declinedToast'),
                 tone: 'info',
@@ -625,7 +621,7 @@ export function CustomerModeView() {
                     accessibilityRole="button"
                     onPress={() => {
                       haptics.light();
-                      openFullScreenSalonBooking(br.id);
+                      void openFullScreenSalonBooking(br.id);
                     }}
                     style={({ pressed }) => [
                       styles.salonCard,
@@ -947,8 +943,8 @@ export function CustomerModeView() {
                         ) : null}
                         <View style={styles.rowGapSm}>
                           <Pressable
-                            onPress={() => {
-                              if (!acceptSuggestedTime(b.id)) {
+                            onPress={async () => {
+                              if (!(await acceptSuggestedTime(b.id))) {
                                 showToast({ title: t('ui.audit.bookingChanged'), tone: 'warning' });
                                 return;
                               }
@@ -1054,9 +1050,9 @@ export function CustomerModeView() {
                         <View style={styles.rowGapSm}>
                           {b.status === 'APPROVED' && !(b.isWalkIn && b.joinedAt !== undefined) ? (
                             <Pressable
-                              onPress={() => {
+                              onPress={async () => {
                                 haptics.light();
-                                if (!openRescheduleBookingFlow(b.id)) showToast({ title: t('ui.audit.rescheduleUnavailable'), tone: 'warning' });
+                                if (!(await openRescheduleBookingFlow(b.id))) showToast({ title: t('ui.audit.rescheduleUnavailable'), tone: 'warning' });
                               }}
                               style={[
                                 styles.smallActionBtn,
@@ -1290,7 +1286,7 @@ export function CustomerModeView() {
                           />
                         </Pressable>
                         <Pressable
-                          onPress={() => openFullScreenSalonBooking(br.id)}
+                          onPress={() => void openFullScreenSalonBooking(br.id)}
                           style={[
                             styles.bookSlotBtn,
                             { backgroundColor: colors.primary },
@@ -1393,7 +1389,7 @@ export function CustomerModeView() {
                         {br ? (
                           <Pressable
                             onPress={() =>
-                              openFullScreenSalonBooking(br.id, bar.id)
+                              void openFullScreenSalonBooking(br.id, bar.id)
                             }
                             style={[
                               styles.bookSlotBtn,
@@ -1718,10 +1714,10 @@ export function CustomerModeView() {
               </AppText>
             </Pressable>
             <Pressable
-              onPress={() => {
+              onPress={async () => {
                 if (!bookingToCancel) return;
                 haptics.medium();
-                const cancelled = cancelBooking(bookingToCancel.id);
+                const cancelled = (await cancelBooking(bookingToCancel.id));
                 setCancelConfirmBookingId(null);
                 showToast({
                   title: t(cancelled ? 'ui.toast.bookingCancelled' : 'ui.audit.bookingChanged'),
@@ -1836,40 +1832,40 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
   const insets = useSafeAreaInsets();
   const { showToast } = useToast();
 
-  const bookingVisible = useMockAppStore((s) => s.bookingOverlayOpen);
-  const portfolioVisible = useMockAppStore((s) => s.portfolioOverlayOpen);
+  const bookingVisible = useInteractiveStore((s) => s.bookingOverlayOpen);
+  const portfolioVisible = useInteractiveStore((s) => s.portfolioOverlayOpen);
   const visible = bookingVisible || portfolioVisible;
-  const bookingFlow = useMockAppStore((s) => s.bookingFlow);
-  const branches = useMockAppStore((s) => s.branches);
-  const staff = useMockAppStore((s) => s.staff);
-  const { favoriteBranchIds: favoriteBranches, favoriteStaffIds: favoriteStaff } = useMockAppStore((s) => s.currentUser);
-  const bookings = useMockAppStore((s) => s.bookings);
-  const masterServices = useMockAppStore((s) => s.masterServices);
-  const userLocation = useMockAppStore((s) => s.userLocation);
+  const bookingFlow = useInteractiveStore((s) => s.bookingFlow);
+  const branches = useInteractiveStore((s) => s.branches);
+  const staff = useInteractiveStore((s) => s.staff);
+  const { favoriteBranchIds: favoriteBranches, favoriteStaffIds: favoriteStaff } = useInteractiveStore((s) => s.currentUser);
+  const bookings = useInteractiveStore((s) => s.bookings);
+  const masterServices = useInteractiveStore((s) => s.masterServices);
+  const userLocation = useInteractiveStore((s) => s.userLocation);
 
-  const closeFullScreenSalonBooking = useMockAppStore(
+  const closeFullScreenSalonBooking = useInteractiveStore(
     (s) => s.closeFullScreenSalonBooking,
   );
-  const openFullScreenSalonPortfolio = useMockAppStore(
+  const openFullScreenSalonPortfolio = useInteractiveStore(
     (s) => s.openFullScreenSalonPortfolio,
   );
-  const closeFullScreenSalonPortfolio = useMockAppStore(
+  const closeFullScreenSalonPortfolio = useInteractiveStore(
     (s) => s.closeFullScreenSalonPortfolio,
   );
-  const toggleSalonFav = useMockAppStore((s) => s.toggleSalonFav);
-  const toggleBarberFav = useMockAppStore((s) => s.toggleBarberFav);
-  const goToBookingStep = useMockAppStore((s) => s.goToBookingStep);
-  const setBookingBarber = useMockAppStore((s) => s.setBookingBarber);
-  const setBookingCategory = useMockAppStore((s) => s.setBookingCategory);
-  const toggleBookingService = useMockAppStore((s) => s.toggleBookingService);
-  const setBookingTimeSlot = useMockAppStore((s) => s.setBookingTimeSlot);
-  const confirmCustomerAppointment = useMockAppStore(
+  const toggleSalonFav = useInteractiveStore((s) => s.toggleSalonFav);
+  const toggleBarberFav = useInteractiveStore((s) => s.toggleBarberFav);
+  const goToBookingStep = useInteractiveStore((s) => s.goToBookingStep);
+  const setBookingBarber = useInteractiveStore((s) => s.setBookingBarber);
+  const setBookingCategory = useInteractiveStore((s) => s.setBookingCategory);
+  const toggleBookingService = useInteractiveStore((s) => s.toggleBookingService);
+  const setBookingTimeSlot = useInteractiveStore((s) => s.setBookingTimeSlot);
+  const confirmCustomerAppointment = useInteractiveStore(
     (s) => s.confirmCustomerAppointment,
   );
   const [confirmSheetOpen, setConfirmSheetOpen] = useState(false);
 
   const branch = branches.find((b) => b.id === bookingFlow.branchId && isPublishedBranch(b));
-  const drawerClosed = useMockAppStore((state) => Boolean(state.cashierVerifications[`${bookingFlow.branchId}:${getLocalTodayIso(now)}`]));
+  const drawerClosed = useInteractiveStore((state) => Boolean(state.cashierVerifications[`${bookingFlow.branchId}:${getLocalTodayIso(now)}`]));
   const onlineBookingAvailable = branch !== undefined && !drawerClosed && canRequestOnlineBooking(branch, now);
 
   const branchServices = useMemo(
@@ -1894,7 +1890,7 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
   const totalDuration = keepOriginal ? previous.duration : pickedServices.reduce((sum, service) => sum + service.duration, 0);
 
   // Evaluate today-only slots (>= exact current time + 60 mins) matched to selected service duration
-  const evaluatedSlots = useMemo(() => {
+  const demoEvaluatedSlots = useMemo(() => {
     if (!branch || drawerClosed) return [];
     const eligible = staff.filter((member) => canTakeBookings(member) && member.assignedBranchId === branch.id &&
       pickedServices.every((service) => !member.assignedServiceIds || member.assignedServiceIds.includes(service.id)));
@@ -1925,6 +1921,15 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
     staff,
     bookings,
   ]);
+
+  const demo = useInteractiveMode((state) => state.demo);
+  const slots = useQuery({
+    queryKey: ['bookee-slots', bookingFlow.branchId, bookingFlow.barberId, bookingFlow.selectedServiceIds, bookingFlow.reschedulingBookingId],
+    enabled: !demo && visible && bookingFlow.step >= 3 && pickedServices.length > 0,
+    queryFn: () => customerSlots(bookingFlow),
+    refetchInterval: 30_000,
+  });
+  const evaluatedSlots = demo ? demoEvaluatedSlots : slots.data ?? [];
 
   const selectedEvaluatedSlot =
     evaluatedSlots.find((s) => s.slot === bookingFlow.timeSlot) ?? null;
@@ -2010,7 +2015,7 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
         return;
       }
       if (!selectedEvaluatedSlot) {
-        showToast({ title: t('ui.booking.noSlotsToday'), tone: 'warning' });
+        showToast({ title: t(!demo && slots.isLoading ? 'app.loading' : 'ui.booking.noSlotsToday'), tone: 'warning' });
         return;
       }
       setConfirmSheetOpen(true);
@@ -2058,9 +2063,9 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
               </Pressable>
 
               <Pressable
-                onPress={() => {
+                onPress={async () => {
                   haptics.light();
-                  const added = toggleSalonFav(branch.id);
+                  const added = (await toggleSalonFav(branch.id));
                   showToast({
                     title: added
                       ? t('ui.toast.addedFav')
@@ -2325,7 +2330,7 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
                         onPress={(e) => {
                           e.stopPropagation();
                           haptics.light();
-                          toggleBarberFav(b.id);
+                          void toggleBarberFav(b.id);
                         }}
                         style={[
                           styles.iconSquareBtn,
@@ -2793,9 +2798,9 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
               disabled={!onlineBookingAvailable}
               accessibilityRole="button"
               accessibilityState={{ disabled: !onlineBookingAvailable }}
-              onPress={() => {
+              onPress={async () => {
                 setConfirmSheetOpen(false);
-                const result = confirmCustomerAppointment();
+                const result = (await confirmCustomerAppointment(selectedEvaluatedSlot && 'startAt' in selectedEvaluatedSlot ? selectedEvaluatedSlot.startAt : undefined));
                 if (!result) {
                   showToast({ title: t('ui.booking.onlineUnavailable'), tone: 'warning' });
                   return;
@@ -2912,22 +2917,22 @@ function SalonPortfolioContent({ now }: { now: Date }) {
   const insets = useSafeAreaInsets();
   const { showToast } = useToast();
 
-  const bookingFlow = useMockAppStore((s) => s.bookingFlow);
-  const branches = useMockAppStore((s) => s.branches);
-  const staff = useMockAppStore((s) => s.staff);
-  const favoriteStaff = useMockAppStore((s) => s.currentUser.favoriteStaffIds);
-  const masterServices = useMockAppStore((s) => s.masterServices);
+  const bookingFlow = useInteractiveStore((s) => s.bookingFlow);
+  const branches = useInteractiveStore((s) => s.branches);
+  const staff = useInteractiveStore((s) => s.staff);
+  const favoriteStaff = useInteractiveStore((s) => s.currentUser.favoriteStaffIds);
+  const masterServices = useInteractiveStore((s) => s.masterServices);
 
-  const closeFullScreenSalonPortfolio = useMockAppStore(
+  const closeFullScreenSalonPortfolio = useInteractiveStore(
     (s) => s.closeFullScreenSalonPortfolio,
   );
-  const openFullScreenSalonBooking = useMockAppStore(
+  const openFullScreenSalonBooking = useInteractiveStore(
     (s) => s.openFullScreenSalonBooking,
   );
-  const toggleBarberFav = useMockAppStore((s) => s.toggleBarberFav);
+  const toggleBarberFav = useInteractiveStore((s) => s.toggleBarberFav);
 
   const branch = branches.find((b) => b.id === bookingFlow.branchId && isPublishedBranch(b));
-  const drawerClosed = useMockAppStore((state) => Boolean(state.cashierVerifications[`${bookingFlow.branchId}:${getLocalTodayIso(now)}`]));
+  const drawerClosed = useInteractiveStore((state) => Boolean(state.cashierVerifications[`${bookingFlow.branchId}:${getLocalTodayIso(now)}`]));
   if (!branch) return null;
 
   const services = masterServices.filter((s) =>
@@ -3205,9 +3210,9 @@ function SalonPortfolioContent({ now }: { now: Date }) {
                   </View>
                 </View>
                 <Pressable
-                  onPress={() => {
+                  onPress={async () => {
                     haptics.light();
-                    const added = toggleBarberFav(b.id);
+                    const added = (await toggleBarberFav(b.id));
                     showToast({
                       title: added
                         ? t('ui.toast.addedFav')
@@ -3250,7 +3255,7 @@ function SalonPortfolioContent({ now }: { now: Date }) {
                   key={ob.id}
                   onPress={() => {
                     haptics.light();
-                    openFullScreenSalonBooking(ob.id);
+                    void openFullScreenSalonBooking(ob.id);
                   }}
                   style={[
                     styles.nestedItemRow,

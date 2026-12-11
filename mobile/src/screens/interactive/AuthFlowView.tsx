@@ -8,6 +8,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppText } from '../../components/AppText';
 import { appConfig } from '../../config/app';
 import { BOOKEE_API_URL } from '../../config/api';
+import { signInWithProvider } from '../../api/bookeeProviders';
+import { useInteractiveMode, useInteractiveStore } from '../../store/interactiveStore';
+import { authFailure, cancelBookeeVerification, enterBookee, linkBookeeProvider, signInWithBookee, startBookeeSignup,
+  useBookeeAuthFlow, verifyBookeeSignup } from '../../store/bookeeAuth';
 import { SUPPORTED_LANGUAGES, useT, type TranslationKey } from '../../i18n';
 import type { InteractiveStackParams } from '../../navigation/InteractiveNavigator';
 import { useMockAppStore, type AppRole, type SignupAccountRole } from '../../store/mockAppStore';
@@ -40,8 +44,8 @@ const DEMO_ROLES: { role: AppRole; label: TranslationKey; icon: IconName }[] = [
 ];
 
 const DEMO_PROVIDER_BUTTONS = [
-  { id: 'google', icon: 'logo-google', label: 'ui.auth.googleDemo' },
-  { id: 'apple', icon: 'logo-apple', label: 'ui.auth.appleDemo' },
+  { id: 'google', icon: 'logo-google', label: 'ui.auth.google' },
+  { id: 'apple', icon: 'logo-apple', label: 'ui.auth.apple' },
 ] as const;
 
 function DemoProviderButtons({ onChoose, disabled, fill = false }: {
@@ -95,10 +99,15 @@ export function AuthFlowView() {
   const { width } = useWindowDimensions();
   const language = useSettingsStore((state) => state.language) ?? 'en';
   const setLanguage = useSettingsStore((state) => state.setLanguage);
-  const authStage = useMockAppStore((state) => state.authStage);
-  const finishSplash = useMockAppStore((state) => state.finishSplash);
-  const pending = useMockAppStore((state) => state.pendingAuthDraft);
-  const pendingProvider = useMockAppStore((state) => state.pendingDemoProvider);
+  const demo = useInteractiveMode((state) => state.demo);
+  const authStage = useInteractiveStore((state) => state.authStage);
+  const finishSplash = useInteractiveStore((state) => state.finishSplash);
+  const demoPending = useMockAppStore((state) => state.pendingAuthDraft);
+  const livePending = useBookeeAuthFlow((state) => state.signup);
+  const pending = demo ? demoPending : livePending;
+  const demoProvider = useMockAppStore((state) => state.pendingDemoProvider);
+  const liveProvider = useBookeeAuthFlow((state) => state.provider);
+  const pendingProvider = demo ? demoProvider : liveProvider;
   const signInWithPassword = useMockAppStore((state) => state.signInWithPassword);
   const continueWithProvider = useMockAppStore((state) => state.continueWithDemoProvider);
   const linkProvider = useMockAppStore((state) => state.linkDemoProvider);
@@ -120,9 +129,11 @@ export function AuthFlowView() {
   const [signupPassword, setSignupPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const signupPhone = normalizeSlMobile(phone);
-  const provisionedOwner = useMockAppStore((state) => role === 'OWNER' && !!signupPhone &&
+  const [claimSalon, setClaimSalon] = useState(false);
+  const demoProvisionedOwner = useMockAppStore((state) => role === 'OWNER' && !!signupPhone &&
     state.registeredUsers.some((user) => !user.isRegistered && user.accountRole === 'OWNER' &&
       normalizeSlMobile(user.phone) === signupPhone && state.branches.some((branch) => branch.ownerId === user.id)));
+  const provisionedOwner = demo ? demoProvisionedOwner : claimSalon;
   const [location, setLocation] = useState<GeoLocation | null>(null);
   const [salonName, setSalonName] = useState('');
   const salon = useSalonLocations();
@@ -143,8 +154,9 @@ export function AuthFlowView() {
   const signupChoice = SIGNUP_ROLES.find((option) => option.role === role)!;
   const signIn = page === 'signIn' && !verifying;
   const providerButton = DEMO_PROVIDER_BUTTONS.find(({ id }) => id === providerChoice);
-  const showPhone = role === 'OWNER' || (!pendingProvider && contact === 'phone');
-  const showEmail = !pendingProvider && (role === 'OWNER' || contact === 'email');
+  const providerContact = pendingProvider?.identity.email;
+  const showPhone = role === 'OWNER' || (!providerContact && contact === 'phone');
+  const showEmail = !providerContact && (role === 'OWNER' || contact === 'email');
 
   useEffect(() => {
     if (authStage !== 'splash') return;
@@ -156,19 +168,21 @@ export function AuthFlowView() {
     if (submitting.current) return;
     setError(undefined);
     if (verifying) {
-      cancelVerification();
+      if (demo) cancelVerification();
+      else cancelBookeeVerification();
       setOtp('');
     } else if (page === 'details') {
       setPage('roles');
     } else {
       clearProvider();
+      useBookeeAuthFlow.setState({ provider: null });
       setLinkPassword('');
       setSignupPassword('');
       setConfirmation('');
       if (pendingProvider) setName((value) => value === pendingProvider.identity.name ? '' : value);
       setPage('signIn');
     }
-  }, [cancelVerification, clearProvider, page, pendingProvider, verifying]);
+  }, [cancelVerification, clearProvider, demo, page, pendingProvider, verifying]);
 
   useEffect(() => {
     if (!verifying && page === 'signIn') return;
@@ -183,6 +197,7 @@ export function AuthFlowView() {
 
   const openSignup = () => {
     clearProvider();
+    useBookeeAuthFlow.setState({ provider: null });
     const suggestedPhone = normalizeSlMobile(identifier);
     const suggestedEmail = normalizeProfileContact('email', identifier);
     if (suggestedPhone) {
@@ -212,17 +227,38 @@ export function AuthFlowView() {
   };
   const submitSignIn = () => {
     Keyboard.dismiss();
-    return submit(() => signInWithPassword({ identifier, password: signInPassword, rememberMe }));
+    return submit(() => (demo ? signInWithPassword : signInWithBookee)({ identifier, password: signInPassword, rememberMe }));
   };
-  const submitSignup = () => submit(() => startSignUp({
+  const submitSignup = () => submit(() => (demo ? startSignUp : startBookeeSignup)({
     name, phone: showPhone ? phone : '', email: showEmail ? email : '', password: signupPassword, confirmPassword: confirmation, accountRole: role,
-    location: location ?? undefined, salonName, salonLocations: salon.locations,
+    location: location ?? undefined, salonName: provisionedOwner ? undefined : salonName, salonLocations: provisionedOwner ? [] : salon.locations,
   }));
-  const submitOtp = () => submit(() => verify(otp));
-  const submitLink = () => submit(() => linkProvider(linkPassword));
+  const submitOtp = () => submit(() => (demo ? verify : verifyBookeeSignup)(otp));
+  const submitLink = () => submit(() => (demo ? linkProvider : linkBookeeProvider)(linkPassword));
   const openProvider = (provider: DemoProvider) => {
     Keyboard.dismiss();
-    setProviderChoice(provider);
+    if (demo) {
+      setProviderChoice(provider);
+      return;
+    }
+    void submit(async () => {
+      try {
+        const result = await signInWithProvider(provider, rememberMe);
+        if (!result) return { ok: true };
+        const { exchange, name: suggestedName } = result;
+        if (exchange.status === 'SIGNED_IN') return enterBookee(exchange);
+        const link = exchange.status === 'LINK_REQUIRED';
+        useBookeeAuthFlow.setState({ provider: {
+          provider, identity: { name: suggestedName, email: exchange.verifiedEmail ?? '' },
+          ticket: exchange.oauthTicket, rememberMe, linkUserId: link ? exchange.verifiedEmail ?? undefined : undefined,
+        } });
+        if (!link) setName(suggestedName);
+        setPage(link ? 'link' : 'roles');
+        return { ok: true };
+      } catch {
+        return authFailure('ui.auth.sessionUnavailable');
+      }
+    });
   };
   const selectProviderIdentity = (provider: DemoProvider, identity: DemoProviderIdentity) => {
     setProviderChoice(null);
@@ -390,7 +426,7 @@ export function AuthFlowView() {
           {currentPage === 'link' && pendingProvider && (
             <>
               <View style={styles.heading}>
-                <AppText variant="display">{t('ui.auth.linkDemoAccount')}</AppText>
+                <AppText variant="display">{t('ui.auth.linkProviderAccount')}</AppText>
                 <AppText variant="body" tone="secondary">
                   {t('ui.auth.linkDemoHelp', { email: pendingProvider.identity.email })}
                 </AppText>
@@ -417,7 +453,7 @@ export function AuthFlowView() {
               <Card padding="lg" style={styles.form}>
                 <Input label={t('ui.auth.fullNameLabel')} value={name} onChangeText={setName} autoComplete="name"
                   leftIcon="person-outline" placeholder={t('ui.auth.fullNamePlaceholder')} />
-                {role === 'CUSTOMER' && !pendingProvider && <SegmentedControl
+                {role === 'CUSTOMER' && !providerContact && <SegmentedControl
                   options={[{ key: 'phone', label: t('ui.auth.phoneLabel') }, { key: 'email', label: t('ui.auth.emailLabel') }]}
                   value={contact} onChange={(value) => { setContact(value); setError(undefined); }} />}
                 {showPhone && <Input label={t('ui.auth.phoneLabel')} value={phone} onChangeText={setPhone} autoComplete="tel"
@@ -426,9 +462,11 @@ export function AuthFlowView() {
                   value={email} onChangeText={setEmail} autoComplete="email"
                   autoCapitalize="none" autoCorrect={false} keyboardType="email-address" leftIcon="mail-outline" />}
                 {pendingProvider && <View style={styles.heading}>
-                  <AppText variant="label">{t('ui.auth.demoAccountEmail')}</AppText>
+                  <AppText variant="label">{t('ui.auth.providerAccountEmail')}</AppText>
                   <AppText variant="bodySmall" tone="secondary">{pendingProvider.identity.email}</AppText>
                 </View>}
+                {!demo && role === 'OWNER' && <TextButton
+                  label={t(claimSalon ? 'ui.salon.createSalon' : 'ui.auth.claimSalon')} onPress={() => setClaimSalon((value) => !value)} />}
                 {role === 'OWNER' && (provisionedOwner ? (
                   <AppText variant="bodySmall" tone="secondary">{t('ui.auth.provisionedOwner')}</AppText>
                 ) : (
@@ -470,7 +508,7 @@ export function AuthFlowView() {
                   keyboardType="number-pad" textContentType="oneTimeCode" maxLength={DEMO_PROFILE_CODE.length}
                   style={styles.codeInput} error={error ? t(error) : undefined} />
                 <Button label={t('ui.auth.verifyCode')} disabled={otp.length !== DEMO_PROFILE_CODE.length} loading={busy} rightIcon="checkmark" onPress={submitOtp} />
-                <TextButton label={t('ui.auth.useDemoCode', { code: DEMO_PROFILE_CODE })} size="sm" onPress={() => { setOtp(DEMO_PROFILE_CODE); setError(undefined); }} />
+                {demo && <TextButton label={t('ui.auth.useDemoCode', { code: DEMO_PROFILE_CODE })} size="sm" onPress={() => { setOtp(DEMO_PROFILE_CODE); setError(undefined); }} />}
               </Card>
             </>
           )}
@@ -492,7 +530,7 @@ export function AuthFlowView() {
       <BottomSheet visible={demoOpen} onClose={() => setDemoOpen(false)} title={t('ui.auth.previewDemo')}>
         <AppText variant="caption">{t('ui.auth.demoPassword', { password: DEMO_ACCOUNT_PASSWORD })}</AppText>
         {DEMO_ROLES.map(({ role: demoRole, label, icon }) => <Button key={demoRole} label={t(label)} leftIcon={icon}
-          variant="secondary" size="sm" onPress={() => { setDemoOpen(false); quickDemoLogin(demoRole); }} />)}
+          variant="secondary" size="sm" onPress={() => { setDemoOpen(false); quickDemoLogin(demoRole); useInteractiveMode.setState({ demo: true }); }} />)}
       </BottomSheet>
       {providerChoice && providerButton && (
         <BottomSheet visible onClose={() => setProviderChoice(null)} title={t(providerButton.label)} subtitle={t('ui.auth.demoProviderHelp')}>

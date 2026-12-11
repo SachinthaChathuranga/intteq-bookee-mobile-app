@@ -1,3 +1,6 @@
+import { useInfiniteQuery, useMutation } from '@tanstack/react-query';
+import { bookee } from '../../api/bookee';
+import { useInteractiveMode } from '../../store/interactiveStore';
 import { useState } from 'react';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -6,7 +9,8 @@ import { ScrollView, StyleSheet, View } from 'react-native';
 import { AppText } from '../../components/AppText';
 import { getSalonStatus, validateSalonLocations } from '../../features/salon/onboarding';
 import { useT } from '../../i18n';
-import { useMockAppStore, type SalonBranch } from '../../store/mockAppStore';
+import { type SalonBranch } from '../../store/mockAppStore';
+import { useInteractiveStore } from '../../store/interactiveStore';
 import { isValidSlMobile } from '../../utils/phone';
 import { BottomSheet, Button, Card, ConfirmationDialog, Input, SegmentedControl, spacing, StatusDotLabel, useToast } from '../../ui';
 import { SalonLocationFields, useSalonLocations } from './SalonLocationFields';
@@ -21,15 +25,16 @@ const salonStatusLabels = {
 export function SuperAdminWorkspace() {
   const t = useT();
   const navigation = useNavigation<NativeStackNavigationProp<InteractiveStackParams>>();
-  const signOut = useMockAppStore((state) => state.signOutToAuth);
-  const switchRole = useMockAppStore((state) => state.switchRole);
-  const branches = useMockAppStore((state) => state.branches);
-  const users = useMockAppStore((state) => state.registeredUsers);
-  const review = useMockAppStore((state) => state.reviewSalon);
-  const rename = useMockAppStore((state) => state.renameSalon);
+  const signOut = useInteractiveStore((state) => state.signOutToAuth);
+  const switchRole = useInteractiveStore((state) => state.switchRole);
+  const branches = useInteractiveStore((state) => state.branches);
+  const users = useInteractiveStore((state) => state.registeredUsers);
+  const review = useInteractiveStore((state) => state.reviewSalon);
+  const rename = useInteractiveStore((state) => state.renameSalon);
   const { showToast } = useToast();
   const [creating, setCreating] = useState(false);
-  const [view, setView] = useState<'requests' | 'published' | 'rejected'>('requests');
+  const [view, setView] = useState<'requests' | 'published' | 'rejected' | 'accounts'>('requests');
+  const demo = useInteractiveMode((state) => state.demo);
   const [editing, setEditing] = useState<SalonBranch>();
   const [draftName, setDraftName] = useState('');
   const [rejecting, setRejecting] = useState<SalonBranch>();
@@ -48,8 +53,8 @@ export function SuperAdminWorkspace() {
     return status === 'PENDING' || status === 'ON_HOLD';
   });
 
-  const applyReview = (branch: SalonBranch, action: 'accept' | 'hold' | 'resume' | 'reject') => {
-    if (!review(branch.id, action)) return;
+  const applyReview = async (branch: SalonBranch, action: 'accept' | 'hold' | 'resume' | 'reject') => {
+    if (!(await review(branch.id, action))) return;
     showToast({ title: t(action === 'accept' ? 'ui.salon.published' : 'ui.salon.statusUpdated'), tone: 'success' });
   };
   if (creating) return <CreateSalonForm onClose={() => setCreating(false)} onCreated={() => setView('published')} />;
@@ -69,7 +74,9 @@ export function SuperAdminWorkspace() {
           { key: 'requests', label: t('ui.salon.salonRequests') },
           { key: 'published', label: t('ui.salon.live') },
           { key: 'rejected', label: t('ui.salon.rejected') },
+          ...(!demo ? [{ key: 'accounts' as const, label: t('admin.accounts') }] : []),
         ]} />
+        {view === 'accounts' ? <AdminAccounts /> : <>
         {!results.length && <Card><AppText variant="caption">{t(view === 'requests' ? 'ui.salon.noRequests' : 'ui.salon.noResults')}</AppText></Card>}
         {results.map((locations) => {
           const salon = locations[0]!;
@@ -105,6 +112,7 @@ export function SuperAdminWorkspace() {
             </Card>
           );
         })}
+        </>}
         <View style={styles.stack}>
           <Button label={t('workspace.backToCustomer')} variant="secondary" leftIcon="swap-horizontal-outline"
             onPress={() => switchRole('customer')} />
@@ -113,8 +121,8 @@ export function SuperAdminWorkspace() {
       </ScrollView>
       <BottomSheet visible={!!editing} title={t('ui.salon.rename')} onClose={() => setEditing(undefined)}
         footer={<Button label={t('common.save')} disabled={!draftName.trim() || draftName.trim() === editing?.groupName}
-          onPress={() => {
-            if (editing && rename(editing.id, draftName)) {
+          onPress={async () => {
+            if (editing && (await rename(editing.id, draftName))) {
               setEditing(undefined);
               showToast({ title: t('ui.salon.nameUpdated'), tone: 'success' });
             }
@@ -131,21 +139,73 @@ export function SuperAdminWorkspace() {
   );
 }
 
+type Account = { id: string; name: string; email: string | null; phone: string | null; status: 'ACTIVE' | 'SUSPENDED' };
+
+function AdminAccounts() {
+  const t = useT();
+  const actorId = useInteractiveStore((state) => state.currentUser.id);
+  const [draft, setDraft] = useState('');
+  const [search, setSearch] = useState('');
+  const [decision, setDecision] = useState<Account>();
+  const { showToast } = useToast();
+  const query = useInfiniteQuery({
+    queryKey: ['bookee-admin-accounts', actorId, search],
+    initialPageParam: '',
+    queryFn: ({ pageParam }) => bookee<{ items: Account[]; nextCursor: string | null }>(
+      `/admin/accounts?limit=30&search=${encodeURIComponent(search)}${pageParam ? '&before=' + pageParam : ''}`,
+    ),
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
+  });
+  const update = useMutation({
+    mutationFn: (account: Account) => bookee(`/admin/accounts/${account.id}/status`, 'PATCH',
+      { status: account.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE' }),
+    onSuccess: async () => { setDecision(undefined); await query.refetch(); },
+    onError: () => showToast({ title: t('ui.action.saveFailed'), tone: 'warning' }),
+  });
+  const items = query.data?.pages.flatMap((page) => page.items) ?? [];
+  return <View style={styles.stack}>
+    <Input label={t('admin.accountsSearch')} value={draft} onChangeText={setDraft}
+      returnKeyType="search" onSubmitEditing={() => setSearch(draft.trim())} autoCapitalize="none" />
+    <Button label={t('common.search')} variant="secondary" onPress={() => setSearch(draft.trim())} />
+    {query.isError ? <Button label={t('common.retry')} onPress={() => { void query.refetch(); }} />
+      : query.isLoading || !items.length ? <AppText>{t(query.isLoading ? 'app.loading' : 'admin.accountsEmpty')}</AppText> : null}
+    {items.map((account) => <Card key={account.id} style={styles.stack}>
+      <View style={styles.titleRow}>
+        <View style={styles.identity}>
+          <AppText variant="bodyBold">{account.name}</AppText>
+          <AppText variant="caption">{[account.phone, account.email].filter(Boolean).join(' · ')}</AppText>
+        </View>
+        <StatusDotLabel label={t(account.status === 'ACTIVE' ? 'admin.accountActive' : 'admin.accountSuspended')}
+          tone={account.status === 'ACTIVE' ? 'success' : 'danger'} />
+      </View>
+      {account.id !== actorId && <Button size="sm" fullWidth={false} variant={account.status === 'ACTIVE' ? 'danger' : 'secondary'}
+        label={t(account.status === 'ACTIVE' ? 'admin.suspend' : 'admin.activate')} onPress={() => setDecision(account)} />}
+    </Card>)}
+    {query.hasNextPage && <Button variant="secondary" label={t('ui.deletion.loadMore')} loading={query.isFetchingNextPage}
+      onPress={() => { void query.fetchNextPage(); }} />}
+    <ConfirmationDialog visible={Boolean(decision)} title={t(decision?.status === 'ACTIVE' ? 'admin.suspendTitle' : 'admin.activateTitle',
+      { name: decision?.name ?? '' })}
+      confirmLabel={t(decision?.status === 'ACTIVE' ? 'admin.suspend' : 'admin.activate')} cancelLabel={t('common.cancel')}
+      onCancel={() => { if (!update.isPending) setDecision(undefined); }}
+      onConfirm={() => { if (decision && !update.isPending) update.mutate(decision); }} />
+  </View>;
+}
+
 function CreateSalonForm({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
   const t = useT();
   const { showToast } = useToast();
-  const create = useMockAppStore((state) => state.createSalonAsAdmin);
+  const create = useInteractiveStore((state) => state.createSalonAsAdmin);
   const [name, setName] = useState('');
   const [ownerName, setOwnerName] = useState('');
   const [phone, setPhone] = useState('');
   const salon = useSalonLocations();
 
-  const submit = () => {
+  const submit = async () => {
     if (!name.trim() || !ownerName.trim() || !isValidSlMobile(phone)) {
       showToast({ title: t('ui.salon.ownerDetailsRequired'), tone: 'warning' });
     } else if (!validateSalonLocations(name, salon.locations)) {
       showToast({ title: t('ui.salon.completeLocations'), tone: 'warning' });
-    } else if (create({ name, ownerName, phone, locations: salon.locations })) {
+    } else if ((await create({ name, ownerName, phone, locations: salon.locations }))) {
       onClose();
       onCreated();
       showToast({ title: t('ui.salon.published'), tone: 'success' });

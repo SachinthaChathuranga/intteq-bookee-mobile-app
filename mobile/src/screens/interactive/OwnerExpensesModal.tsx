@@ -1,3 +1,5 @@
+import { expenseModel, useBookeeExpenses } from '../../features/salon/bookeeMoney';
+import { useInteractiveMode } from '../../store/interactiveStore';
 import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
@@ -6,7 +8,8 @@ import type { InteractiveStackParams } from '../../navigation/InteractiveNavigat
 import { WorkspacePage } from './OwnerBarberDetailModal';
 import { AppText } from '../../components/AppText';
 import { useT } from '../../i18n';
-import { useMockAppStore, type ExpenseCategory } from '../../store/mockAppStore';
+import { type ExpenseCategory } from '../../store/mockAppStore';
+import { useInteractiveStore } from '../../store/interactiveStore';
 import { useTheme } from '../../theme/ThemeProvider';
 import { Button, Card, ConfirmationDialog, IconButton, Input, haptics, radius, spacing, useToast } from '../../ui';
 import { getLocalTodayIso } from '../../utils/bookingSlots';
@@ -22,45 +25,52 @@ export function OwnerExpensesScreen({ navigation, route }: NativeStackScreenProp
   const t = useT();
   const { colors } = useTheme();
   const { showToast } = useToast();
-  const role = useMockAppStore((state) => state.role);
-  const user = useMockAppStore((state) => state.currentUser);
-  const member = useMockAppStore(getStaffWorkspaceMember);
-  const branch = useMockAppStore((state) => state.branches.find((item) => item.id === route.params.branchId));
-  const bookings = useMockAppStore((state) => state.bookings);
-  const payouts = useMockAppStore((state) => state.barberPayouts);
-  const expenses = useMockAppStore((state) => state.dailyExpenses);
-  const openings = useMockAppStore((state) => state.openingPettyCash);
-  const adjustments = useMockAppStore((state) => state.closingPettyCashAdjustments);
-  const addExpense = useMockAppStore((state) => state.addDailyExpense);
-  const voidExpense = useMockAppStore((state) => state.voidExpense);
-  const verifications = useMockAppStore((state) => state.cashierVerifications);
+  const role = useInteractiveStore((state) => state.role);
+  const user = useInteractiveStore((state) => state.currentUser);
+  const member = useInteractiveStore(getStaffWorkspaceMember);
+  const branch = useInteractiveStore((state) => state.branches.find((item) => item.id === route.params.branchId));
+  const bookings = useInteractiveStore((state) => state.bookings);
+  const payouts = useInteractiveStore((state) => state.barberPayouts);
+  const expenses = useInteractiveStore((state) => state.dailyExpenses);
+  const openings = useInteractiveStore((state) => state.openingPettyCash);
+  const adjustments = useInteractiveStore((state) => state.closingPettyCashAdjustments);
+  const addExpense = useInteractiveStore((state) => state.addDailyExpense);
+  const voidExpense = useInteractiveStore((state) => state.voidExpense);
+  const verifications = useInteractiveStore((state) => state.cashierVerifications);
   const [category, setCategory] = useState<ExpenseCategory>('TEA');
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
   const [pendingVoid, setPendingVoid] = useState<string | null>(null);
   const today = getLocalTodayIso();
   const date = route.params.date ?? today;
-  const closed = Boolean(verifications[`${route.params.branchId}:${date}`]);
-  const canAdd = !closed && !branch?.archived && canRecordExpenseOn(role, date, today);
+  const demo = useInteractiveMode((state) => state.demo);
+  const expenseQuery = useBookeeExpenses(route.params.branchId, date, Boolean(branch) && canViewExpenseOn(role, date, today));
+  const closed = expenseQuery.data?.closed ?? Boolean(verifications[`${route.params.branchId}:${date}`]);
+  const canAdd = !demo ? Boolean(expenseQuery.data?.canAdd) : !closed && !branch?.archived && canRecordExpenseOn(role, date, today);
 
   if (!canViewExpenseOn(role, date, today) || !branch || !canManageBranch(role, member, branch.id) ||
     (role === 'owner' && !isOwnedBranch(branch, user.id))) {
     return <WorkspacePage title={t('ui.expenses.title')} onBack={navigation.goBack}>{null}</WorkspacePage>;
   }
 
-  const entries = expenses.filter((expense) => expense.branchId === branch.id && expense.date === date);
-  const total = roundMoney(entries.reduce((sum, expense) => sum + (expense.voidedBy ? 0 : expense.amount), 0));
-  const cash = canAccessCashier(role, member, branch, user.id)
+  const entries = !demo ? (expenseQuery.data?.entries ?? []).map((entry) => expenseModel(entry, branch.id)) : expenses.filter((expense) => expense.branchId === branch.id && expense.date === date);
+  const total = expenseQuery.data?.totalLkr ?? roundMoney(entries.reduce((sum, expense) => sum + (expense.voidedBy ? 0 : expense.amount), 0));
+  const cash = !demo ? expenseQuery.data?.cash && { closing: expenseQuery.data.cash.cashInDrawerLkr } : canAccessCashier(role, member, branch, user.id)
     ? summarizePettyCash(branch.id, date, bookings, expenses, openings, adjustments, payouts)
     : null;
 
-  const saveExpense = () => {
+  if (!demo && !expenseQuery.data) return <WorkspacePage title={t('ui.expenses.title')} onBack={navigation.goBack}>
+    {expenseQuery.isError ? <Button label={t('ui.expenses.saveUnavailable')} onPress={() => { void expenseQuery.refetch(); }} />
+      : <AppText>{t('app.loading')}</AppText>}
+  </WorkspacePage>;
+
+  const saveExpense = async () => {
     const value = parseCashAmount(amount);
     if (value === null || value <= 0) {
       showToast({ title: t('ui.expenses.invalidAmount'), tone: 'warning' });
       return;
     }
-    if (!addExpense({ branchId: branch.id, date, category, amount: value, note: note.trim() })) {
+    if (!(await addExpense({ branchId: branch.id, date, category, amount: value, note: note.trim() }))) {
       showToast({ title: t('ui.expenses.saveUnavailable'), tone: 'warning' });
       return;
     }
@@ -121,7 +131,7 @@ export function OwnerExpensesScreen({ navigation, route }: NativeStackScreenProp
                 {expense.voidedBy && <AppText variant="caption" tone="muted">{t('ui.audit.voided', { name: expense.voidedBy.name })}</AppText>}
               </View>
               <AppText variant="bodyBold" tone={expense.voidedBy ? 'muted' : 'danger'} style={styles.end}>{formatCurrency(expense.amount)}</AppText>
-              {role === 'owner' && !closed && !expense.voidedBy && <IconButton icon="close-circle-outline" variant="subtle"
+              {(demo ? role === 'owner' && !closed : expenseQuery.data?.canVoid) && !expense.voidedBy && <IconButton icon="close-circle-outline" variant="subtle"
                 accessibilityLabel={t('ui.audit.voidExpense')} onPress={() => setPendingVoid(expense.id)} />}
             </View>
           )) : <AppText variant="caption" style={styles.entriesHeading}>{t('ui.expenses.empty')}</AppText>}
@@ -133,8 +143,8 @@ export function OwnerExpensesScreen({ navigation, route }: NativeStackScreenProp
       </ScrollView>
       <ConfirmationDialog visible={pendingVoid !== null} title={t('ui.audit.voidExpense')} description={t('ui.audit.voidConfirm')}
         cancelLabel={t('common.cancel')} confirmLabel={t('ui.audit.voidExpense')} onCancel={() => setPendingVoid(null)}
-        onConfirm={() => {
-          const saved = pendingVoid !== null && voidExpense(pendingVoid);
+        onConfirm={async () => {
+          const saved = pendingVoid !== null && (await voidExpense(pendingVoid, branch.id));
           setPendingVoid(null);
           showToast({ title: t(saved ? 'ui.audit.entryVoided' : 'ui.audit.changeUnavailable'), tone: saved ? 'success' : 'warning' });
         }} />

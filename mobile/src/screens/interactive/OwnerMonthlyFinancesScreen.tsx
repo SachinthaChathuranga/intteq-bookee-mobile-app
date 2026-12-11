@@ -1,3 +1,5 @@
+import { monthlyFinance, useBookeeReports } from '../../features/salon/bookeeMoney';
+import { useInteractiveMode } from '../../store/interactiveStore';
 import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useMemo, useState } from 'react';
@@ -7,7 +9,7 @@ import { summarizeMonthlyFinances } from '../../features/salon/branchReports';
 import { isOwnedBranch } from '../../features/salon/staffScheduling';
 import { useT } from '../../i18n';
 import type { InteractiveStackParams } from '../../navigation/InteractiveNavigator';
-import { useMockAppStore } from '../../store/mockAppStore';
+import { useInteractiveStore } from '../../store/interactiveStore';
 import { useSettingsStore } from '../../store/settingsStore';
 import { useTheme } from '../../theme/ThemeProvider';
 import { BottomSheet, Button, Card, IconButton, radius, spacing } from '../../ui';
@@ -27,12 +29,12 @@ export function OwnerMonthlyFinancesScreen({ navigation }: NativeStackScreenProp
   const t = useT();
   const { colors } = useTheme();
   const language = useSettingsStore((state) => state.language) ?? 'en';
-  const role = useMockAppStore((state) => state.role);
-  const user = useMockAppStore((state) => state.currentUser);
-  const allBranches = useMockAppStore((state) => state.branches);
-  const bookings = useMockAppStore((state) => state.bookings);
-  const expenses = useMockAppStore((state) => state.dailyExpenses);
-  const payouts = useMockAppStore((state) => state.barberPayouts);
+  const role = useInteractiveStore((state) => state.role);
+  const user = useInteractiveStore((state) => state.currentUser);
+  const allBranches = useInteractiveStore((state) => state.branches);
+  const bookings = useInteractiveStore((state) => state.bookings);
+  const expenses = useInteractiveStore((state) => state.dailyExpenses);
+  const payouts = useInteractiveStore((state) => state.barberPayouts);
   const [branchId, setBranchId] = useState<string | null>(null);
   const [branchPicker, setBranchPicker] = useState(false);
   const [offset, setOffset] = useState(0);
@@ -40,10 +42,14 @@ export function OwnerMonthlyFinancesScreen({ navigation }: NativeStackScreenProp
   const { start, end, label } = getMonth(today, offset, language);
   const branches = useMemo(() => allBranches.filter((branch) => isOwnedBranch(branch, user.id)), [allBranches, user.id]);
   const selected = branches.find((branch) => branch.id === branchId);
-  const report = useMemo(() => summarizeMonthlyFinances({
+  const demo = useInteractiveMode((state) => state.demo);
+  const query = useBookeeReports(start, end, branchId, role === 'owner');
+  const demoReport = useMemo(() => summarizeMonthlyFinances({
     branchIds: selected ? [selected.id] : branches.map((branch) => branch.id),
     startIso: start, endIso: end, bookings, expenses, payouts,
   }), [selected, branches, start, end, bookings, expenses, payouts]);
+
+  const report = demo ? demoReport : query.data && monthlyFinance(query.data);
 
   return (
     <WorkspacePage title={t('ui.owner.monthlyFinances')} onBack={navigation.goBack}>
@@ -58,7 +64,8 @@ export function OwnerMonthlyFinancesScreen({ navigation }: NativeStackScreenProp
             <IconButton icon="chevron-forward" variant="subtle" accessibilityLabel={t('ui.payroll.nextPeriod')}
               disabled={offset === 0} onPress={() => setOffset((current) => current - 1)} />
           </View>
-          <Card padding="none">
+          {!report && <AppText>{t(query.isError ? 'ui.expenses.saveUnavailable' : 'app.loading')}</AppText>}
+          {report && <><Card padding="none">
             <AppText variant="bodyBold" style={styles.cell}>{t('ui.expenses.monthTotal')}</AppText>
             {columns.map(({ key, label: columnLabel, tone }) => <View key={key}
               style={[styles.totalRow, { borderTopColor: colors.divider }]}>
@@ -83,6 +90,7 @@ export function OwnerMonthlyFinancesScreen({ navigation }: NativeStackScreenProp
               </View>
             </ScrollView>
           </Card> : <Card><AppText variant="caption">{t('ui.owner.noMonthlyFinances')}</AppText></Card>}
+          </>}
         </ScrollView>
         <BottomSheet visible={branchPicker} onClose={() => setBranchPicker(false)} title={t('ui.owner.branchFilter')}>
           {[{ id: null, name: t('ui.owner.allBranches') }, ...branches].map((branch) => {

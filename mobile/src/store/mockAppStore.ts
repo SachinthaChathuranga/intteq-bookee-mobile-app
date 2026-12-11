@@ -1,4 +1,4 @@
-import { create } from 'zustand';
+import { create, type StateCreator } from 'zustand';
 import type { TranslationKey } from '../i18n/en';
 import { getStaffAdvances, getStaffPayBalances, planStaffPayments, roundMoney, staffWorkdayKey, summarizeStaffWorkdays, validateBonusTiers, type BonusTier, type StaffWorkday } from '../features/salon/payroll';
 import { useBonusSettingsStore } from '../features/salon/bonusSettingsStore';
@@ -213,6 +213,7 @@ interface CashierVerification {
 }
 
 export interface GalleryItem {
+  id?: string;
   title: string;
   tone: ServiceTone;
   coverIndex?: number;
@@ -238,8 +239,11 @@ export interface SalonBranch {
   manualStatus?: boolean;
   onlineBookingsPaused?: boolean;
   openHours: string;
+  timeZone?: string;
   workingHours?: BranchHoursDay[];
   rating: number;
+  barberCount?: number;
+  serviceCount?: number;
   isFavorite: boolean;
   description: string;
   coverIndex?: number;
@@ -250,6 +254,10 @@ export interface SalonBranch {
 
 export interface SalonBooking {
   id: string;
+  queueEntryId?: string;
+  startsAt?: string;
+  historicalBarberName?: string;
+  historicalBarberArchived?: boolean;
   branchId: string;
   barberId: string;
   customerName: string;
@@ -325,7 +333,7 @@ function findUserByIdentifier(users: RegisteredUser[], rawIdentifier: string, al
   }) ?? null;
 }
 
-interface MockAppState {
+export interface MockAppState {
   authStage: AuthStage;
   currentUser: RegisteredUser;
   registeredUsers: RegisteredUser[];
@@ -433,7 +441,7 @@ interface MockAppState {
   setBookingCategory: (catId: string) => void;
   toggleBookingService: (serviceId: string) => void;
   setBookingTimeSlot: (timeSlot: string) => void;
-  confirmCustomerAppointment: () => {
+  confirmCustomerAppointment: (startAt?: string) => {
     slot: string;
     isReschedule: boolean;
     routedTo: BookingRequestTarget;
@@ -551,8 +559,8 @@ interface MockAppState {
     },
   ) => boolean;
   addDailyExpense: (input: Omit<DailyExpense, 'id' | 'createdBy' | 'voidedBy'>) => boolean;
-  voidExpense: (expenseId: string) => boolean;
-  voidPayout: (payoutId: string) => boolean;
+  voidExpense: (expenseId: string, branchId?: string) => boolean;
+  voidPayout: (payoutId: string, branchId?: string) => boolean;
   reopenCashier: (branchId: string, date: string) => boolean;
   cancelExpiredBookings: (branchId: string, date: string) => number;
   updatePettyCash: (branchId: string, date: string, amounts: { opening?: number; closing?: number }) => boolean;
@@ -566,7 +574,7 @@ interface MockAppState {
   setStaffServices: (staffId: string, serviceIds: string[]) => boolean;
   ensureOwnerStaff: () => void;
   openMyBarberQueue: (staffId: string) => void;
-  settleStaffDays: (staffId: string, dates: string[], expectedAmount: number, branchId?: string) => number | null;
+  settleStaffDays: (staffId: string, dates: string[], expectedAmount: number, branchId?: string, quoted?: { key: string; cashDue: number }[]) => number | null;
   recordWorkdays: () => void;
   saveOwnerBonusTiers: (tiers: BonusTier[]) => boolean;
   recordStaffAdvance: (staffId: string, amount: number, branchId?: string) => boolean;
@@ -919,7 +927,7 @@ async function completeDemoSignup(get: ReadAppState, set: UpdateAppState, draft:
   return openDemoSession(get, set, user, provider?.rememberMe ?? false, attempt, update);
 }
 
-export const useMockAppStore = create<MockAppState>((set, get) => ({
+const createInteractiveState: StateCreator<MockAppState> = (set, get) => ({
   authStage: 'splash',
   currentUser: INITIAL_USERS[0]!,
   registeredUsers: INITIAL_USERS,
@@ -3278,7 +3286,10 @@ export const useMockAppStore = create<MockAppState>((set, get) => ({
     });
     return true;
   },
-}));
+});
+
+export const createInteractiveStore = () => create<MockAppState>(createInteractiveState);
+export const useMockAppStore = createInteractiveStore();
 
 let demoDirectoryReady = false;
 let demoBootstrap: Promise<void> | undefined;

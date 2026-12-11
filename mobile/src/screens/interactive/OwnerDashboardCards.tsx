@@ -1,9 +1,11 @@
+import { useBookeeReports } from '../../features/salon/bookeeMoney';
 import { Ionicons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { useMinuteClock } from '../../hooks/useMinuteClock';
 import { AppText } from '../../components/AppText';
 import { useT } from '../../i18n';
-import { useMockAppStore, type SalonBranch } from '../../store/mockAppStore';
+import { type SalonBranch } from '../../store/mockAppStore';
+import { useInteractiveStore } from '../../store/interactiveStore';
 import { useTheme } from '../../theme/ThemeProvider';
 import { Card, getShadow, haptics, radius, spacing, StatusDotLabel } from '../../ui';
 import { canTakeBookings, isOwnedBranch } from '../../features/salon/staffScheduling';
@@ -20,14 +22,15 @@ interface Props {
 export function OwnerDashboardCards({ onOpenBranch, onAssignBarbers }: Props) {
   const t = useT();
   const { colors, gradients } = useTheme();
-  const ownerId = useMockAppStore((s) => s.currentUser.id);
-  const branches = useMockAppStore((s) => s.branches).filter((branch) => isOwnedBranch(branch, ownerId));
-  const staff = useMockAppStore((s) => s.staff);
-  const bookings = useMockAppStore((s) => s.bookings);
+  const ownerId = useInteractiveStore((s) => s.currentUser.id);
+  const branches = useInteractiveStore((s) => s.branches).filter((branch) => isOwnedBranch(branch, ownerId));
+  const staff = useInteractiveStore((s) => s.staff);
+  const bookings = useInteractiveStore((s) => s.bookings);
   const now = useMinuteClock();
   const today = getLocalTodayIso(now);
+  const report = useBookeeReports(today, today);
   const allTodayBookings = bookings.filter((booking) => getBookingIsoDate(booking) === today && booking.status !== 'CANCELLED' && branches.some((branch) => branch.id === booking.branchId));
-  const allIncome = allTodayBookings.filter((booking) => booking.status === 'COMPLETED').reduce((sum, booking) => sum + booking.amount, 0);
+  const allIncome = report.data?.daily.reduce((total, row) => total + row.income, 0) ?? allTodayBookings.filter((booking) => booking.status === 'COMPLETED').reduce((sum, booking) => sum + booking.amount, 0);
   const allBarbers = staff.filter((member) => canTakeBookings(member) && branches.some((branch) => branch.id === member.assignedBranchId)).length;
 
   return <View style={styles.list}>
@@ -44,7 +47,7 @@ export function OwnerDashboardCards({ onOpenBranch, onAssignBarbers }: Props) {
       <View style={[styles.heroMeta, { borderTopColor: colors.inkBorder }]}>
         <View style={styles.heroStat}>
           <Ionicons name="calendar-outline" size={14} color={colors.onInkMuted} />
-          <AppText variant="caption" style={{ color: colors.onInk }}>{t('ui.owner.bookingsValue', { count: allTodayBookings.length })}</AppText>
+          <AppText variant="caption" style={{ color: colors.onInk }}>{t('ui.owner.bookingsValue', { count: report.data?.daily.reduce((total, row) => total + row.bookingCount, 0) ?? allTodayBookings.length })}</AppText>
         </View>
         <View style={styles.heroStat}>
           <Ionicons name="people-outline" size={15} color={colors.onInkMuted} />
@@ -56,7 +59,8 @@ export function OwnerDashboardCards({ onOpenBranch, onAssignBarbers }: Props) {
     {branches.map((branch) => {
       const open = branchOpenNow(branch, now);
       const todayBookings = bookings.filter((booking) => booking.branchId === branch.id && getBookingIsoDate(booking) === today && booking.status !== 'CANCELLED');
-      const income = todayBookings.filter((booking) => booking.status === 'COMPLETED').reduce((sum, booking) => sum + booking.amount, 0);
+      const row = report.data?.daily.find((item) => item.branchId === branch.id);
+      const income = row?.income ?? todayBookings.filter((booking) => booking.status === 'COMPLETED').reduce((sum, booking) => sum + booking.amount, 0);
       const activeBarbers = staff.filter((member) => canTakeBookings(member) && member.assignedBranchId === branch.id).length;
       return <View key={branch.id} style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border, experimental_backgroundImage: gradients.card }, getShadow(colors, 'sm')]}>
         <Pressable accessibilityRole="button" onPress={() => onOpenBranch(branch.id)}
@@ -90,14 +94,14 @@ export function OwnerDashboardCards({ onOpenBranch, onAssignBarbers }: Props) {
 export function OnlineBookingsButton({ branch }: { branch: SalonBranch }) {
   const t = useT();
   const { colors } = useTheme();
-  const setPaused = useMockAppStore((state) => state.setOnlineBookingsPaused);
+  const setPaused = useInteractiveStore((state) => state.setOnlineBookingsPaused);
   const paused = branch.onlineBookingsPaused === true;
   return (
     <Pressable
       accessibilityRole="button"
       onPress={() => {
         haptics.selection();
-        setPaused(branch.id, !paused);
+        void setPaused(branch.id, !paused);
       }}
       style={({ pressed }) => [styles.footerAction, {
         backgroundColor: paused || pressed ? colors.primaryLight : colors.surface,

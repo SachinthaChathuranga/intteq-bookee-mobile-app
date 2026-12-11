@@ -6,7 +6,7 @@ import { appConfig } from '../../config/app';
 import { useT } from '../../i18n';
 import type { TranslationKey } from '../../i18n/en';
 import type { InteractiveStackParams } from '../../navigation/InteractiveNavigator';
-import { useMockAppStore } from '../../store/mockAppStore';
+import { useInteractiveStore } from '../../store/interactiveStore';
 import { Avatar, BottomSheet, Button, Card, Input, spacing, useToast } from '../../ui';
 import { DEMO_PROFILE_CODE, type ProfileContactField } from '../../utils/profileContact';
 import { BranchPhotoPicker } from './BranchPhotoPicker';
@@ -22,11 +22,11 @@ const contactError = {
 export function EditAccountProfileScreen({ navigation }: NativeStackScreenProps<InteractiveStackParams, 'EditProfile'>) {
   const t = useT();
   const { showToast } = useToast();
-  const user = useMockAppStore((state) => state.currentUser);
-  const save = useMockAppStore((state) => state.updateCurrentUser);
-  const request = useMockAppStore((state) => state.requestProfileContactChange);
-  const verify = useMockAppStore((state) => state.verifyProfileContactChange);
-  const cancel = useMockAppStore((state) => state.cancelProfileContactChange);
+  const user = useInteractiveStore((state) => state.currentUser);
+  const save = useInteractiveStore((state) => state.updateCurrentUser);
+  const request = useInteractiveStore((state) => state.requestProfileContactChange);
+  const verify = useInteractiveStore((state) => state.verifyProfileContactChange);
+  const cancel = useInteractiveStore((state) => state.cancelProfileContactChange);
   const [name, setName] = useState(user.name);
   const [avatarUrl, setAvatarUrl] = useState(user.avatarUrl);
   const [photosOpen, setPhotosOpen] = useState(false);
@@ -51,9 +51,9 @@ export function EditAccountProfileScreen({ navigation }: NativeStackScreenProps<
     closeContact();
     showToast({ title: t('ui.account.contactSaved'), tone: 'success' });
   };
-  const submitContact = () => {
+  const submitContact = async () => {
     if (!field) return;
-    const result = request(field, contact);
+    const result = (await request(field, contact));
     setError(undefined);
     if (result === 'verify') {
       setVerification(true);
@@ -61,8 +61,8 @@ export function EditAccountProfileScreen({ navigation }: NativeStackScreenProps<
     } else if (result === 'saved') contactSaved();
     else setError(contactError[result]);
   };
-  const submitCode = () => {
-    const result = verify(code);
+  const submitCode = async () => {
+    const result = (await verify(code));
     if (result === 'saved') contactSaved();
     else if (result === 'invalid') setError('otp.invalid');
     else {
@@ -82,7 +82,7 @@ export function EditAccountProfileScreen({ navigation }: NativeStackScreenProps<
           </View>
           <Input label={t('ui.account.displayName')} value={name} onChangeText={setName} />
           <Button label={t('common.save')} disabled={!name.trim() || (name.trim() === user.name && avatarUrl === user.avatarUrl)}
-            onPress={() => { if (save({ name, avatarUrl })) showToast({ title: t('ui.owner.profileUpdated'), tone: 'success' }); }} />
+            onPress={async () => { if ((await save({ name, avatarUrl }))) showToast({ title: t('ui.owner.profileUpdated'), tone: 'success' }); }} />
         </Card>
         <Card style={styles.stack}>
           {(['phone', 'email'] as const).map((type) => (

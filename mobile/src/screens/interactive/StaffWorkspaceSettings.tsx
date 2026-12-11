@@ -8,7 +8,7 @@ import { getBranchBookingRequests, getStaffWorkspaceBranch, getStaffWorkspaceMem
 import { useT } from '../../i18n';
 import type { InteractiveStackParams } from '../../navigation/InteractiveNavigator';
 import type { StaffTabParams } from '../../navigation/workspaces/StaffWorkspaceTabs';
-import { useMockAppStore } from '../../store/mockAppStore';
+import { useInteractiveStore } from '../../store/interactiveStore';
 import { useTheme } from '../../theme/ThemeProvider';
 import { Card, ListItem, radius, spacing } from '../../ui';
 import { getLocalTodayIso } from '../../utils/bookingSlots';
@@ -21,13 +21,13 @@ type SettingsProps = CompositeScreenProps<
 export function StaffWorkspaceSettings({ navigation }: SettingsProps) {
   const t = useT();
   const { colors } = useTheme();
-  const role = useMockAppStore((state) => state.role);
-  const currentUser = useMockAppStore((state) => state.currentUser);
-  const member = useMockAppStore(getStaffWorkspaceMember);
-  const branch = useMockAppStore(getStaffWorkspaceBranch);
-  const bookings = useMockAppStore((state) => state.bookings);
-  const switchRole = useMockAppStore((state) => state.switchRole);
-  const signOut = useMockAppStore((state) => state.signOutToAuth);
+  const role = useInteractiveStore((state) => state.role);
+  const currentUser = useInteractiveStore((state) => state.currentUser);
+  const member = useInteractiveStore(getStaffWorkspaceMember);
+  const branch = useInteractiveStore(getStaffWorkspaceBranch);
+  const bookings = useInteractiveStore((state) => state.bookings);
+  const switchRole = useInteractiveStore((state) => state.switchRole);
+  const signOut = useInteractiveStore((state) => state.signOutToAuth);
   const branchId = branch?.id;
   const pending = branchId
     ? getBranchBookingRequests(bookings, branchId, getLocalTodayIso(), role, member)

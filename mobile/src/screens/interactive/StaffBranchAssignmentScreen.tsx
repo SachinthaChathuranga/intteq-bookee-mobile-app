@@ -6,7 +6,8 @@ import { AppText } from '../../components/AppText';
 import { getManagedBranchIds, isOwnedBranch } from '../../features/salon/staffScheduling';
 import { useT } from '../../i18n';
 import type { InteractiveStackParams } from '../../navigation/InteractiveNavigator';
-import { useMockAppStore, type StaffMember } from '../../store/mockAppStore';
+import { type StaffMember } from '../../store/mockAppStore';
+import { useInteractiveStore } from '../../store/interactiveStore';
 import { useTheme } from '../../theme/ThemeProvider';
 import { Button, Card, radius, spacing, useToast } from '../../ui';
 import { StaffIdentity, WorkspacePage } from './OwnerBarberDetailModal';
@@ -15,7 +16,7 @@ type Props = NativeStackScreenProps<InteractiveStackParams, 'StaffBranches'>;
 
 export function StaffBranchAssignmentScreen({ route, navigation }: Props) {
   const t = useT();
-  const member = useMockAppStore((state) => state.role === 'owner'
+  const member = useInteractiveStore((state) => state.role === 'owner'
     ? state.staff.find((item) => item.id === route.params.staffId && (!item.ownerId || item.ownerId === state.currentUser.id))
     : undefined);
   return (
@@ -29,10 +30,10 @@ function BranchChoices({ member, onSave }: { member: StaffMember; onSave: () => 
   const t = useT();
   const { colors } = useTheme();
   const { showToast } = useToast();
-  const ownerId = useMockAppStore((state) => state.currentUser.id);
-  const branches = useMockAppStore((state) => state.branches).filter((branch) => !branch.archived && isOwnedBranch(branch, ownerId));
-  const assignOne = useMockAppStore((state) => state.assignStaffBranch);
-  const assignMany = useMockAppStore((state) => state.assignManagerBranches);
+  const ownerId = useInteractiveStore((state) => state.currentUser.id);
+  const branches = useInteractiveStore((state) => state.branches).filter((branch) => !branch.archived && isOwnedBranch(branch, ownerId));
+  const assignOne = useInteractiveStore((state) => state.assignStaffBranch);
+  const assignMany = useInteractiveStore((state) => state.assignManagerBranches);
   const multiple = member.role === 'MANAGER';
   const [selected, setSelected] = useState<string[]>(() =>
     multiple ? getManagedBranchIds(member) : member.assignedBranchId ? [member.assignedBranchId] : []);
@@ -62,8 +63,8 @@ function BranchChoices({ member, onSave }: { member: StaffMember; onSave: () => 
             ? (active ? 'checkbox' : 'square-outline') : (active ? 'radio-button-on' : 'radio-button-off')} />
         </Pressable>;
       })}
-      <Button label={t('common.save')} leftIcon="checkmark-outline" onPress={() => {
-        const saved = multiple ? assignMany(member.id, selected) : assignOne(member.id, selected[0] ?? null);
+      <Button label={t('common.save')} leftIcon="checkmark-outline" onPress={async () => {
+        const saved = multiple ? (await assignMany(member.id, selected)) : (await assignOne(member.id, selected[0] ?? null));
         if (!saved) {
           showToast({ title: t('ui.payroll.moveBlocked'), tone: 'warning' });
           return;

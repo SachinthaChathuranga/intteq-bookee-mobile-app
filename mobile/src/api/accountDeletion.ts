@@ -1,3 +1,4 @@
+import { bookee } from './bookee';
 import { BOOKEE_API_URL } from '../config/api';
 import { ApiError, apiRequest } from './client';
 
@@ -32,14 +33,14 @@ export function closeDeletionReview(token: string) {
   return apiRequest('/auth/logout', { ...options(token), method: 'POST' });
 }
 
-export function listDeletionRequests(token: string, scope: 'open' | 'closed', before?: string) {
-  return apiRequest<{ requests: AccountDeletionRequest[]; nextCursor: string | null }>(
-    `${path}?scope=${scope}${before ? `&before=${encodeURIComponent(before)}` : ''}`, options(token),
-  );
+export function listDeletionRequests(token: string | null, scope: 'open' | 'closed', before?: string) {
+  const url = `${path}?scope=${scope}${before ? `&before=${encodeURIComponent(before)}` : ''}`;
+  type Result = { requests: AccountDeletionRequest[]; nextCursor: string | null };
+  return token ? apiRequest<Result>(url, options(token)) : bookee<Result>(url);
 }
 
-export function updateDeletionRequest(token: string, id: string, action: ReviewAction) {
-  return apiRequest(`${path}/${encodeURIComponent(id)}`, {
-    ...options(token), method: 'PATCH', body: { action, ...(action === 'complete' ? { confirmed: true } : {}) },
-  });
+export function updateDeletionRequest(token: string | null, id: string, action: ReviewAction) {
+  const url = `${path}/${encodeURIComponent(id)}`;
+  const body = { action, ...(action === 'complete' ? { confirmed: true } : {}) };
+  return token ? apiRequest(url, { ...options(token), method: 'PATCH', body }) : bookee(url, 'PATCH', body);
 }

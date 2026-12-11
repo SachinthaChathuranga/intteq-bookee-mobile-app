@@ -13,7 +13,8 @@ import { AppText } from '../../components/AppText';
 import { useMinuteClock } from '../../hooks/useMinuteClock';
 import { appConfig } from '../../config/app';
 import { useT } from '../../i18n';
-import { normalizeDigits, useMockAppStore, type AppRole } from '../../store/mockAppStore';
+import { normalizeDigits, type AppRole } from '../../store/mockAppStore';
+import { useInteractiveStore } from '../../store/interactiveStore';
 import { useTheme } from '../../theme/ThemeProvider';
 import { getTintedShadow, haptics, radius, spacing, StatusDotLabel } from '../../ui';
 import { AuthFlowView } from './AuthFlowView';
@@ -27,19 +28,19 @@ export function InteractiveAppShell() {
   const { colors, gradients } = useTheme();
   const insets = useSafeAreaInsets();
 
-  const authStage = useMockAppStore((s) => s.authStage);
-  const currentUser = useMockAppStore((s) => s.currentUser);
-  const role = useMockAppStore((s) => s.role);
-  const ownerTab = useMockAppStore((s) => s.ownerTab);
-  const switchRole = useMockAppStore((s) => s.switchRole);
-  const activeBranch = useMockAppStore(getStaffWorkspaceBranch);
-  const staff = useMockAppStore((s) => s.staff);
-  const bookings = useMockAppStore((s) => s.bookings);
-  const activeStaff = useMockAppStore(getStaffWorkspaceMember);
-  const recordWorkdays = useMockAppStore((s) => s.recordWorkdays);
+  const authStage = useInteractiveStore((s) => s.authStage);
+  const currentUser = useInteractiveStore((s) => s.currentUser);
+  const role = useInteractiveStore((s) => s.role);
+  const ownerTab = useInteractiveStore((s) => s.ownerTab);
+  const switchRole = useInteractiveStore((s) => s.switchRole);
+  const activeBranch = useInteractiveStore(getStaffWorkspaceBranch);
+  const staff = useInteractiveStore((s) => s.staff);
+  const bookings = useInteractiveStore((s) => s.bookings);
+  const activeStaff = useInteractiveStore(getStaffWorkspaceMember);
+  const recordWorkdays = useInteractiveStore((s) => s.recordWorkdays);
   const bonusSettingsReady = useBonusSettingsStore((s) => s.hydrated);
   const today = getLocalTodayIso(useMinuteClock());
-  const hasPendingSalon = useMockAppStore((state) => state.role === 'owner' && state.branches.some((branch) =>
+  const hasPendingSalon = useInteractiveStore((state) => state.role === 'owner' && state.branches.some((branch) =>
     !branch.archived && isOwnedBranch(branch, state.currentUser.id) && branch.publicationStatus === 'PENDING'));
 
   useEffect(() => {

@@ -3,6 +3,8 @@ import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-q
 import { ActivityIndicator, ScrollView, StyleSheet, View } from 'react-native';
 import { closeDeletionReview, listDeletionRequests, openDeletionReview, updateDeletionRequest } from '../../api/accountDeletion';
 import type { AccountDeletionRequest, DeletionReason, ReviewAction } from '../../api/accountDeletion';
+import { useBookeeSession } from '../../api/bookee';
+import { useInteractiveMode, useInteractiveStore } from '../../store/interactiveStore';
 import { ApiError } from '../../api/client';
 import { AppText } from '../../components/AppText';
 import { useT } from '../../i18n';
@@ -27,6 +29,11 @@ export function AccountDeletionReview({ onClose }: { onClose: () => void }) {
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [token, setToken] = useState('');
+  const userId = useInteractiveStore((state) => state.currentUser.id);
+  const admin = useInteractiveStore((state) => state.authStage === 'signedIn' && state.currentUser.isSuperAdmin);
+  const demo = useInteractiveMode((state) => state.demo);
+  const live = useBookeeSession((state) => Boolean(state.tokens)) && !demo && admin;
+  const bearer = token || null;
   const [scope, setScope] = useState<'open' | 'closed'>('open');
   const [decision, setDecision] = useState<{ id: string; action: 'reject' | 'complete' }>();
   useEffect(() => {
@@ -37,12 +44,12 @@ export function AccountDeletionReview({ onClose }: { onClose: () => void }) {
     onSuccess: (session) => { setToken(session.accessToken); setPassword(''); },
   });
   const queue = useInfiniteQuery({
-    queryKey: [...queueKey, scope], queryFn: ({ pageParam }) => listDeletionRequests(token, scope, pageParam),
+    queryKey: [...queueKey, scope, live ? userId : 'standalone'], queryFn: ({ pageParam }) => listDeletionRequests(bearer, scope, pageParam),
     initialPageParam: undefined as string | undefined, getNextPageParam: (page) => page.nextCursor ?? undefined,
-    enabled: !!token, retry: false, gcTime: 0,
+    enabled: Boolean(token) || live, retry: false, gcTime: 0,
   });
   const update = useMutation({
-    mutationFn: ({ id, action }: { id: string; action: ReviewAction }) => updateDeletionRequest(token, id, action),
+    mutationFn: ({ id, action }: { id: string; action: ReviewAction }) => updateDeletionRequest(bearer, id, action),
     onSettled: () => { void client.invalidateQueries({ queryKey: queueKey }); },
     onError: () => showToast({ title: t('ui.deletion.updateFailed'), tone: 'warning' }),
   });
@@ -81,7 +88,7 @@ export function AccountDeletionReview({ onClose }: { onClose: () => void }) {
       <Button label={t('common.back')} variant="ghost" fullWidth={false} leftIcon="arrow-back-outline"
         onPress={() => { leaveReview(); onClose(); }} />
       <AppText variant="heading2">{t('ui.deletion.title')}</AppText>
-      {!token ? <Card style={styles.stack}>
+      {!token && !live ? <Card style={styles.stack}>
         <AppText variant="body">{t('ui.deletion.adminSignIn')}</AppText>
         <Input label={t('ui.auth.identifierLabel')} value={identifier} onChangeText={setIdentifier} autoCapitalize="none" />
         <Input label={t('ui.auth.passwordLabel')} value={password} onChangeText={setPassword} secureTextEntry />
