@@ -2,13 +2,14 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import type { PoolClient, QueryResult, QueryResultRow } from 'pg';
 import { Database } from '../../database/database.js';
 import { recordNotifications } from '../accounts/notifications.service.js';
-import { requireBranch } from './branch-access.js';
+import { requireBranch, type BranchAccess } from './branch-access.js';
 import { requireOpenDrawer } from './cash-access.js';
 import { historyPage } from './customer-history.js';
 import type { CustomerHistoryQuery } from './customer-history.js';
 import { captureWorkday } from './payroll.service.js';
 import type { CompleteVisitInput } from './queue.inputs.js';
 import { SalonRealtime } from './realtime.service.js';
+import { claimWorkBranch, requireDailyWorkBranch, requireManagerWorkBranch } from './work-branch.js';
 
 const minute = 60_000;
 const slotLength = 15 * minute;
@@ -19,6 +20,7 @@ interface Connection {
 }
 type Status = 'PENDING' | 'SUGGESTED' | 'APPROVED' | 'CANCELLED' | 'REJECTED' | 'COMPLETED' | 'NO_SHOW';
 const assignedWorkStatuses: readonly Status[] = ['APPROVED', 'COMPLETED', 'NO_SHOW'];
+const workRoles = ['OWNER', 'MANAGER', 'RECEPTIONIST', 'BARBER'] as const;
 
 export interface BookingChoice {
   serviceIds: string[];
@@ -111,12 +113,13 @@ export class BookingService {
     )).rows[0];
     if (!booking) throw new NotFoundException({ code:'BOOKING_UNAVAILABLE' });
     if (!await this.canReview(this.database,userId,booking.branchId,booking)) throw new ForbiddenException();
+    await requireManagerWorkBranch(this.database,userId,await requireBranch(this.database,userId,booking.branchId,workRoles));
     return this.availableSlots(booking.branchId, { barberId:booking.barberId,serviceIds:await this.bookedServices(this.database,booking.id) },
       +booking.endAt - +booking.startAt,booking,false);
   }
 
   async branchAvailability(actorId: string, branchId: string, input: BookingChoice) {
-    await requireBranch(this.database,actorId,branchId,['OWNER','MANAGER','RECEPTIONIST','BARBER']);
+    await requireManagerWorkBranch(this.database,actorId,await requireBranch(this.database,actorId,branchId,workRoles));
     const services = await this.readServices(this.database,branchId,input.serviceIds);
     return this.availableSlots(branchId,input,Math.max(15,services.reduce((sum,svc) => sum+svc.durationMinutes,0))*minute,undefined,false);
   }
@@ -253,6 +256,7 @@ export class BookingService {
 
   async staffList(userId: string, branchId: string) {
     if (!await this.canReview(this.database, userId, branchId)) throw new ForbiddenException();
+    await requireManagerWorkBranch(this.database,userId,await requireBranch(this.database,userId,branchId,workRoles));
     return (await this.database.query(
       `SELECT a.id, a.status, a.start_at AS "startAt", a.end_at AS "endAt", a.request_target AS "requestTarget",
          a.branch_id AS "branchId",a.customer_id AS "customerId",a.barber_id AS "barberId",a.booking_mode AS "bookingMode",
@@ -279,15 +283,18 @@ export class BookingService {
     const result = await this.transaction(async (client) => {
       const booking = await this.lockAppointment(client, bookingId);
       if (!await this.canReview(client, userId, booking.branchId, booking)) throw new ForbiddenException();
+      const branch = await requireBranch(client,userId,booking.branchId,workRoles);
+      await requireManagerWorkBranch(client,userId,branch);
       const context = { branchId:booking.branchId,customerId:booking.customerId };
       if (input.action === 'complete' && booking.status === 'COMPLETED') return { ...context,updated:{ id:booking.id,status:'COMPLETED' } };
+      await requireDailyWorkBranch(client,[userId],branch.id,branch.today);
       const date = await this.branchDate(client,booking.branchId,booking.startAt);
       await requireOpenDrawer(client,booking.branchId,date);
       if (input.action === 'complete') {
-        if (booking.status !== 'APPROVED' || date !== await this.branchDate(client,booking.branchId)) {
+        if (booking.status !== 'APPROVED' || date !== branch.today) {
           throw new ConflictException({ code:'BOOKING_CHANGE_CLOSED' });
         }
-        const payment = await this.completeVisit(client,userId,booking,date,input);
+        const payment = await this.completeVisit(client,userId,booking,branch,input);
         return { ...context,updated:{ ...await this.setStatus(client,booking.id,'COMPLETED'),payment } };
       }
       if (input.action === 'cancel' || input.action === 'no-show') {
@@ -334,8 +341,11 @@ export class BookingService {
     const edited = await this.transaction(async (client) => {
       const booking = await this.lockAppointment(client,bookingId);
       if (!await this.canReview(client,userId,booking.branchId,booking)) throw new ForbiddenException();
+      const branch = await requireBranch(client,userId,booking.branchId,workRoles);
+      await requireManagerWorkBranch(client,userId,branch);
+      await requireDailyWorkBranch(client,[userId],branch.id,branch.today);
       if (booking.status !== 'APPROVED') throw new ConflictException({ code:'BOOKING_CHANGE_CLOSED' });
-      const today = await this.branchDate(client,booking.branchId);
+      const today = branch.today;
       if (today !== await this.branchDate(client,booking.branchId,booking.startAt)) throw new ConflictException({ code:'BOOKING_CHANGE_CLOSED' });
       await requireOpenDrawer(client,booking.branchId,today);
       const barberId = input.barberId ?? booking.barberId;
@@ -346,6 +356,10 @@ export class BookingService {
       const queued = (await client.query<{ id:string;status:string }>('SELECT id,status FROM salon_queue WHERE appointment_id=$1 FOR UPDATE',[bookingId])).rows[0];
       if (queued && !['WAITING','CALLED','IN_SERVICE'].includes(queued.status)) throw new ConflictException({ code:'BOOKING_CHANGE_CLOSED' });
       if (queued && input.startAt) throw new ConflictException({ code:'BOOKING_CHANGE_CLOSED' });
+      if (queued?.status === 'IN_SERVICE' && barberId !== booking.barberId) {
+        await requireManagerWorkBranch(client,barberId,branch);
+        await claimWorkBranch(client,branch,userId,barberId);
+      }
       const start = input.startAt ? new Date(input.startAt) : booking.startAt;
       const duration = different ? Math.max(15,services.reduce((sum,svc) => sum+svc.durationMinutes,0))*minute : +booking.endAt-+booking.startAt;
       const end = new Date(+start+duration);
@@ -391,7 +405,8 @@ export class BookingService {
       [entry.id,status === 'NO_SHOW' ? 'NO_SHOW' : 'LEFT',reschedule]);
   }
 
-  private async completeVisit(client:PoolClient,actorId:string,booking:Appointment,date:string,input:CompleteVisitInput) {
+  private async completeVisit(client:PoolClient,actorId:string,booking:Appointment,
+    branch: BranchAccess,input:CompleteVisitInput) {
     const original = (await client.query<{ total:number }>(
       'SELECT COALESCE(sum(price_lkr),0)::float AS total FROM appointment_services WHERE appointment_id=$1',[booking.id],
     )).rows[0].total;
@@ -403,6 +418,9 @@ export class BookingService {
       'SELECT id,status FROM salon_queue WHERE appointment_id=$1 FOR UPDATE',[booking.id],
     )).rows[0];
     if (queue && !['WAITING','CALLED','IN_SERVICE'].includes(queue.status)) throw new ConflictException({ code:'BOOKING_CHANGE_CLOSED' });
+    await requireManagerWorkBranch(client,booking.barberId,branch);
+    if (queue?.status !== 'IN_SERVICE') await claimWorkBranch(client,branch,actorId,booking.barberId);
+    const date = branch.today;
     const payment = (await client.query<{ id:string; staff_id:string|null }>(
       `INSERT INTO salon_visit_payments (queue_entry_id,appointment_id,branch_id,barber_id,customer_id,staff_id,service_date,
         original_lkr,amount_lkr,tip_lkr,method,adjustment_reason,completed_by,commission_type,commission_value)
@@ -517,6 +535,8 @@ export class BookingService {
        FROM barber_booking_settings s JOIN role_assignments r
          ON r.role = 'BARBER' AND r.branch_id = s.branch_id AND r.user_id = s.barber_id
        WHERE s.branch_id = $1 AND s.accepts_appointments AND ($2::uuid IS NULL OR s.barber_id = $2)
+         AND NOT EXISTS (SELECT 1 FROM salon_work_branch_days w JOIN branches br ON br.id=w.branch_id
+           WHERE w.user_id=s.barber_id AND w.branch_id<>s.branch_id AND w.service_date=(now() AT TIME ZONE br.time_zone)::date)
          AND NOT EXISTS (SELECT 1 FROM unnest($3::uuid[]) as wanted(id) WHERE NOT EXISTS (
            SELECT 1 FROM barber_services m WHERE m.barber_id = s.barber_id AND m.service_id = wanted.id
          ))

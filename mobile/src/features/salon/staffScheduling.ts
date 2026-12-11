@@ -146,22 +146,17 @@ export function getStaffWorkspaceMember({ role, staff, currentUser, loggedInBarb
 
 export function getStaffWorkspaceBranch(state: Parameters<typeof getStaffWorkspaceMember>[0] & {
   branches: SalonBranch[];
-  managerBranchId: string | null;
 }) {
   const member = getStaffWorkspaceMember(state);
-  if (state.role !== 'manager') return state.branches.find((branch) => !branch.archived && branch.id === member?.assignedBranchId);
-  const assigned = getManagedBranchIds(member);
-  return state.branches.find((branch) => !branch.archived && branch.id === state.managerBranchId && assigned.includes(branch.id)) ??
-    state.branches.find((branch) => !branch.archived && assigned.includes(branch.id));
+  return state.branches.find((branch) => !branch.archived && branch.id === member?.assignedBranchId);
 }
 
 export function canManageBranch(role: AppRole, member: StaffMember | undefined, branchId: string) {
-  if (role === 'manager') return getManagedBranchIds(member).includes(branchId);
-  return role === 'owner' || ((role === 'barber' || role === 'receptionist') && member?.assignedBranchId === branchId);
+  return role === 'owner' || ((role === 'manager' || role === 'barber' || role === 'receptionist') && member?.assignedBranchId === branchId);
 }
 
 export function canAccessCashier(role: AppRole, member: StaffMember | undefined, branch: SalonBranch, userId: string) {
-  return role === 'owner' ? isOwnedBranch(branch, userId) : !branch.archived && role === 'manager' && canManageBranch(role, member, branch.id);
+  return role === 'owner' ? isOwnedBranch(branch, userId) : !branch.archived && role === 'manager' && getManagedBranchIds(member).includes(branch.id);
 }
 
 export function canPayStaffAtBranch(
@@ -170,7 +165,7 @@ export function canPayStaffAtBranch(
   if (role === 'owner') return isOwnedBranch(branch, userId) && (!member.ownerId || member.ownerId === userId);
   return !branch.archived && role === 'manager' && member.role === 'BARBER' &&
     (!member.ownerId || member.ownerId === (branch.ownerId ?? actor?.ownerId)) &&
-    canManageBranch(role, actor, branch.id);
+    getManagedBranchIds(actor).includes(branch.id);
 }
 
 export function isOwnedBranch(branch: SalonBranch, ownerId: string) {

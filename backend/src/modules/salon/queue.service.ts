@@ -14,6 +14,7 @@ import { validateRange } from './cashier.service.js';
 import { SalonRealtime } from './realtime.service.js';
 import { requireOpenDrawer } from './cash-access.js';
 import { captureWorkday } from './payroll.service.js';
+import { claimWorkBranch, requireDailyWorkBranch, requireManagerWorkBranch } from './work-branch.js';
 
 type Status = 'WAITING' | 'CALLED' | 'IN_SERVICE' | 'COMPLETED' | 'NO_SHOW' | 'LEFT';
 type Source = 'APP' | 'APPOINTMENT' | 'WALK_IN_ANON' | 'WALK_IN_VERIFIED';
@@ -50,6 +51,7 @@ export class QueueService {
 
   async floor(actorId: string, branchId: string) {
     const branch = await requireBranch(this.database, actorId, branchId, branchStaff);
+    await requireManagerWorkBranch(this.database, actorId, branch);
     const [entries, shifts, barbers, workspace, services] = await Promise.all([
       this.database.query(`SELECT ${entrySelect},${completedAmount},u.phone AS "customerPhone",p.completed_by AS "completedById",
         p.adjustment_reason AS "adjustmentReason"
@@ -124,7 +126,8 @@ export class QueueService {
   }
 
   async lookupWalkIn(actorId: string, branchId: string, rawPhone: string) {
-    await requireBranch(this.database, actorId, branchId, branchStaff);
+    const branch = await requireBranch(this.database, actorId, branchId, branchStaff);
+    await requireManagerWorkBranch(this.database, actorId, branch);
     const phone = normalizeContact('phone', rawPhone);
     if (!phone) throw new BadRequestException({ code: 'INVALID_CUSTOMER_PHONE' });
     const result = await this.database.query<{ name: string }>(
@@ -150,6 +153,7 @@ export class QueueService {
   async shift(actorId: string, branchId: string, action: ShiftAction, barberId = actorId) {
     const result = await this.withBranch(actorId, branchId, async (client, branch) => {
       await this.authorizeBarber(client, actorId, branch, barberId);
+      if (action !== 'end') await requireDailyWorkBranch(client, [barberId], branchId, branch.today);
       if (action === 'start') {
         await client.query(`UPDATE salon_shifts SET status = 'ENDED', ended_at = now() WHERE barber_id = $1
           AND status IN ('ACTIVE','PAUSED') AND service_date < $2`, [barberId, branch.today]);
@@ -242,6 +246,7 @@ export class QueueService {
   async arrive(actorId: string, branchId: string, appointmentId: string) {
     return this.withBranch(actorId, branchId, async (client, branch) => {
       const appointment = await this.lockApprovedAppointment(client,branch,actorId,appointmentId);
+      await requireDailyWorkBranch(client,[appointment.barber_id],branchId,branch.today);
       const existing = (await client.query<{ id: string }>('SELECT id FROM salon_queue WHERE appointment_id=$1', [appointmentId])).rows[0];
       if (existing) return this.readEntry(client, existing.id);
       const active = await client.query(`SELECT 1 FROM salon_queue WHERE customer_id=$1 AND service_date=$2
@@ -270,6 +275,9 @@ export class QueueService {
       if (entry.status !== 'WAITING' && !barberId) throw new BadRequestException({ code:'BARBER_REQUIRED' });
       if (barberId) await this.authorizeBarber(client, actorId, branch, barberId);
       await this.checkServiceChoice(client, branchId, input.serviceIds, barberId ?? undefined);
+      if (entry.status === 'IN_SERVICE' && barberId && barberId !== entry.barber_id) {
+        await claimWorkBranch(client, branch, actorId, barberId);
+      }
       await client.query(`UPDATE salon_queue SET barber_id=$2,manual_position=NULL,
         started_at=CASE WHEN status='IN_SERVICE' AND barber_id IS DISTINCT FROM $2 THEN now() ELSE started_at END,
         customer_name=COALESCE(NULLIF($3,''),customer_name) WHERE id=$1`, [entryId,barberId,input.customerName?.trim()]);
@@ -304,6 +312,7 @@ export class QueueService {
   async callNext(actorId: string, branchId: string, barberId = actorId) {
     return this.withBranch(actorId, branchId, async (client, branch) => {
       await this.authorizeBarber(client, actorId, branch, barberId);
+      await requireDailyWorkBranch(client, [barberId], branchId, branch.today);
       const onShift = await client.query(`SELECT 1 FROM salon_shifts WHERE barber_id=$1 AND branch_id=$2 AND service_date=$3
         AND status='ACTIVE' UNION ALL SELECT 1 FROM barber_booking_settings WHERE barber_id=$1 AND branch_id=$2
         AND NOT has_app AND accepts_appointments`, [barberId,branchId,branch.today]);
@@ -357,6 +366,7 @@ export class QueueService {
         }
         await this.authorizeBarber(client, actorId, branch, worker);
         await this.checkServiceChoice(client, branchId, await this.entryServices(client, entryId), worker);
+        await claimWorkBranch(client, branch, actorId, worker);
         await client.query(`UPDATE salon_queue SET barber_id=$2,status='IN_SERVICE',started_at=now(),no_show_flagged=false WHERE id=$1`, [entryId,worker]);
       } else {
         if (entry.barber_id) await this.authorizeBarber(client, actorId, branch, entry.barber_id);
@@ -419,6 +429,7 @@ export class QueueService {
         return { ...receipt, customerId: entry.customer_id };
       }
       if (!['IN_SERVICE','CALLED'].includes(entry.status)) throw new ConflictException({ code: 'QUEUE_CHANGE_CLOSED' });
+      if (entry.status === 'CALLED') await claimWorkBranch(client, branch, actorId, entry.barber_id);
       const price = (await client.query<{ total: number }>(
         'SELECT COALESCE(sum(price_lkr),0)::float AS total FROM salon_queue_services WHERE entry_id=$1', [entryId],
       )).rows[0].total;
@@ -566,6 +577,7 @@ export class QueueService {
   private async authorizeBarber(client: PoolClient, actorId: string, branch: BranchAccess, barberId: string) {
     if (actorId !== barberId) await requireBranch(client, actorId, branch.id, deskRoles);
     await requireBranch(client, barberId, branch.id, ['BARBER']);
+    if (barberId !== actorId) await requireManagerWorkBranch(client, barberId, branch);
   }
 
   private async checkServiceChoice(client: PoolClient, branchId: string, serviceIds: string[], barberId?: string) {
@@ -626,6 +638,8 @@ export class QueueService {
     try {
       const result = await this.database.transaction(async (client) => {
         const branch = await requireBranch(client,actorId,branchId,branchStaff,true);
+        await requireManagerWorkBranch(client, actorId, branch);
+        await requireDailyWorkBranch(client, [actorId], branchId, branch.today);
         if (event !== 'shift.changed') await requireOpenDrawer(client,branchId,branch.today);
         return run(client,branch);
       });

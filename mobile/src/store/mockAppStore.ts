@@ -570,12 +570,12 @@ export interface MockAppState {
   cancelExpiredBookings: (branchId: string, date: string) => number;
   updatePettyCash: (branchId: string, date: string, amounts: { opening?: number; closing?: number }) => boolean;
   verifyCashier: (branchId: string, date: string, amounts: Pick<CashierVerification, 'countedCash' | 'nextDayCash'>) => boolean;
-  enableOwnerBarber: (branchId: string) => boolean;
+  enableOwnerBarber: (branchId: string, openChair?: boolean) => boolean;
   removeStaffMember: (staffId: string) => 'removed' | 'activeBookings' | 'unavailable';
   simulateAcceptInvite: (staffId: string) => boolean;
   resendStaffInvite: (staffId: string) => boolean;
   assignStaffBranch: (staffId: string, branchId: string | null) => boolean;
-  assignManagerBranches: (staffId: string, branchIds: string[]) => boolean;
+  assignManagerBranches: (staffId: string, branchIds: string[], workingBranchId?: string | null) => boolean;
   setStaffServices: (staffId: string, serviceIds: string[]) => boolean;
   ensureOwnerStaff: () => void;
   openMyBarberQueue: (staffId: string) => void;
@@ -2739,10 +2739,11 @@ const createInteractiveState: StateCreator<MockAppState> = (set, get) => ({
 
   addDailyExpense: (input) => {
     const state = get();
-    if (drawerClosed(state, input.branchId, input.date) || !canUseBranch(state, input.branchId) ||
+    const branch = state.branches.find((item) => item.id === input.branchId);
+    const allowed = state.role === 'manager' && branch
+      ? canAccessCashier(state.role, getStaffWorkspaceMember(state), branch, state.currentUser.id) : canUseBranch(state, input.branchId);
+    if (state.authStage !== 'signedIn' || drawerClosed(state, input.branchId, input.date) || !allowed ||
       !canRecordExpenseOn(state.role, input.date, getLocalTodayIso()) ||
-      !canManageBranch(state.role, getStaffWorkspaceMember(state), input.branchId) ||
-      !state.branches.some((branch) => branch.id === input.branchId && (state.role !== 'owner' || isOwnedBranch(branch, state.currentUser.id))) ||
       !Number.isSafeInteger(Math.round(input.amount * 100)) || roundMoney(input.amount) <= 0) return false;
     const { id, name } = state.currentUser;
     set({ dailyExpenses: [{
@@ -2888,11 +2889,11 @@ const createInteractiveState: StateCreator<MockAppState> = (set, get) => ({
       commissionValue: 0,
     }, ...staff] });
   },
-  enableOwnerBarber: (branchId) => {
+  enableOwnerBarber: (branchId, openChair = true) => {
     get().ensureOwnerStaff();
     const member = get().staff.find((item) => item.userId === get().currentUser.id);
     if (!member || !get().assignStaffBranch(member.id, branchId)) return false;
-    get().openMyBarberQueue(member.id);
+    if (openChair) get().openMyBarberQueue(member.id);
     return true;
   },
   openMyBarberQueue: (staffId) => {
@@ -3047,14 +3048,16 @@ const createInteractiveState: StateCreator<MockAppState> = (set, get) => ({
     set({ staffWorkdays: captureWorkdays(state, [member]), staff: state.staff.map((item) => item.id === staffId ? { ...item, assignedBranchId: branchId } : item) });
     return true;
   },
-  assignManagerBranches: (staffId, branchIds) => {
+  assignManagerBranches: (staffId, branchIds, workingBranchId) => {
     const state = get();
     const member = state.staff.find((item) => item.id === staffId);
     const uniqueIds = [...new Set(branchIds)];
     if (state.role !== 'owner' || !member || member.role !== 'MANAGER' ||
       (member.ownerId && member.ownerId !== state.currentUser.id) ||
       uniqueIds.some((id) => !state.branches.some((branch) => branch.id === id && !branch.archived && isOwnedBranch(branch, state.currentUser.id)))) return false;
-    const primary = member.assignedBranchId && uniqueIds.includes(member.assignedBranchId) ? member.assignedBranchId : uniqueIds[0] ?? null;
+    if (workingBranchId && !uniqueIds.includes(workingBranchId)) return false;
+    const primary = workingBranchId ?? (member.assignedBranchId && uniqueIds.includes(member.assignedBranchId)
+      ? member.assignedBranchId : uniqueIds[0] ?? null);
     if (member.assignedBranchId !== primary &&
       hasStaffBookingsOutsideBranch(member, primary, state.bookings, state.staff, getLocalTodayIso())) return false;
     const managedBranchIds = primary ? [primary, ...uniqueIds.filter((id) => id !== primary)] : [];

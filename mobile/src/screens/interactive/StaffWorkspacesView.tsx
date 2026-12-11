@@ -318,7 +318,6 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
 
   const workspaceMember = useInteractiveStore(getStaffWorkspaceMember);
   const staffBranch = useInteractiveStore(getStaffWorkspaceBranch);
-  const selectManagerBranch = useInteractiveStore((state) => state.selectManagerBranch);
 
   const categories = useInteractiveStore((s) => s.categories);
   const allServices = useInteractiveStore((s) => s.masterServices);
@@ -381,7 +380,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
   });
   const [assignServicesBranchId, setAssignServicesBranchId] = useState<string | null>(null);
   const [assignBarbersBranchId, setAssignBarbersBranchId] = useState<string | null>(null);
-  const [barberBranchPickerOpen, setBarberBranchPickerOpen] = useState(false);
+  const [ownerBarberPicker, setOwnerBarberPicker] = useState<'assign' | 'work' | null>(null);
 
   const ensureOwnerStaff = useInteractiveStore((state) => state.ensureOwnerStaff);
   const setStaffServices = useInteractiveStore((state) => state.setStaffServices);
@@ -1252,8 +1251,9 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                   leftIcon="play-outline"
                   label={t('ui.desk.startNext')}
                   onPress={async () => {
-                    const name = (await seatNextWalkIn(barber.id));
-                    if (name) showToast({ title: t('ui.toast.startedServiceFor', { name }), tone: 'success' });
+                    const result = await seatNextWalkIn(barber.id);
+                    if (typeof result !== 'string') showToast({ title: t(result.errorKey), tone: 'warning' });
+                    else if (result) showToast({ title: t('ui.toast.startedServiceFor', { name: result }), tone: 'success' });
                   }}
                 />
               )}
@@ -1589,8 +1589,6 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
   const renderStaffCard = (member: StaffMember, detailed = false) => {
     const isOwner = member.userId === currentUser.id && currentUser.accountRole === 'OWNER';
     const workingBranch = branches.find((branch) => branch.id === member.assignedBranchId);
-    const manager = member.role === 'MANAGER';
-    const managed = manager ? branches.filter((branch) => getManagedBranchIds(member).includes(branch.id)) : [];
     const serviceIds = member.assignedServiceIds ?? (canTakeBookings(member) ? workingBranch?.assignedServiceIds : undefined) ?? [];
     const roleLabel = t(isOwner ? 'ui.role.ownerShort' : member.role === 'MANAGER' ? 'ui.role.manager'
       : member.role === 'RECEPTIONIST' ? 'ui.role.receptionist' : 'ui.role.barber');
@@ -1618,9 +1616,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
       <View style={styles.rowGapSm}>
         <Ionicons name="location-outline" size={16} color={colors.textSecondary} />
         <AppText variant="caption" style={styles.flex} numberOfLines={2}>
-          {manager && managed.length > 1
-            ? t('ui.team.workingAtMore', { branch: workingBranch?.name ?? managed[0]?.name ?? t('ui.header.unassigned'), count: managed.length - 1 })
-            : t('ui.team.workingAt', { branch: workingBranch?.name ?? t('ui.header.unassigned') })}
+          {t('ui.team.workingAt', { branch: workingBranch?.name ?? t('ui.header.unassigned') })}
         </AppText>
         {!detailed && <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />}
       </View>
@@ -2327,6 +2323,17 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                       </AppText>
                     </View>
 
+                    {!teamMembers.some((member) => member.userId === currentUser.id) && (
+                      <Card padding="md" style={styles.subStack}>
+                        <View style={styles.teamIdentity}>
+                          <StaffIdentity member={currentUser} owner roleLabel={t('ui.role.ownerShort')} />
+                          <StatusDotLabel label={t('ui.owner.appActive')} tone="success" size="xs" />
+                        </View>
+                        <AppText variant="caption">{t('ui.team.workingAt', { branch: t('ui.header.unassigned') })}</AppText>
+                        <Button variant="secondary" label={t('ui.owner.assignBranch')} leftIcon="storefront-outline"
+                          onPress={() => setOwnerBarberPicker('assign')} />
+                      </Card>
+                    )}
                     {teamMembers.sort((first, second) =>
                       Number(second.userId === currentUser.id) - Number(first.userId === currentUser.id))
                       .map((member) => renderStaffCard(member))}
@@ -2441,7 +2448,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                       <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
                     </Pressable>
                   ))}
-                  <Pressable onPress={() => setBarberBranchPickerOpen(true)} style={[styles.profileManageCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                  <Pressable onPress={() => setOwnerBarberPicker('work')} style={[styles.profileManageCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
                     <View style={[styles.qaIconBox, { backgroundColor: colors.primaryLight }]}><Ionicons name="cut-outline" size={16} color={colors.primary} /></View>
                     <View style={styles.flex}><AppText variant="bodyBold" style={{ fontSize: 12 }}>{t('ui.owner.workAsBarber')}</AppText><AppText variant="caption" style={{ fontSize: 10 }}>{t('ui.owner.workAsBarberSub')}</AppText></View>
                     <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
@@ -2645,17 +2652,17 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
             <View style={styles.sectionStack}>
               {role === 'barber' && workspaceMember && <BookeeShiftControls member={workspaceMember} branchId={staffBranch.id} />}
               {role === 'manager' && <>
-                {managerBranches.length > 1 && <Button variant="secondary" label={staffBranch.name}
-                  leftIcon="storefront-outline" rightIcon="chevron-down"
-                  onPress={() => setBranchPicker({
-                    visible: true, title: t('ui.manager.assignedBranches'), includeAll: false, includeUnassign: false,
-                    selectedId: staffBranch.id, allowedBranchIds: managerBranches,
-                    onSelect: (id) => { if (id) selectManagerBranch(id); },
-                  })} />}
+                <AppText variant="caption">{t('ui.team.workingAt', { branch: staffBranch.name })}</AppText>
                 <Button variant="secondary" label={t('ui.manager.cashier')} leftIcon="cash-outline"
-                  rightIcon="chevron-forward" onPress={() => {
+                  rightIcon={managerBranches.length > 1 ? 'chevron-down' : 'chevron-forward'} onPress={() => {
                     const date = getLocalTodayIso();
-                    navigation.push('BranchSummary', { branchId: staffBranch.id, startIso: date, endIso: date });
+                    const openCashier = (branchId: string) => navigation.push('BranchSummary', { branchId, startIso: date, endIso: date });
+                    if (managerBranches.length > 1) setBranchPicker({
+                      visible: true, title: t('ui.manager.assignedBranches'), includeAll: false, includeUnassign: false,
+                      selectedId: staffBranch.id, allowedBranchIds: managerBranches,
+                      onSelect: (id) => { if (id) openCashier(id); },
+                    });
+                    else openCashier(staffBranch.id);
                   }} />
               </>}
               <Button label={t('ui.desk.addWalkIn')} leftIcon="person-add-outline" onPress={openWalkInSheet} />
@@ -2761,10 +2768,10 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
         }} />}>
         <StaffServicesField services={masterServices} selected={draftServices} onChange={setDraftServices} />
       </BottomSheet>
-      <BottomSheet visible={barberBranchPickerOpen} onClose={() => setBarberBranchPickerOpen(false)} title={t('ui.owner.selectBarberBranch')}>
-        {branches.map((branch) => <Pressable key={branch.id} onPress={async () => {
-          if ((await enableOwnerBarber(branch.id))) {
-            setBarberBranchPickerOpen(false);
+      <BottomSheet visible={ownerBarberPicker !== null} onClose={() => setOwnerBarberPicker(null)} title={t('ui.owner.selectBarberBranch')}>
+        {branches.filter((branch) => !branch.archived && isOwnedBranch(branch, currentUser.id)).map((branch) => <Pressable key={branch.id} onPress={async () => {
+          if (await enableOwnerBarber(branch.id, ownerBarberPicker === 'work')) {
+            setOwnerBarberPicker(null);
           } else {
             showToast({ title: t('ui.payroll.moveBlocked'), tone: 'warning' });
           }

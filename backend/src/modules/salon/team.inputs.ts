@@ -41,6 +41,10 @@ export class StaffInput {
   @IsArray() @ArrayMaxSize(50) @ArrayUnique() @IsUUID('4', { each: true })
   branchIds?: string[];
 
+  @ApiPropertyOptional({ type: String, nullable: true, description: 'The manager’s service branch, selected from branchIds.' })
+  @ValidateIf((input: StaffInput) => input.workingBranchId != null) @IsUUID('4')
+  workingBranchId?: string | null;
+
   @ApiPropertyOptional({ type: [String] }) @ValidateIf((input: StaffInput) => input.serviceIds !== undefined)
   @IsArray() @ArrayMaxSize(200) @ArrayUnique() @IsUUID('4', { each: true })
   serviceIds?: string[];

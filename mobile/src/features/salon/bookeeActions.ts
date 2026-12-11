@@ -28,6 +28,8 @@ const seatErrors: Record<string, TranslationKey> = {
   CUSTOMER_ALREADY_IN_QUEUE: 'ui.desk.customerAlreadyInQueue',
   BARBER_CHAIR_BUSY: 'ui.desk.barberChairBusy',
   CASHIER_CLOSED: 'ui.audit.drawerClosed',
+  STAFF_WORK_BRANCH_LOCKED: 'ui.team.workBranchLocked',
+  STAFF_WORK_BRANCH_ONLY: 'ui.team.workBranchOnly',
   NETWORK_ERROR: 'common.error.network',
 };
 const payoutErrors: Record<string, TranslationKey> = {
@@ -256,18 +258,21 @@ export const bookeeActions = {
       await loadFloor(item.branchId).catch(() => {});
     }
   },
-  seatNextWalkIn: async (id: string) => {
+  seatNextWalkIn: async (id: string): Promise<string | { errorKey: TranslationKey }> => {
     const branchId = findStaff(id)?.assignedBranchId;
     if (!branchId) return '';
     const base = branchRoute(branchId);
-    let name = '';
-    const ok = await success(async () => {
+    try {
       const picked = await bookee<{ id: string; customerName: string } | undefined>(`${base}/queue/call-next`, 'POST', { barberId: userBarberId(id) });
-      if (!picked) return;
+      if (!picked) return '';
       await bookee(`${base}/queue/${picked.id}/seat`, 'POST', {});
-      name = picked.customerName;
-    }, () => loadFloor(branchId));
-    return ok ? name : '';
+      void refreshBookeeMoney();
+      return picked.customerName;
+    } catch (error) {
+      return { errorKey: (error instanceof ApiError ? seatErrors[error.code] : undefined) ?? 'ui.desk.startUnavailable' };
+    } finally {
+      await loadFloor(branchId).catch(() => {});
+    }
   },
   toggleBookingNoShowFlag: async (id: string) => {
     const item = findBooking(id);
@@ -419,12 +424,20 @@ export const bookeeActions = {
   },
   resendStaffInvite: (id: string) => success(() => bookee(`${teamMember(id)}/invite/renew`, 'POST'), refreshWorkspace),
   assignStaffBranch: (id: string, branch: string | null) => updateStaff(id, { branchIds: branch ? [branch] : [] }),
-  assignManagerBranches: (id: string, branchIds: string[]) => updateStaff(id, { branchIds }),
+  assignManagerBranches: (id: string, branchIds: string[], workingBranchId?: string | null) => updateStaff(id, { branchIds, workingBranchId }),
   toggleBranchBarber: (branch: string, id: string) => updateStaff(id, {
     branchIds: findStaff(id)?.assignedBranchId === branch ? [] : [branch],
   }),
   setStaffServices: (id: string, serviceIds: string[]) => updateStaff(id, { serviceIds }),
-  enableOwnerBarber: (id: string) => success(() => bookee(`${ownerBranch(id)}/owner-barber`, 'POST'), refreshWorkspace),
+  enableOwnerBarber: async (id: string, openChair = true) => {
+    const saved = await success(() => bookee(`${ownerBranch(id)}/owner-barber`, 'POST'), refreshWorkspace);
+    if (saved && openChair) {
+      const { staff, currentUser } = liveState();
+      const member = staff.find((item) => item.userId === currentUser.id && item.ownerId === currentUser.id && item.assignedBranchId === id);
+      if (member) bookeeWorkspace.setState({ loggedInBarberId: member.id, role: 'barber' });
+    }
+    return saved;
+  },
   saveOwnerBonusTiers: (tiers: Params<'saveOwnerBonusTiers'>[0]) => success(async () => {
     const ownerId = liveState().currentUser.id;
     const saved = await bookee<BonusTier[]>('/owner/bonus-tiers', 'PUT', { tiers });

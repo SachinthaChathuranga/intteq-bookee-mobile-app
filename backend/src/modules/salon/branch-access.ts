@@ -1,7 +1,7 @@
 import { ForbiddenException } from '@nestjs/common';
 import type { QueryResult, QueryResultRow } from 'pg';
 
-interface BranchQuery {
+export interface BranchQuery {
   query<T extends QueryResultRow>(sql: string, values?: unknown[]): Promise<QueryResult<T>>;
 }
 

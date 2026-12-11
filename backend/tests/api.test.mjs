@@ -347,6 +347,12 @@ test('customer web protects salon details and deletion requests and shares appoi
     });
     const barberRequests = () => mobileCall(`/appointments/branches/${branchId}/requests`, mobile.accessToken);
     const branchPath = `/salon/branches/${branchId}`;
+    const [managerMembership] = await read(await mobileCall('/salon/staff/me', deskManager.accessToken));
+    const secondCashierBranch = managerMembership.branchIds.find((id) => id !== branchId);
+    assert.ok(secondCashierBranch);
+    const managerAssignment = (workingBranchId, branchIds = managerMembership.branchIds) => mobileCall(
+      `/owner/team/${managerMembership.id}`, mobileOwner.accessToken, 'PATCH', { branchIds, workingBranchId });
+    assert.equal((await read(await managerAssignment(branchId))).workingBranchId, branchId);
     const mobileSalon = await read(await mobileCall(`/customer/salons/${branchId}`, mobileCustomer.accessToken));
     assert.equal(mobileSalon.barberCount, mobileSalon.barbers.length);
     assert.ok(mobileSalon.barbers.some(({ id, serviceIds }) => id === selection.barberId && serviceIds.includes(selection.serviceIds[0])));
@@ -498,6 +504,51 @@ test('customer web protects salon details and deletion requests and shares appoi
     assert.ok(ended.durationSeconds >= 0);
     const priorOnly = await read(await mobileCall(`${shiftPath}?from=${previousShiftDate}&to=${previousShiftDate}`, mobile.accessToken));
     assert.deepEqual(priorOnly.map(({ id }) => id), [previousShift.id]);
+
+    const otherPath = `/salon/branches/${secondCashierBranch}`;
+    const crossBranchFloor = await mobileCall(`${otherPath}/live-floor`, managerToken);
+    assert.equal(crossBranchFloor.status, 403);
+    assert.equal((await crossBranchFloor.json()).code, 'STAFF_WORK_BRANCH_ONLY');
+    assert.equal((await mobileCall(`${otherPath}/finance/cashier?date=${branchDate}`, managerToken)).status, 200);
+    const moveManager = await managerAssignment(secondCashierBranch);
+    assert.equal(moveManager.status, 409);
+    assert.equal((await moveManager.json()).code, 'STAFF_WORK_BRANCH_LOCKED');
+    assert.deepEqual((await read(await managerAssignment(branchId, [branchId]))).branchIds, [branchId]);
+    await read(await managerAssignment(branchId));
+
+    const ownerToken = mobileOwner.accessToken;
+    const ownerStaff = await read(await mobileCall(`/owner/branches/${branchId}/owner-barber`, ownerToken, 'POST'));
+    assert.deepEqual(ownerStaff.branchIds, [branchId]);
+    assert.ok(ownerStaff.serviceIds.includes(selection.serviceIds[0]));
+    assert.ok((await read(await mobileCall('/owner/team', ownerToken))).some(({ id }) => id === ownerStaff.id));
+    const otherFloor = await read(await mobileCall(`${otherPath}/live-floor`, ownerToken));
+    const otherService = otherFloor.services[0].id;
+    const otherWorker = await read(await mobileCall('/owner/team', ownerToken, 'POST', {
+      name: 'Other branch barber', role: 'BARBER', hasSmartphone: false, commissionType: 'PERCENT', commissionValue: 40,
+      branchIds: [secondCashierBranch], serviceIds: [otherService],
+    }), 201);
+    const walkIn = async (path, serviceId, barberId) => read(await mobileCall(`${path}/walk-ins`, ownerToken, 'POST', {
+      requestId: randomUUID(), customerName: 'Walk-in', serviceIds: [serviceId], barberId,
+    }), 201);
+    const atOwnerBranch = await walkIn(branchPath, selection.serviceIds[0], ownerStaff.userId);
+    const atOtherBranch = await walkIn(otherPath, otherService, otherWorker.userId);
+    const attempts = [`${branchPath}/queue/${atOwnerBranch.id}`, `${otherPath}/queue/${atOtherBranch.id}`];
+    const starts = await Promise.all(attempts.map((path) => mobileCall(`${path}/seat`, ownerToken, 'POST', {})));
+    assert.deepEqual(starts.map(({ status }) => status).sort(), [200, 409]);
+    const winner = starts.findIndex(({ status }) => status === 200);
+    const loser = 1 - winner;
+    assert.equal((await starts[loser].json()).code, 'STAFF_WORK_BRANCH_LOCKED');
+    await read(await mobileCall(`${attempts[winner]}/complete`, ownerToken, 'POST', {}));
+    const retry = await mobileCall(`${attempts[loser]}/seat`, ownerToken, 'POST', {});
+    assert.equal(retry.status, 409);
+    assert.equal((await retry.json()).code, 'STAFF_WORK_BRANCH_LOCKED');
+    const reassignOwner = await mobileCall(`/owner/branches/${[branchId, secondCashierBranch][loser]}/owner-barber`, ownerToken, 'POST');
+    assert.equal(reassignOwner.status, 409);
+    assert.equal((await reassignOwner.json()).code, 'STAFF_WORK_BRANCH_LOCKED');
+
+    await fixtures.query('UPDATE salon_work_branch_days SET service_date = service_date - 1 WHERE user_id = $1', [managerMembership.userId]);
+    assert.equal((await read(await managerAssignment(secondCashierBranch))).workingBranchId, secondCashierBranch);
+    assert.equal((await mobileCall(`${otherPath}/live-floor`, managerToken)).status, 200);
 
     assert.equal((await post('/auth/logout', {}, customerCookie)).status, 204);
     assert.equal((await web('/me', { cookie: customerCookie })).status, 401);

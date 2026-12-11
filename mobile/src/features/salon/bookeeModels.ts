@@ -58,6 +58,7 @@ export interface StaffRecord {
   hasSmartphone: boolean;
   inviteStatus: StaffMember['inviteStatus'];
   branchIds: string[];
+  workingBranchId?: string | null;
   serviceIds: string[];
   commissionType: StaffMember['commissionType'];
   commissionValue: number;
@@ -177,7 +178,8 @@ export function staffModel(record: StaffRecord, ownerId?: string): StaffMember {
     id: record.id, ownerId: record.ownerId ?? ownerId, userId: record.userId, name: record.name,
     phone: record.contact?.includes('@') ? '' : record.contact ?? '', email: record.contact?.includes('@') ? record.contact : undefined,
     role: record.role, specialty: record.specialty, hasSmartphone: record.hasSmartphone, inviteStatus: record.inviteStatus,
-    assignedBranchId: record.branchIds[0] ?? null, managedBranchIds: record.branchIds,
+    assignedBranchId: record.workingBranchId && record.branchIds.includes(record.workingBranchId)
+      ? record.workingBranchId : record.branchIds[0] ?? null, managedBranchIds: record.branchIds,
     commissionType: record.commissionType, commissionValue: record.commissionValue, bonusEnabled: record.bonusEnabled,
     assignedServiceIds: record.serviceIds, avatarUrl: mediaUri(record.avatarUrl), canPerformServices: record.canPerformServices, isFavorite: false,
   };

@@ -47,7 +47,7 @@ export function WorkspacePage({ title, onBack, children, action }: {
 }
 
 export function StaffIdentity({ member, owner = false, former = false, roleLabel, paymentStatus }: {
-  member: StaffMember;
+  member: Pick<StaffMember, 'userId' | 'name' | 'phone' | 'avatarUrl'>;
   owner?: boolean;
   former?: boolean;
   roleLabel?: string;

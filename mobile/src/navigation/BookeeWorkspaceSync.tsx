@@ -1,10 +1,11 @@
 import { useEffect } from 'react';
 import { AppState, Platform } from 'react-native';
 import { bookee, registerBookeePushDevice, useBookeeSession } from '../api/bookee';
+import { ApiError } from '../api/client';
 import { refreshBookeeMoney, refreshBookeeReviews } from '../api/queries';
 import { APP_NAME } from '../config/app';
 import { BOOKEE_API_URL } from '../config/api';
-import { loadCustomerBookings, loadFloor } from '../features/salon/bookeeWorkspace';
+import { loadCustomerBookings, loadFloor, refreshWorkspace } from '../features/salon/bookeeWorkspace';
 import { getStaffWorkspaceBranch } from '../features/salon/staffScheduling';
 import { useInteractiveStore } from '../store/interactiveStore';
 import { useSettingsStore } from '../store/settingsStore';
@@ -27,6 +28,7 @@ export function BookeeWorkspaceSync() {
   const ownerBranchId = useInteractiveStore((state) => state.ownerBranchDetailId ??
     (state.ownerDeskBranchId !== 'ALL' ? state.ownerDeskBranchId : state.branches.find((branch) => branch.ownerId === state.currentUser.id)?.id));
   const branchId = owner ? ownerBranchId : staffBranch?.id;
+  const staffRole = useInteractiveStore((state) => state.role === 'manager' || state.role === 'barber' || state.role === 'receptionist');
   const userId = useInteractiveStore((state) => state.currentUser.id);
 
   useEffect(() => {
@@ -35,7 +37,11 @@ export function BookeeWorkspaceSync() {
     let disconnected = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
     const revalidate = () => {
-      if (branchId) void loadFloor(branchId).catch(() => {});
+      if (branchId) void loadFloor(branchId).catch((error: unknown) => {
+        if (staffRole && error instanceof ApiError && ['STAFF_WORK_BRANCH_ONLY', 'BRANCH_ACCESS_DENIED'].includes(error.code)) {
+          void refreshWorkspace().catch(() => {});
+        }
+      });
       void loadCustomerBookings().catch(() => {});
       void refreshBookeeReviews();
     };
@@ -53,7 +59,11 @@ export function BookeeWorkspaceSync() {
     revalidate();
     connect();
     const timer = setInterval(() => { if (AppState.currentState === 'active' || Platform.OS === 'web') revalidate(); }, 30_000);
-    const appState = AppState.addEventListener('change', (next) => { if (next === 'active') revalidate(); });
+    const appState = AppState.addEventListener('change', (next) => {
+      if (next !== 'active') return;
+      if (staffRole && !branchId) void refreshWorkspace().catch(() => {});
+      revalidate();
+    });
     return () => {
       disconnected = true;
       socket?.close();
@@ -61,7 +71,7 @@ export function BookeeWorkspaceSync() {
       clearInterval(timer);
       appState.remove();
     };
-  }, [session, signedIn, branchId]);
+  }, [session, signedIn, branchId, staffRole]);
 
   useEffect(() => {
     const projectId = process.env.EXPO_PUBLIC_EAS_PROJECT_ID;

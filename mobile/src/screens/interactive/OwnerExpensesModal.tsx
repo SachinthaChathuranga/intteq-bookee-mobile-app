@@ -17,7 +17,7 @@ import { formatCurrency } from '../../utils/format';
 import { formatIsoDateReadable } from '../../utils/reportDates';
 import { canRecordExpenseOn, canViewExpenseOn, parseCashAmount, summarizePettyCash } from '../../features/salon/pettyCash';
 import { roundMoney } from '../../features/salon/payroll';
-import { canAccessCashier, canManageBranch, getStaffWorkspaceMember, isOwnedBranch } from '../../features/salon/staffScheduling';
+import { canAccessCashier, canManageBranch, getStaffWorkspaceMember } from '../../features/salon/staffScheduling';
 
 const CATEGORIES: ExpenseCategory[] = ['TEA', 'UTILITIES', 'CLEANING', 'PRODUCTS', 'OTHER'];
 
@@ -48,8 +48,9 @@ export function OwnerExpensesScreen({ navigation, route }: NativeStackScreenProp
   const closed = expenseQuery.data?.closed ?? Boolean(verifications[`${route.params.branchId}:${date}`]);
   const canAdd = !demo ? Boolean(expenseQuery.data?.canAdd) : !closed && !branch?.archived && canRecordExpenseOn(role, date, today);
 
-  if (!canViewExpenseOn(role, date, today) || !branch || !canManageBranch(role, member, branch.id) ||
-    (role === 'owner' && !isOwnedBranch(branch, user.id))) {
+  const allowed = branch && (role === 'manager' || role === 'owner'
+    ? canAccessCashier(role, member, branch, user.id) : canManageBranch(role, member, branch.id));
+  if (!canViewExpenseOn(role, date, today) || !branch || !allowed) {
     return <WorkspacePage title={t('ui.expenses.title')} onBack={navigation.goBack}>{null}</WorkspacePage>;
   }
 

@@ -57,7 +57,7 @@ Phase 1 only builds salon features, but the code must not assume the platform is
 |---|---|---|
 | **Super Admin** (INTTEQ) | All accounts on the platform | Accounts list |
 | **Salon Owner** | Their own salons/branches | Income dashboard |
-| **Manager** | Assigned branches; reception and assigned cashier operations | Floor desk |
+| **Manager** | One working branch for reception and services; cashier operations at assigned branches | Floor desk |
 | **Receptionist** | One branch; queue + walk-ins (no financials) | Live queue (all barbers) |
 | **Barber** | Own shift, queue, appointments, earnings | Own queue |
 | **Customer** | Own bookings, queue position, profile | Customer home |
@@ -76,8 +76,9 @@ Phase 1 only builds salon features, but the code must not assume the platform is
 ### 3.2 Rules
 - One phone number can hold multiple roles (e.g. an owner who also cuts hair).
 - **Any barber can also perform receptionist actions** (add walk-in, view all queues, assign barber).
-- **One barber can be assigned to multiple branches/salons of the same owner.** If so, the barber workspace has a branch switcher.
-- Managers can operate the reception workflow and manage today's cashier and staff payments at the branches assigned to them. They can view yesterday's cashier figures and record yesterday's expenses. Owners control branch setup and team assignments.
+- Owners can add themselves to their Team workspace and choose a branch to work as a barber.
+- Starting a service locks the working branch for the person who starts it and the barber performing it for the rest of the branch’s local day. This applies to owners, managers, barbers and receptionists. The owner can change the working branch before the first service, subject to active bookings.
+- A manager has one working branch for reception and services. They can manage today's cashier and staff payments at each assigned cashier branch, view yesterday's cashier figures and record yesterday's expenses. Owners control branch setup and team assignments.
 
 ---
 

@@ -4,6 +4,7 @@ import { Database } from '../../database/database.js';
 import { normalizeContact } from '../auth/credentials.js';
 import { AuthRateLimit } from '../auth/rate-limit.js';
 import type { BonusScheduleInput, PatchStaffInput, StaffInput } from './team.inputs.js';
+import { lockWorkUsers, requireDailyWorkBranch } from './work-branch.js';
 
 type Role = StaffInput['role'];
 type Commission = StaffInput['commissionType'];
@@ -23,6 +24,7 @@ interface Member {
   commission_value: string;
   bonus_enabled: boolean;
   assigned_service_ids: string[];
+  working_branch_id: string | null;
   accepted_at: Date | null;
   invited_at: Date | null;
   invite_expires_at: Date | null;
@@ -36,6 +38,7 @@ function contactIdentifier(input: string | null | undefined) {
 }
 
 const staffView = `s.id, s.user_id AS "userId", s.name, s.contact, s.role, s.specialty,
+  s.working_branch_id AS "workingBranchId",
   s.has_smartphone AS "hasSmartphone", s.can_perform_services AS "canPerformServices", s.commission_type AS "commissionType",
   s.commission_value::float AS "commissionValue", s.bonus_enabled AS "bonusEnabled", s.invited_at AS "invitedAt",
   s.invite_expires_at AS "inviteExpiresAt", s.archived_at AS "archivedAt", s.assigned_service_ids AS "serviceIds",
@@ -92,15 +95,16 @@ export class TeamService {
       const serviceIds = input.serviceIds ?? [];
       await this.checkBranches(client, ownerId, branchIds);
       await this.checkServices(client, ownerId, serviceIds);
+      const workingBranch = this.managerWorkBranch(input.role, branchIds, input.workingBranchId);
       const user = await client.query<{ id: string }>('INSERT INTO users (name) VALUES ($1) RETURNING id', [name]);
       const member = (await client.query<Member>(
         `INSERT INTO salon_staff (owner_id, user_id, name, contact, role, specialty, has_smartphone, can_perform_services,
-           commission_type, commission_value, bonus_enabled, assigned_service_ids, invited_at, invite_expires_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12, CASE WHEN $7 THEN now() END, CASE WHEN $7 THEN now() + interval '7 days' END)
+           commission_type, commission_value, bonus_enabled, assigned_service_ids, invited_at, invite_expires_at, working_branch_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12, CASE WHEN $7 THEN now() END, CASE WHEN $7 THEN now() + interval '7 days' END,$13)
          RETURNING *`,
         [ownerId, user.rows[0].id, name, contact, input.role, input.specialty?.trim() ?? '', input.hasSmartphone,
           input.canPerformServices ?? (input.role !== 'BARBER' && serviceIds.length > 0),
-          input.commissionType, input.commissionValue, input.bonusEnabled ?? false, serviceIds],
+          input.commissionType, input.commissionValue, input.bonusEnabled ?? false, serviceIds, workingBranch],
       )).rows[0];
       await this.saveBranches(client, member.id, branchIds);
       await this.projectRoles(client, member);
@@ -111,8 +115,10 @@ export class TeamService {
 
   async edit(ownerId: string, staffId: string, input: PatchStaffInput) {
     await this.write(async (client) => {
+      await this.lockOwnerBranches(client, ownerId);
       const member = await this.lockMember(client, ownerId, staffId);
-      const branchIds = input.branchIds ?? await this.branchIds(client, staffId);
+      const oldBranches = await this.branchIds(client, staffId);
+      const branchIds = input.branchIds ?? oldBranches;
       const serviceIds = input.serviceIds ?? member.assigned_service_ids;
       const contact = input.identifier === undefined ? member.contact : contactIdentifier(input.identifier);
       const hasApp = input.hasSmartphone ?? member.has_smartphone;
@@ -125,13 +131,22 @@ export class TeamService {
       this.checkSettings(role, commission, value, hasApp, contact, branchIds);
       await this.checkBranches(client, ownerId, branchIds);
       if (input.serviceIds !== undefined) await this.checkServices(client, ownerId, serviceIds);
-      const oldBranches = await this.branchIds(client, staffId);
       const membershipChanged = oldBranches.length !== branchIds.length || oldBranches.some((id) => !branchIds.includes(id));
+      const workingBranch = this.managerWorkBranch(role, branchIds, input.workingBranchId, member.working_branch_id);
+      const previousWork = member.role === 'MANAGER'
+        ? this.managerWorkBranch(member.role, oldBranches, undefined, member.working_branch_id) : oldBranches[0] ?? null;
+      const nextWork = role === 'MANAGER' ? workingBranch : branchIds[0] ?? null;
+      const workChanged = previousWork !== nextWork || (role !== 'MANAGER' && membershipChanged);
       const removedService = input.serviceIds !== undefined && member.assigned_service_ids.some((id) => !serviceIds.includes(id));
-      if (membershipChanged || removedService || role !== member.role || performer !== member.can_perform_services || inviteChanged ||
+      const identityChanged = Boolean(member.accepted_at && (inviteChanged || !hasApp));
+      if (workChanged || identityChanged) {
+        await lockWorkUsers(client, [member.user_id]);
+        await requireDailyWorkBranch(client, [member.user_id], identityChanged ? null : nextWork);
+      }
+      if (workChanged || removedService || role !== member.role || performer !== member.can_perform_services || inviteChanged ||
           hasApp !== member.has_smartphone) await this.checkNoBookings(client, member);
       let workerId = member.user_id;
-      if (member.accepted_at && (inviteChanged || !hasApp)) {
+      if (identityChanged) {
         workerId = (await client.query<{ id: string }>('INSERT INTO users (name) VALUES ($1) RETURNING id',
           [input.name?.trim() ?? member.name])).rows[0].id;
         await this.removeRoles(client, member);
@@ -141,10 +156,11 @@ export class TeamService {
            can_perform_services = $8, commission_type = $9, commission_value = $10, bonus_enabled = $11, assigned_service_ids = $12,
            accepted_at = CASE WHEN $13 OR NOT $7 THEN NULL ELSE accepted_at END,
            invited_at = CASE WHEN NOT $7 THEN NULL WHEN $13 THEN now() ELSE invited_at END,
-           invite_expires_at = CASE WHEN NOT $7 THEN NULL WHEN $13 THEN now() + interval '7 days' ELSE invite_expires_at END
+           invite_expires_at = CASE WHEN NOT $7 THEN NULL WHEN $13 THEN now() + interval '7 days' ELSE invite_expires_at END,
+           working_branch_id = $14
          WHERE id = $1 RETURNING *`,
         [staffId, workerId, input.name?.trim() ?? member.name, contact, role, input.specialty?.trim() ?? member.specialty,
-          hasApp, performer, commission, value, input.bonusEnabled ?? member.bonus_enabled, serviceIds, inviteChanged],
+          hasApp, performer, commission, value, input.bonusEnabled ?? member.bonus_enabled, serviceIds, inviteChanged, workingBranch],
       )).rows[0];
       if (membershipChanged) await this.saveBranches(client, staffId, branchIds);
       await client.query('UPDATE users SET name = $2 WHERE id = $1 AND registered_at IS NULL', [workerId, updated.name]);
@@ -155,6 +171,7 @@ export class TeamService {
 
   async remove(ownerId: string, staffId: string) {
     await this.database.transaction(async (client) => {
+      await this.lockOwnerBranches(client, ownerId);
       const member = await this.lockMember(client, ownerId, staffId);
       await this.checkNoBookings(client, member);
       await this.removeRoles(client, member);
@@ -187,17 +204,25 @@ export class TeamService {
 
   async decideInvitation(userId: string, staffId: string, accept: boolean) {
     return this.write(async (client) => {
-      const member = (await client.query<Member>(
-        `SELECT s.* FROM salon_staff s JOIN users u ON u.id = $1
+      const invitation = `SELECT s.* FROM salon_staff s JOIN users u ON u.id = $1
          WHERE s.id = $2 AND s.archived_at IS NULL AND has_smartphone AND accepted_at IS NULL
            AND invite_expires_at > now() AND ((u.email_verified_at IS NOT NULL AND s.contact = u.email)
-           OR (u.phone_verified_at IS NOT NULL AND s.contact = u.phone)) FOR UPDATE OF s`, [userId, staffId],
-      )).rows[0];
+           OR (u.phone_verified_at IS NOT NULL AND s.contact = u.phone))`;
+      if (accept) {
+        const available = (await client.query<Member>(invitation, [userId, staffId])).rows[0];
+        if (!available) throw new NotFoundException({ code: 'INVITE_UNAVAILABLE' });
+        await this.lockOwnerBranches(client, available.owner_id);
+      }
+      const member = (await client.query<Member>(`${invitation} FOR UPDATE OF s`, [userId, staffId])).rows[0];
       if (!member) throw new NotFoundException({ code: 'INVITE_UNAVAILABLE' });
       if (!accept) {
         await client.query('UPDATE salon_staff SET archived_at = now() WHERE id = $1', [staffId]);
         return;
       }
+      const branches = await this.branchIds(client, staffId);
+      const work = this.managerWorkBranch(member.role, branches, undefined, member.working_branch_id) ?? branches[0] ?? null;
+      await lockWorkUsers(client, [userId]);
+      await requireDailyWorkBranch(client, [userId], work);
       const updated = (await client.query<Member>(
         'UPDATE salon_staff SET user_id = $2, accepted_at = now() WHERE id = $1 RETURNING *', [staffId, userId],
       )).rows[0];
@@ -208,10 +233,13 @@ export class TeamService {
   async enableOwnerBarber(ownerId: string, branchId: string) {
     await this.requireOwner(ownerId);
     const staffId = await this.write(async (client) => {
+      await this.lockOwnerBranches(client, ownerId);
       await this.checkBranches(client, ownerId, [branchId]);
       const existing = (await client.query<Member>(
         'SELECT * FROM salon_staff WHERE owner_id = $1 AND user_id = $1 AND archived_at IS NULL FOR UPDATE', [ownerId],
       )).rows[0];
+      await lockWorkUsers(client, [ownerId]);
+      await requireDailyWorkBranch(client, [ownerId], branchId);
       if (existing) {
         const branches = await this.branchIds(client, existing.id);
         if (branches.includes(branchId)) return existing.id;
@@ -278,8 +306,16 @@ export class TeamService {
   private async branchIds(client: PoolClient, staffId: string) {
     return (await client.query<{ branch_id: string }>(
       `SELECT sb.branch_id FROM salon_staff_branches sb JOIN branches br ON br.id = sb.branch_id
-       WHERE sb.staff_id = $1 AND br.archived_at IS NULL`, [staffId],
+       WHERE sb.staff_id = $1 AND br.archived_at IS NULL ORDER BY sb.branch_id`, [staffId],
     )).rows.map((row) => row.branch_id);
+  }
+
+  private managerWorkBranch(role: Role, branches: string[], requested?: string | null, current?: string | null) {
+    if (requested && (role !== 'MANAGER' || !branches.includes(requested))) {
+      throw new BadRequestException({ code: 'INVALID_STAFF_BRANCH' });
+    }
+    if (role !== 'MANAGER') return null;
+    return requested ?? (current && branches.includes(current) ? current : [...branches].sort()[0] ?? null);
   }
 
   private async checkBranches(client: PoolClient, ownerId: string, branchIds: string[]) {
@@ -306,9 +342,12 @@ export class TeamService {
     await client.query('INSERT INTO salon_staff_branches (staff_id, branch_id) SELECT $1, unnest($2::uuid[])', [staffId, branchIds]);
   }
 
-  private async checkNoBookings(client: PoolClient, member: Member) {
+  private async lockOwnerBranches(client: PoolClient, ownerId: string) {
     await client.query(`SELECT br.id FROM branches br JOIN businesses b ON b.id = br.business_id
-      WHERE b.owner_id = $1 AND br.archived_at IS NULL ORDER BY br.id FOR UPDATE OF br`, [member.owner_id]);
+      WHERE b.owner_id = $1 AND br.archived_at IS NULL ORDER BY br.id FOR UPDATE OF br`, [ownerId]);
+  }
+
+  private async checkNoBookings(client: PoolClient, member: Member) {
     const active = await client.query(
       `SELECT 1 FROM appointments a JOIN branches br ON br.id = a.branch_id JOIN businesses b ON b.id = br.business_id
        WHERE a.barber_id = $1 AND b.owner_id = $2 AND a.status IN ('PENDING','SUGGESTED','APPROVED')
@@ -335,21 +374,25 @@ export class TeamService {
     await this.removeRoles(client, member);
     if (member.has_smartphone && !member.accepted_at) return;
     const roles: Role[] = member.role === 'BARBER' || !member.can_perform_services ? [member.role] : [member.role, 'BARBER'];
-    const assignments = [member.user_id, member.id, roles];
+    const branches = await this.branchIds(client, member.id);
+    const workingBranch = this.managerWorkBranch(member.role, branches, undefined, member.working_branch_id);
+    const assignments = [member.user_id, member.id, roles, workingBranch];
     await client.query(`INSERT INTO role_assignments (user_id, role, business_id, branch_id)
       SELECT $1, granted.role, br.business_id, br.id FROM salon_staff_branches sb JOIN branches br ON br.id = sb.branch_id
       CROSS JOIN unnest($3::text[]) AS granted(role)
-      WHERE sb.staff_id = $2 AND br.archived_at IS NULL ON CONFLICT DO NOTHING`, assignments);
+      WHERE sb.staff_id = $2 AND br.archived_at IS NULL AND (granted.role <> 'BARBER' OR $4::uuid IS NULL OR br.id = $4)
+      ON CONFLICT DO NOTHING`, assignments);
     if (!roles.includes('BARBER')) return;
     await client.query(`INSERT INTO barber_booking_settings (branch_id, barber_id, accepts_appointments, has_app)
       SELECT br.id,$1,true,$3 FROM salon_staff_branches sb JOIN branches br ON br.id = sb.branch_id
-      WHERE sb.staff_id = $2 AND br.archived_at IS NULL
+      WHERE sb.staff_id = $2 AND br.archived_at IS NULL AND ($4::uuid IS NULL OR br.id = $4)
       ON CONFLICT (branch_id,barber_id) DO UPDATE SET accepts_appointments = true, has_app = EXCLUDED.has_app`,
-    [member.user_id, member.id, member.has_smartphone]);
+    [member.user_id, member.id, member.has_smartphone, workingBranch]);
     await client.query(`INSERT INTO barber_services (barber_id, service_id) SELECT $1,s.id FROM services s
       JOIN salon_staff_branches sb ON sb.branch_id = s.branch_id WHERE sb.staff_id = $2 AND s.is_active
+        AND ($4::uuid IS NULL OR s.branch_id = $4)
         AND (s.id = ANY($3::uuid[]) OR s.template_id = ANY($3::uuid[])) ON CONFLICT DO NOTHING`,
-    [member.user_id, member.id, member.assigned_service_ids]);
+    [member.user_id, member.id, member.assigned_service_ids, workingBranch]);
   }
 
   private async write<T>(run: (client: PoolClient) => Promise<T>) {

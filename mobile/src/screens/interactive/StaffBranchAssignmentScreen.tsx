@@ -34,9 +34,12 @@ function BranchChoices({ member, onSave }: { member: StaffMember; onSave: () => 
   const branches = useInteractiveStore((state) => state.branches).filter((branch) => !branch.archived && isOwnedBranch(branch, ownerId));
   const assignOne = useInteractiveStore((state) => state.assignStaffBranch);
   const assignMany = useInteractiveStore((state) => state.assignManagerBranches);
+  const enableOwnerBarber = useInteractiveStore((state) => state.enableOwnerBarber);
   const multiple = member.role === 'MANAGER';
   const [selected, setSelected] = useState<string[]>(() =>
     multiple ? getManagedBranchIds(member) : member.assignedBranchId ? [member.assignedBranchId] : []);
+  const [primary, setPrimary] = useState(member.assignedBranchId);
+  const workingBranch = primary && selected.includes(primary) ? primary : selected[0] ?? null;
   const options = multiple ? branches : [...branches, { id: null, name: t('ui.sheet.unassignToday'), area: '' }];
 
   return (
@@ -63,8 +66,25 @@ function BranchChoices({ member, onSave }: { member: StaffMember; onSave: () => 
             ? (active ? 'checkbox' : 'square-outline') : (active ? 'radio-button-on' : 'radio-button-off')} />
         </Pressable>;
       })}
+      {multiple && selected.length > 0 && <>
+        <AppText variant="caption">{t('ui.team.selectWorkingBranch')}</AppText>
+        {branches.filter((branch) => selected.includes(branch.id)).map((branch) => {
+          const checked = branch.id === workingBranch;
+          return <Pressable key={branch.id} accessibilityRole="radio" accessibilityState={{ checked }}
+            onPress={() => setPrimary(branch.id)} style={({ pressed }) => [styles.choice, {
+              backgroundColor: checked || pressed ? colors.primaryLight : colors.surface,
+              borderColor: checked ? colors.primaryBorder : colors.border,
+            }]}>
+            <AppText variant="bodyBold" style={styles.flex}>{branch.name}</AppText>
+            <Ionicons color={checked ? colors.primary : colors.textMuted} size={20}
+              name={checked ? 'radio-button-on' : 'radio-button-off'} />
+          </Pressable>;
+        })}
+      </>}
       <Button label={t('common.save')} leftIcon="checkmark-outline" onPress={async () => {
-        const saved = multiple ? (await assignMany(member.id, selected)) : (await assignOne(member.id, selected[0] ?? null));
+        const saved = multiple ? await assignMany(member.id, selected, workingBranch)
+          : member.userId === ownerId && workingBranch ? await enableOwnerBarber(workingBranch, false)
+            : await assignOne(member.id, workingBranch);
         if (!saved) {
           showToast({ title: t('ui.payroll.moveBlocked'), tone: 'warning' });
           return;
