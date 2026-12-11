@@ -3,7 +3,7 @@ import { bookee } from '../../api/bookee';
 import { useInteractiveMode } from '../../store/interactiveStore';
 import { normalizeProfileContact } from '../../utils/profileContact';
 import { BookeeShiftControls, BookeeShiftHistory } from './BookeeShifts';
-import { loadBranch, loadFloor, refreshWorkspace } from '../../features/salon/bookeeWorkspace';
+import { currentShift, loadBranch, loadFloor, refreshWorkspace } from '../../features/salon/bookeeWorkspace';
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
 import { useIsFocused, useNavigation } from '@react-navigation/native';
@@ -1101,6 +1101,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
             .filter((b) => b.barberId === barber.id && b.status === 'APPROVED')
             .sort((a, b) => parseSlotToMins(a.timeSlot) - parseSlotToMins(b.timeSlot));
           const { next, blockedBy } = getNextWalkInForChair(branchBookings, barber, masterServices, now);
+          const shiftStatus = demo ? undefined : currentShift(branchId, barber.id)?.status;
           const chairKey = `${branchId}:${barber.id}`;
           const isExpanded = expandedChairs[chairKey] ?? ownChairOnly;
 
@@ -1147,6 +1148,8 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                 </View>
               </View>
 
+              <BookeeShiftControls member={barber} branchId={branchId} showHistory={barber.id === workspaceMember?.id
+                && (role === 'barber' || role === 'manager')} />
               {role === 'manager' && barber.role === 'BARBER' && <Button variant="subtle"
                 label={t('ui.payroll.salary')} size="sm" fullWidth={false} leftIcon="wallet-outline"
                 onPress={() => navigation.push('StaffHistory', { staffId: barber.id, branchId })} />}
@@ -1250,7 +1253,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                   size="sm"
                   leftIcon="play-outline"
                   label={t('ui.desk.startNext')}
-                  disabled={Boolean(blockedBy)}
+                  disabled={Boolean(blockedBy) || shiftStatus === 'ENDED' || shiftStatus === 'PAUSED'}
                   onPress={async () => {
                     const result = await seatNextWalkIn(barber.id);
                     if (typeof result !== 'string') showToast({ title: t(result.errorKey), tone: 'warning' });
@@ -2657,8 +2660,6 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
             <ChairDeskSkeleton />
           ) : staffBranch ? (
             <View style={styles.sectionStack}>
-              {workspaceMember && (role === 'barber' || (role === 'manager' && canTakeBookings(workspaceMember))) &&
-                <BookeeShiftControls member={workspaceMember} branchId={staffBranch.id} />}
               {role === 'manager' && <>
                 <AppText variant="caption">{t('ui.team.workingAt', { branch: staffBranch.name })}</AppText>
                 <Button variant="secondary" label={t('ui.manager.cashier')} leftIcon="cash-outline"

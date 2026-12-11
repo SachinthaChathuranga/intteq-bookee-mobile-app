@@ -29,7 +29,7 @@ const seatErrors: Record<string, TranslationKey> = {
   CUSTOMER_ALREADY_IN_QUEUE: 'ui.desk.customerAlreadyInQueue',
   BARBER_CHAIR_BUSY: 'ui.desk.barberChairBusy',
   NEXT_APPOINTMENT_CONFLICT: 'ui.desk.nextAppointmentConflict',
-  SHIFT_NOT_ACTIVE: 'ui.desk.startShiftFirst',
+  SHIFT_NOT_ACTIVE: 'ui.desk.barberOffShift',
   CASHIER_CLOSED: 'ui.audit.drawerClosed',
   STAFF_WORK_BRANCH_LOCKED: 'ui.team.workBranchLocked',
   STAFF_WORK_BRANCH_ONLY: 'ui.team.workBranchOnly',
@@ -44,6 +44,18 @@ const payoutErrors: Record<string, TranslationKey> = {
 
 export function payoutErrorKey(error: unknown): TranslationKey {
   return (error instanceof ApiError ? payoutErrors[error.code] : undefined) ?? 'ui.payroll.paymentUnavailable';
+}
+
+const bookingErrors: Record<string, TranslationKey> = {
+  CASHIER_CLOSED: 'ui.booking.cashierClosed',
+  SLOT_UNAVAILABLE: 'ui.booking.slotChanged',
+  SERVICE_UNAVAILABLE: 'ui.booking.slotChanged',
+  CUSTOMER_TIME_CONFLICT: 'ui.booking.customerTimeConflict',
+  NETWORK_ERROR: 'common.error.network',
+};
+
+export function bookingErrorKey(error: unknown): TranslationKey {
+  return (error instanceof ApiError ? bookingErrors[error.code] : undefined) ?? 'ui.action.saveFailed';
 }
 
 export function previewStaffPayment(staffId: string, branchId: string, dates: string[]) {
@@ -233,7 +245,10 @@ export const bookeeActions = {
         duration: previous?.duration ?? services.reduce((total, service) => total + service.duration, 0),
         status: receipt.status, canChange: receipt.status === 'PENDING', isWalkIn: false, paymentMethod: null,
       });
-    } catch { return null; }
+    } catch (error) {
+      if (useBookeeSession.getState().revision === revision) void loadBranch(flow.branchId).catch(() => {});
+      throw error;
+    }
     if (bookingRetry?.key === retryKey) bookingRetry = undefined;
     bookeeWorkspace.setState({ bookingOverlayOpen: false, customerTab: 'bookings', custBookingTab: 'UPCOMING' });
     void loadCustomerBookings().catch(() => {});
@@ -538,7 +553,7 @@ export const bookeeActions = {
   },
 };
 
-export async function performShift(branchId: string, barberId: string, action: 'start' | 'pause' | 'resume' | 'end') {
-  return success(() => bookee(`${branchRoute(branchId)}/shifts/${action}`, 'POST', { barberId: userBarberId(barberId) }),
-    () => loadFloor(branchId));
+export async function endBarberShift(branchId: string, barberId: string) {
+  await bookee(`${branchRoute(branchId)}/shifts/end`, 'POST', { barberId: userBarberId(barberId) });
+  await loadFloor(branchId).catch(() => {});
 }

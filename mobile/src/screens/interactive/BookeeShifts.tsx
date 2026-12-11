@@ -1,8 +1,10 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Alert, View } from 'react-native';
 import { bookee } from '../../api/bookee';
+import { ApiError } from '../../api/client';
 import { AppText } from '../../components/AppText';
-import { performShift } from '../../features/salon/bookeeActions';
+import { endBarberShift } from '../../features/salon/bookeeActions';
 import { currentShift } from '../../features/salon/bookeeWorkspace';
 import { formatWorkDuration } from '../../features/salon/payroll';
 import { useT } from '../../i18n';
@@ -15,32 +17,42 @@ import { formatIsoDateReadable, shiftIsoDate } from '../../utils/reportDates';
 const labels = { ACTIVE: 'shift.active', PAUSED: 'shift.paused', ENDED: 'shift.ended' } as const;
 type Shift = { id: string; date: string; status: keyof typeof labels; startedAt: string; endedAt: string | null; durationSeconds: number | null };
 
-export function BookeeShiftControls({ member, branchId }: { member: StaffMember; branchId: string }) {
+export function BookeeShiftControls({ member, branchId, showHistory }: { member: StaffMember; branchId: string; showHistory: boolean }) {
   const demo = useInteractiveMode((state) => state.demo);
-  const status = useInteractiveStore(() => currentShift(branchId, member.id)?.status ?? 'ENDED');
+  const status = useInteractiveStore(() => currentShift(branchId, member.id)?.status);
+  const client = useQueryClient();
   const t = useT();
   const { showToast } = useToast();
   const [busy, setBusy] = useState(false);
   if (demo) return null;
 
-  const change = async (action: 'start' | 'pause' | 'resume' | 'end') => {
+  const endShift = async () => {
     if (busy) return;
     setBusy(true);
     try {
-      if (!await performShift(branchId, member.id, action)) {
-        showToast({ title: t(action === 'end' ? 'shift.mustResolveQueue' : 'ui.action.saveFailed'), tone: 'warning' });
-      }
+      await endBarberShift(branchId, member.id);
+      void client.invalidateQueries({ queryKey: ['bookee-finance', 'shifts'] });
+      showToast({ title: t('shift.ended'), tone: 'success' });
+    } catch (error) {
+      const code = error instanceof ApiError ? error.code : undefined;
+      showToast({ title: t(code === 'SHIFT_HAS_CUSTOMERS' ? 'shift.mustResolveQueue'
+        : code === 'SHIFT_CHANGE_UNAVAILABLE' ? 'ui.desk.barberOffShift'
+        : code === 'NETWORK_ERROR' ? 'common.error.network' : 'ui.action.saveFailed'), tone: 'warning' });
     } finally {
       setBusy(false);
     }
   };
-  const action = status === 'ENDED' ? 'start' : status === 'ACTIVE' ? 'pause' : 'resume';
-  return <Card style={{ gap: spacing.sm }}>
-    <StatusDotLabel label={t(labels[status])} tone={status === 'ACTIVE' ? 'success' : 'muted'} />
-    <Button label={t(`shift.${action}`)} loading={busy} onPress={() => change(action)} />
-    {status !== 'ENDED' && <Button label={t('shift.end')} variant="secondary" disabled={busy} onPress={() => change('end')} />}
-    <BookeeShiftHistory member={member} branchId={branchId} />
-  </Card>;
+  return <View style={{ gap: spacing.sm }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.sm }}>
+      <StatusDotLabel label={t(status ? labels[status] : 'owner.status.off')} tone={status === 'ACTIVE' ? 'success' : 'muted'} />
+      {status && status !== 'ENDED' && <Button label={t('shift.end')} variant="secondary" size="sm"
+        fullWidth={false} loading={busy} onPress={() => Alert.alert(t('shift.end'), t('shift.endTodayConfirm', { name: member.name }), [
+          { text: t('common.cancel'), style: 'cancel' },
+          { text: t('shift.end'), style: 'destructive', onPress: () => { void endShift(); } },
+        ])} />}
+    </View>
+    {showHistory && <BookeeShiftHistory member={member} branchId={branchId} />}
+  </View>;
 }
 
 export function BookeeShiftHistory({ member, branchId, branchName }: { member: StaffMember; branchId: string; branchName?: string }) {

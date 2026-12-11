@@ -106,7 +106,7 @@ export function userBarberId(id?: string | null) {
 }
 
 export function currentShift(branchId: string, barberId: string) {
-  return chairsByBranch.get(branchId)?.findLast((item) => item.barberId === userBarberId(barberId) && item.status !== 'ENDED');
+  return chairsByBranch.get(branchId)?.findLast((item) => item.barberId === userBarberId(barberId));
 }
 
 function mergeById<T extends { id: string }>(current: T[], items: T[]) {

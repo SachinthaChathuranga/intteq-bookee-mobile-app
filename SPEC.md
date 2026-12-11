@@ -98,7 +98,7 @@ Phase 1 only builds salon features, but the code must not assume the platform is
 - Set commission per barber: **percentage** (e.g. 40% of each service) **or fixed amount**.
 - A pay rate or pay type change applies to the whole current workday in the branch’s local calendar. It recalculates today's earnings and the remaining balance using payments already made, and keeps earlier days at their recorded rates.
 - Owners set bonus rates by daily completed service income and enable bonuses per team member. Bonus changes apply from the current workday. At a shared endpoint, the tier starting at that amount applies.
-- A barber's attendance is recorded when a shift or service starts. Completing a visit directly also records the workday.
+- A barber's attendance is recorded when work starts. Completing a visit directly also records the workday. Opening an automatic shift makes the barber available without creating a payroll attendance record.
 - Live shift status: who is on shift right now.
 - Assigning a service to a barber enables it on the menu of their working branch if needed. The branch menu and the barber’s service selection can also be edited separately.
 - Today's branch performance shows barbers assigned to that branch for work, including managers enabled as barbers there.
@@ -135,9 +135,8 @@ Phase 1 only builds salon features, but the code must not assume the platform is
 ### 4.2 Barber
 
 **Shift management**
-- **Start Shift** → becomes visible to customers and owner; their queue opens.
-- **Pause queue** (e.g. lunch) → no new joins to their personal queue; existing queue stays; they stop pulling from the general queue.
-- **End Shift** → queue closes; shift earnings saved and sent to owner dashboard.
+- Shifts open automatically for assigned barbers with active services when the branch opens in its local timezone and its cashier is open. At branch closing, active visits and the waiting queue can be processed before the shift ends.
+- **End Shift** is the dashboard control for the barber's own shift and is also available to the branch receptionist, manager and owner in Floor Desk. Ending a shift manually takes that barber out of new bookings for the branch for the rest of the local day. The next working day opens automatically.
   - **A barber cannot end the shift while anyone is still waiting in their queue.**
   - The End Shift button opens a **Reassign** step: each waiting customer must be reassigned to another on-shift barber (with an "auto-assign all" option that uses §6 logic), or be marked Completed / No Show / Left.
   - Reassigned customers keep their original join time (no loss of place) and get a push notification: "You've been moved to Barber Amal's queue".
@@ -202,6 +201,7 @@ Phase 1 only builds salon features, but the code must not assume the platform is
 **Booking & queue** — see §5.1.
 - Live queue view: "2 people ahead of you", "Estimated wait: 18 minutes".
 - See which barbers are free / serving.
+- Online booking shows the branch's closing or pause reason. A closed cashier blocks new requests and slots until it reopens.
 - Customer branch rosters, booking slots and queue joins use the current branch assignment and service coverage. Live status distinguishes available, serving, paused and off shift. If a selected barber becomes unavailable at the branch, the customer chooses another barber or Any Barber explicitly.
 - Choose a specific barber **or** "Any barber".
 - Leave the queue any time before being called.
@@ -272,7 +272,7 @@ Select salon
 ### 5.2 Barber service cycle
 
 ```
-Start Shift → queue open
+Branch opens → barber shift opens automatically
   → Call Next → customer notified
   → Complete (amount, payment method, tip) → transaction saved, commission calculated
   → (optional) add customer note → rating request sent to customer
@@ -436,7 +436,7 @@ Design rule: each role sees only what it needs; **max 3 taps to any core feature
 - Profile: details, visit history, favourites, language, theme, **My Workspaces**
 
 **Barber workspace**
-- My Queue — home (shift Start/Pause/End, own + eligible general-queue customers, Call Next, Complete, No Show, drag to reorder, Add Walk-in)
+- My Queue — home (automatic shift status and End Shift, own + eligible general-queue customers, Call Next, Complete, No Show, drag to reorder, Add Walk-in)
 - End Shift → Reassign waiting customers
 - Complete service sheet (amount, method, tip, note)
 - Today's appointments
@@ -446,7 +446,7 @@ Design rule: each role sees only what it needs; **max 3 taps to any core feature
 - Back to customer app
 
 **Receptionist workspace**
-- All-barbers live queue + general queue — home
+- All-barbers live queue + general queue — home, with End Shift per barber
 - Add walk-in (mode, services, barber / any, confirm)
 - Barber availability by time slot
 - Back to customer app
@@ -512,7 +512,7 @@ Build and test one milestone at a time; commit after each.
 1. **Foundation** — Expo + React Navigation + TypeScript, i18n (`en.ts` / `si.ts` / `ta.ts`), `palette.ts` + light/dark theme tokens, `src/config/app.ts` (app name), API client, phone + OTP auth via notify.lk, Node/Express + PostgreSQL skeleton with generic `Business` entity and `modules/salon` folder.
 2. **App modes** — customer app shell, Profile → My Workspaces, workspace navigation stacks with "Back to customer app".
 3. **Owner setup** — branches, working hours, services & prices, barber invites, commission.
-4. **Barber shift & queue** — start/pause/end shift (with reassign step), barber queue, call next, complete, no-show, reorder, WebSocket updates.
+4. **Barber shift & queue** — automatic shift opening and manual End Shift (with queue resolution), barber queue, call next, complete, no-show, reorder, WebSocket updates.
 5. **General queue & walk-ins** — general queue with late assignment (§6.2), receptionist workspace, anonymous/verified walk-ins, tokens.
 6. **Customer discovery & live queue** — search, salon/barber details, favourites, join/leave queue, wait screen.
 7. **Appointments** — booking flow (§5.1), slots, auto-assign at booking, reschedule/cancel, barber appointment list.

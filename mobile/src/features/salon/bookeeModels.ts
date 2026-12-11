@@ -36,6 +36,7 @@ export interface BranchRecord {
   manualStatusDate?: string | null;
   manualOpen?: boolean | null;
   onlineBookingsPaused?: boolean;
+  cashierClosed?: boolean;
   timeZone?: string;
   description?: string;
   rating?: number | null;
@@ -77,6 +78,7 @@ export interface BarberRecord {
   specialty?: string;
   hasApp: boolean;
   onShift?: boolean;
+  acceptsAppointments?: boolean;
   liveStatus?: StaffMember['liveStatus'];
   rating?: number | null;
   serviceIds: string[];
@@ -166,7 +168,7 @@ export function branchModel(record: BranchRecord, ownerId?: string): SalonBranch
     publicationStatus: record.businessStatus === 'ON_HOLD' ? 'PENDING' : record.businessStatus ?? 'PUBLISHED',
     onHold: record.businessStatus === 'ON_HOLD', publicPhone: record.publicPhone ?? undefined,
     manualStatusDate: record.manualStatusDate ?? undefined, manualStatus: record.manualOpen ?? undefined,
-    onlineBookingsPaused: record.onlineBookingsPaused, openHours: '', timeZone: record.timeZone,
+    onlineBookingsPaused: record.onlineBookingsPaused, cashierClosed: record.cashierClosed, openHours: '', timeZone: record.timeZone,
     workingHours: record.hours?.map((day) => ({ dayOfWeek: day.day, openMinute: hoursToMinutes(day.opens),
       closeMinute: hoursToMinutes(day.closes), isClosed: false })),
     assignedServiceIds: record.services?.filter(({ active }) => active !== false).map((service) => service.templateId ?? service.id)
@@ -196,7 +198,8 @@ export function barberModel(record: BarberRecord, branch: SalonBranch): StaffMem
     role: record.role ?? 'BARBER', specialty: record.specialty ?? '', hasSmartphone: record.hasApp,
     inviteStatus: record.hasApp ? 'ACCEPTED' : 'NO_PHONE', assignedBranchId: branch.id, isFavorite: false,
     commissionType: 'PERCENT', commissionValue: 0, assignedServiceIds: record.serviceIds,
-    avatarUrl: mediaUri(record.avatarUrl), canPerformServices: true, onShift: record.onShift, liveStatus: record.liveStatus, rating: record.rating,
+    avatarUrl: mediaUri(record.avatarUrl), canPerformServices: true, onShift: record.onShift, liveStatus: record.liveStatus,
+    acceptsAppointments: record.acceptsAppointments, rating: record.rating,
   };
 }
 

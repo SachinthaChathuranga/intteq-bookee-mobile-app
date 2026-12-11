@@ -50,6 +50,7 @@ const { getStaffAdvances, getStaffPayBalances, payWorkdayKey, summarizeStaffWork
 const { summarizePettyCash } = require('../src/features/salon/pettyCash.ts');
 const { customerBarbersForServices, isAssignedBranchBarber } = require('../src/features/salon/staffScheduling.ts');
 const { getLocalTodayIso } = require('../src/utils/bookingSlots.ts');
+const { branchOpenNow, canRequestOnlineBooking } = require('../src/utils/branchHours.ts');
 const { formatBookingDate, getBookingIsoDate, shiftIsoDate } = require('../src/utils/reportDates.ts');
 
 const state = useMockAppStore.getState;
@@ -86,12 +87,26 @@ test('customer barber selection requires a current barber who covers the full se
     { id:'first',userId:'first-user',assignedServiceIds:['haircut'],liveStatus:'OFF_SHIFT' },
     { id:'second',userId:'second-user',assignedServiceIds:['beard'],liveStatus:'SERVING' },
     { id:'elsewhere',assignedServiceIds:['haircut','beard'],liveStatus:'UNAVAILABLE' },
+    { id:'ended',assignedServiceIds:['haircut','beard'],liveStatus:'OFF_SHIFT',acceptsAppointments:false },
   ];
   assert.deepEqual(customerBarbersForServices(barbers,'missing',['haircut']),[]);
   assert.deepEqual(customerBarbersForServices(barbers,'elsewhere',['haircut']),[]);
+  assert.deepEqual(customerBarbersForServices(barbers,'ended',['haircut']),[]);
   assert.deepEqual(customerBarbersForServices(barbers,'ANY',['haircut','beard']),[]);
   assert.deepEqual(customerBarbersForServices(barbers,'first-user',['haircut']),[barbers[0]]);
   assert.deepEqual(customerBarbersForServices(barbers,'ANY',['beard']),[barbers[1]]);
+});
+
+test('online booking follows the branch date and hours and respects a closed cashier', () => {
+  const scheduled = { ...branch(), timeZone:'Asia/Colombo', workingHours:[
+    { dayOfWeek:5, openMinute:9*60, closeMinute:21*60, isClosed:false },
+  ] };
+  const fridayInColombo = new Date('2026-12-11T04:00:00Z');
+  assert.equal(branchOpenNow(scheduled, fridayInColombo),true);
+  assert.equal(canRequestOnlineBooking(scheduled, fridayInColombo),true);
+  assert.equal(canRequestOnlineBooking({ ...scheduled, cashierClosed:true }, fridayInColombo),false);
+  assert.equal(canRequestOnlineBooking(scheduled, new Date('2026-12-11T16:00:00Z')),false);
+  assert.equal(canRequestOnlineBooking({ ...scheduled, manualStatusDate:'2026-12-11', manualStatus:false }, fridayInColombo),false);
 });
 
 test('a barber service enables their branch menu, and a manager works as a barber at one assigned branch', () => {

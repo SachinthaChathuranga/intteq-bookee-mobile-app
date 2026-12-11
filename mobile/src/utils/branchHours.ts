@@ -83,24 +83,35 @@ export function isWithinBranchHours(openHours: string, now = new Date()): boolea
   return schedule ? isOpenDuring(dayWindows(schedule, now.getDay()), now) : null;
 }
 
+function branchClock(now: Date, timeZone?: string) {
+  if (!timeZone) return { date: getLocalTodayIso(now), day: now.getDay(), minute: now.getHours() * 60 + now.getMinutes() };
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+    weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(now);
+  const fields = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  return { date: `${fields.year}-${fields.month}-${fields.day}`, day: shortDayNames.indexOf(fields.weekday!.toLowerCase()),
+    minute: Number(fields.hour) * 60 + Number(fields.minute) };
+}
+
 export function branchOpenNow(branch: SalonBranch, now = new Date()): boolean {
   if (branch.archived) return false;
-  if (branch.manualStatusDate === getLocalTodayIso(now) && branch.manualStatus !== undefined) return branch.manualStatus;
+  const { date, day, minute } = branchClock(now, branch.timeZone);
+  if (branch.manualStatusDate === date && branch.manualStatus !== undefined) return branch.manualStatus;
   const schedule = getSchedule(branch);
-  return schedule ? isOpenDuring(dayWindows(schedule, now.getDay()), now) : branch.isOpenToday;
+  return schedule ? dayWindows(schedule, day).some(({ start, end }) => minute >= start && minute < end) : branch.isOpenToday;
 }
 
 export function getBranchBookingWindows(branch: SalonBranch, now = new Date()): BranchHoursWindow[] {
-  const override = branch.manualStatusDate === getLocalTodayIso(now) ? branch.manualStatus : undefined;
-  if (branch.archived || branch.onlineBookingsPaused || override === false) return [];
+  const { date, day } = branchClock(now, branch.timeZone);
+  const override = branch.manualStatusDate === date ? branch.manualStatus : undefined;
+  if (branch.archived || branch.onlineBookingsPaused || branch.cashierClosed || override === false) return [];
   const schedule = getSchedule(branch);
   if (!schedule) return fallbackBookingHours;
-  const windows = dayWindows(schedule, now.getDay());
-  return windows.length || override !== true ? windows : fallbackBookingHours;
+  const windows = dayWindows(schedule, day);
+  return windows.length || override !== true || branch.timeZone ? windows : fallbackBookingHours;
 }
 
 export function canRequestOnlineBooking(branch: SalonBranch, now = new Date()): boolean {
-  const current = now.getHours() * 60 + now.getMinutes();
+  const { minute: current } = branchClock(now, branch.timeZone);
   return getBranchBookingWindows(branch, now).some(({ end }) => current < end);
 }
 

@@ -5,7 +5,8 @@ import { recordNotifications } from '../accounts/notifications.service.js';
 import { requireBranch, type BranchAccess } from './branch-access.js';
 import { requireOpenDrawer } from './cash-access.js';
 import { historyPage } from './customer-history.js';
-import { bookableBarber } from './customer-barbers.js';
+import { bookableBarber, notEndedForToday } from './customer-barbers.js';
+import { branchManuallyClosed, drawerClosed } from './branch-opening.js';
 import type { CustomerHistoryQuery } from './customer-history.js';
 import { captureBarberWorkday, captureWorkday } from './payroll.service.js';
 import type { CompleteVisitInput } from './queue.inputs.js';
@@ -130,7 +131,7 @@ export class BookingService {
   private async availableSlots(branchId: string, choice: BookingChoice, duration: number, booking?: Appointment, online = true) {
     const window = await this.readWindow(this.database, branchId, online);
     if (!window) return [];
-    const barbers = await this.readBarbers(this.database, window, branchId, choice);
+    const barbers = await this.readBarbers(this.database, window, branchId, choice, online);
     if (!barbers.length) return [];
     const intervals = await this.readIntervals(this.database, window, barbers.map((barber) => barber.id), booking?.id);
     const first = +window.opensAt + Math.max(0, Math.ceil((+window.now + (online ? leadTime : 0) - +window.opensAt) / slotLength)) * slotLength;
@@ -493,7 +494,7 @@ export class BookingService {
     if (!window || +startAt < +window.now + (enforceLead ? leadTime : 0) || (+startAt - +window.opensAt) % slotLength !== 0) {
       throw new ConflictException({ code: 'SLOT_UNAVAILABLE' });
     }
-    const barbers = await this.readBarbers(client, window, branchId, choice);
+    const barbers = await this.readBarbers(client, window, branchId, choice, true);
     const intervals = await this.readIntervals(client, window, barbers.map((barber) => barber.id), ignoreId);
     const best = this.pick(window, branchId, +startAt, +endAt, barbers, intervals);
     if (!best) throw new ConflictException({ code: 'SLOT_UNAVAILABLE' });
@@ -519,8 +520,8 @@ export class BookingService {
        FROM branches br JOIN businesses b ON b.id = br.business_id JOIN branch_hours h ON h.branch_id = br.id
        WHERE br.id = $1 AND b.status = 'PUBLISHED' AND br.archived_at IS NULL
          AND h.day_of_week = extract(dow from now() AT TIME ZONE br.time_zone)
-         AND (br.manual_open IS DISTINCT FROM false OR br.manual_status_date <> (now() AT TIME ZONE br.time_zone)::date)
-         AND (NOT $2 OR NOT br.online_bookings_paused)`, [branchId, online],
+         AND NOT ${branchManuallyClosed}
+         AND (NOT $2 OR (NOT br.online_bookings_paused AND NOT (${drawerClosed})))`, [branchId, online],
     );
     return result.rows[0];
   }
@@ -534,19 +535,20 @@ export class BookingService {
     return result.rows;
   }
 
-  private async readBarbers(client: Connection, window: Window, branchId: string, choice: BookingChoice) {
+  private async readBarbers(client: Connection, window: Window, branchId: string, choice: BookingChoice, online = false) {
     const result = await client.query<Barber>(
       `SELECT s.barber_id AS id, s.has_app AS "hasApp", (
          SELECT count(*)::int FROM appointments a WHERE a.barber_id = s.barber_id
            AND a.start_at >= $4 AND a.start_at < $5 AND a.status NOT IN ('CANCELLED','REJECTED','NO_SHOW')
        ) AS count
-       FROM barber_booking_settings s
+       FROM barber_booking_settings s JOIN branches br ON br.id=s.branch_id
        WHERE s.branch_id = $1 AND ${bookableBarber} AND ($2::uuid IS NULL OR s.barber_id = $2)
+         AND (NOT $6 OR ${notEndedForToday})
          AND NOT EXISTS (SELECT 1 FROM unnest($3::uuid[]) as wanted(id) WHERE NOT EXISTS (
            SELECT 1 FROM barber_services m WHERE m.barber_id = s.barber_id AND m.service_id = wanted.id
          ))
        ORDER BY count, s.barber_id`,
-       [branchId, choice.barberId ?? null, choice.serviceIds, window.opensAt, window.closesAt],
+      [branchId, choice.barberId ?? null, choice.serviceIds, window.opensAt, window.closesAt, online],
     );
     return result.rows;
   }

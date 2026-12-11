@@ -148,6 +148,7 @@ test('customer web protects salon details and deletion requests and shares appoi
       return hour >= 3 && hour <= 15;
     });
     await fixtures.query('UPDATE branches SET time_zone = $1', [timeZone]);
+    await fixtures.query("UPDATE branch_hours SET opens_at='00:00',closes_at='23:59'");
     const admin = await fixtures.query(
       `INSERT INTO users (name, email, password_hash, email_verified_at, registered_at)
        VALUES ('Demo Admin', 'web-admin@example.test', $1, now(), now()) RETURNING id`,
@@ -359,7 +360,8 @@ test('customer web protects salon details and deletion requests and shares appoi
     assert.ok(mobileSalon.barbers.some(({ id, serviceIds }) => id === selection.barberId && serviceIds.includes(selection.serviceIds[0])));
     assert.equal(typeof mobileSalon.services[0].priceLkr, 'number');
     assert.ok(mobileSalon.barbers.every((row) => typeof row.onShift === 'boolean'));
-    assert.equal(mobileSalon.barbers.find(({ id }) => id === selection.barberId).liveStatus,'OFF_SHIFT');
+    assert.equal(mobileSalon.cashierClosed,false);
+    assert.equal(mobileSalon.barbers.find(({ id }) => id === selection.barberId).liveStatus,'AVAILABLE');
     const favouriteOtherBarber = `/customer/favourites/branches/${secondCashierBranch}/barbers/${selection.barberId}`;
     assert.ok((await mobileCall(favouriteOtherBarber,mobileCustomer.accessToken,'PUT',{ saved:true })).ok);
     assert.ok((await mobileCall(favouriteOtherBarber,mobileCustomer.accessToken,'PUT',{ saved:true })).ok);
@@ -489,7 +491,9 @@ test('customer web protects salon details and deletion requests and shares appoi
       assert.equal((await read(await mobileCall(path, mobileCustomer.accessToken))).items.length, 50);
     }
 
-    const { date: branchDate } = await read(await mobileCall(`${branchPath}/live-floor`, mobile.accessToken));
+    const { date: branchDate, shifts: activeShifts } = await read(await mobileCall(`${branchPath}/live-floor`, mobile.accessToken));
+    const ownShift = activeShifts.find(({ barberId, status }) => barberId === selection.barberId && status === 'ACTIVE');
+    assert.ok(ownShift);
     const previousShiftDate = new Date(Date.parse(branchDate) - 86_400_000).toISOString().slice(0, 10);
     const otherBranch = cards.find((card) => card.id !== branchId).id;
     const previousShifts = (await fixtures.query(`INSERT INTO salon_shifts (branch_id,barber_id,status,service_date,started_at,ended_at)
@@ -501,7 +505,6 @@ test('customer web protects salon details and deletion requests and shares appoi
     const shiftPath = `${branchPath}/barbers/${selection.barberId}/shifts`;
     const shiftRange = `from=${previousShiftDate}&to=${branchDate}`;
     const readShifts = async (token) => read(await mobileCall(`${shiftPath}?${shiftRange}`, token));
-    const ownShift = await read(await mobileCall(`${branchPath}/shifts/start`, mobile.accessToken, 'POST', {}));
     const open = await readShifts(mobile.accessToken);
     assert.deepEqual(open.map(({ id }) => id), [ownShift.id, previousShift.id]);
     assert.equal(open[0].durationSeconds, null);
@@ -516,10 +519,21 @@ test('customer web protects salon details and deletion requests and shares appoi
     assert.ok(['AVAILABLE','ON_SHIFT'].includes((await readRoster(branchId)).barbers.find(({ id }) => id === selection.barberId).liveStatus));
     await read(await mobileCall(`${branchPath}/shifts/pause`,mobile.accessToken,'POST',{}));
     assert.equal((await readRoster(branchId)).barbers.find(({ id }) => id === selection.barberId).liveStatus,'PAUSED');
-    await read(await mobileCall(`${branchPath}/shifts/end`, mobile.accessToken, 'POST', {}));
+    assert.equal((await mobileCall(`${branchPath}/shifts/end`, mobileCustomer.accessToken, 'POST', { barberId: selection.barberId })).status, 403);
+    const deskReceptionist = await login('demo-receptionist@example.test');
+    await fixtures.query(`INSERT INTO role_assignments (user_id,role,business_id,branch_id)
+      SELECT u.id,'RECEPTIONIST',br.business_id,br.id FROM users u CROSS JOIN branches br
+      WHERE u.email='demo-receptionist@example.test' AND br.id=$1 ON CONFLICT DO NOTHING`,[branchId]);
+    await read(await mobileCall(`${branchPath}/shifts/end`, deskReceptionist.accessToken, 'POST', { barberId: selection.barberId }));
     const [ended] = await readShifts(mobile.accessToken);
     assert.equal(ended.status, 'ENDED');
-    assert.equal((await readRoster(branchId)).barbers.find(({ id }) => id === selection.barberId).liveStatus,'OFF_SHIFT');
+    const endedBarber = (await readRoster(branchId)).barbers.find(({ id }) => id === selection.barberId);
+    assert.equal(endedBarber.liveStatus,'OFF_SHIFT');
+    assert.equal(endedBarber.acceptsAppointments,false);
+    assert.deepEqual(await read(await mobileCall(`/customer/salons/${branchId}/slots`, mobileCustomer.accessToken, 'POST', selection)), []);
+    assert.equal((await read(await mobileCall(`${branchPath}/live-floor`, mobile.accessToken)))
+      .shifts.filter(({ barberId }) => barberId === selection.barberId).at(-1).status,'ENDED');
+    assert.equal((await mobileCall(`${branchPath}/shifts/start`, mobile.accessToken, 'POST', {})).status,409);
     assert.ok(ended.endedAt);
     assert.ok(ended.durationSeconds >= 0);
     const priorOnly = await read(await mobileCall(`${shiftPath}?from=${previousShiftDate}&to=${previousShiftDate}`, mobile.accessToken));
@@ -614,6 +628,8 @@ test('customer web protects salon details and deletion requests and shares appoi
         branchIds: [walkInBranch], serviceIds: [walkInService.id],
       }), 201));
     }
+    await fixtures.query('UPDATE barber_booking_settings SET has_app=true WHERE branch_id=$1 AND barber_id=$2',
+      [walkInBranch, workers[0].userId]);
     const bookFor = async (barber, minutes, status = 'APPROVED') => {
       const guest = (await fixtures.query("INSERT INTO users (name) VALUES ('Scheduled guest') RETURNING id")).rows[0].id;
       const { id } = (await fixtures.query(`INSERT INTO appointments
@@ -867,6 +883,8 @@ test('PostgreSQL foundation supports OTP, social linking, session rotation, and 
     const savedHours = await ownerRequest(`/branches/${assigned.id}/hours`, 'PUT', { hours });
     assert.equal(savedHours.status, 200);
     assert.deepEqual((await savedHours.json()).hours, hours);
+    const openHours = Array.from({ length:7 }, (_, day) => ({ day, opens:'00:00', closes:'23:59' }));
+    assert.equal((await ownerRequest(`/branches/${assigned.id}/hours`, 'PUT', { hours: openHours })).status, 200);
     const template = await ownerRequest('/service-templates', 'POST', {
       name: 'Test haircut', priceLkr: 1000, durationMinutes: 30, category: 'STANDARD',
     });
@@ -903,21 +921,28 @@ test('PostgreSQL foundation supports OTP, social linking, session rotation, and 
         headers: { Authorization: `Bearer ${owner.accessToken}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const serviceId = (await seed.query('SELECT id FROM services WHERE branch_id=$1 AND template_id=$2', [assigned.id, templateId])).rows[0].id;
       const floorUrl = `${queueBase}/live-floor`;
+      await seed.query(`UPDATE branches SET manual_open=false,manual_status_date=(now() AT TIME ZONE time_zone)::date WHERE id=$1`,[assigned.id]);
+      const beforeOpening = await readJson(await fetch(floorUrl, { headers: { Authorization: `Bearer ${owner.accessToken}` } }));
+      assert.deepEqual(beforeOpening.shifts,[]);
+      await seed.query(`UPDATE branches SET manual_open=true WHERE id=$1`,[assigned.id]);
       const beforeWalkIn = await readJson(await fetch(floorUrl, { headers: { Authorization: `Bearer ${owner.accessToken}` } }));
       assert.deepEqual(beforeWalkIn.barbers[0], {
         barberId: desk.userId, staffId: desk.id, name: 'Desk account', role: 'BARBER', specialty: '',
         hasApp: false, acceptsAppointments: true, avatarUrl: null, serviceIds: [serviceId],
       });
       assert.equal(beforeWalkIn.entries.length, 0);
-      assert.equal(beforeWalkIn.shifts.length, 0);
+      assert.deepEqual(beforeWalkIn.shifts.map(({ barberId,status }) => ({ barberId,status })), [{ barberId: desk.userId, status: 'ACTIVE' }]);
       assert.equal(beforeWalkIn.branch.id, assigned.id);
       assert.equal(beforeWalkIn.services[0].templateId, templateId);
       assert.equal((await api.get('/api/v1/salon/staff/me', customerSession.accessToken)).status, 200);
-      assert.equal((await queueRequest('/shifts/start', { barberId: desk.userId })).status, 200);
       const attendanceDate = beforeWalkIn.date;
       const beforeService = await readJson(await api.get(`/api/v1/salon/staff/${desk.id}/work-history?from=${attendanceDate}&to=${attendanceDate}`, owner.accessToken));
-      assert.equal(beforeService.days[0].completed, 0);
-      assert.equal(beforeService.days[0].baseLkr, 2000);
+      assert.equal(beforeService.days[0].baseLkr, 0);
+      assert.equal(beforeService.days[0].canSettle, false);
+      assert.equal((await queueRequest('/shifts/start', { barberId: desk.userId })).status, 200);
+      const manualAttendance = await readJson(await api.get(`/api/v1/salon/staff/${desk.id}/work-history?from=${attendanceDate}&to=${attendanceDate}`, owner.accessToken));
+      assert.equal(manualAttendance.days[0].completed, 0);
+      assert.equal(manualAttendance.days[0].baseLkr, 2000);
       const walkIn = { requestId: randomUUID(), serviceIds: [serviceId], customerName: 'Walk-in test' };
       const entry = await queueRequest('/walk-ins', walkIn);
       assert.equal(entry.status, 201);
@@ -1005,12 +1030,20 @@ test('PostgreSQL foundation supports OTP, social linking, session rotation, and 
       assert.equal(period.paymentsByStaff[0].amountLkr, 5000);
       assert.equal((await on(`/finance/summary?from=${yesterday}&to=${date}`, 'GET', undefined, customerSession.accessToken)).status, 403);
       assert.equal((await on('/finance/close', 'POST', { date, countedLkr: 50, carryLkr: 30 })).status, 200);
+      await seed.query("UPDATE businesses SET status='PUBLISHED' WHERE id=$1",[assigned.business_id]);
+      const customerBranchPath = `/api/v1/customer/salons/${assigned.id}`;
+      assert.equal((await readJson(await api.get(customerBranchPath, customerSession.accessToken))).cashierClosed,true);
+      const closedSlots = await fetch(`${await app.getUrl()}${customerBranchPath}/slots`, { method:'POST',
+        headers: { Authorization:`Bearer ${customerSession.accessToken}`, 'Content-Type':'application/json' },
+        body:JSON.stringify({ serviceIds:[serviceId], barberId:desk.userId }) });
+      assert.deepEqual(await readJson(closedSlots),[]);
       const closed = await readJson(await on(`/finance/summary?from=${date}&to=${date}`, 'GET', undefined, customerSession.accessToken));
       assert.equal(closed.nextDayCashLkr, 30);
       assert.equal(closed.canVerify, false);
       assert.equal(closed.cashAdjustmentLkr, 4000);
       assert.equal((await on('/finance/expenses', 'POST', expense)).status, 409);
       assert.equal((await on('/finance/reopen', 'POST', { date })).status, 200);
+      assert.equal((await readJson(await api.get(customerBranchPath, customerSession.accessToken))).cashierClosed,false);
       assert.equal((await on('/finance/expenses', 'POST', expense)).status, 201);
       const report = await readJson(await ownerRequest(`/reports?from=${date}&to=${date}`, 'GET'));
       assert.equal(report.transactions[0].amountLkr, 1000);

@@ -1,11 +1,13 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Database } from '../../database/database.js';
-import { assignedBarber, barberLiveStatus, bookableBarber } from './customer-barbers.js';
+import { assignedBarber, barberLiveStatus, bookableBarber, notEndedForToday } from './customer-barbers.js';
+import { drawerClosed } from './branch-opening.js';
+import { AutomaticShifts } from './automatic-shifts.service.js';
 
 const cardColumns = `br.id, b.name, br.name AS "branchName", br.public_area AS area, COALESCE('/api/v1/media/' || br.cover_media_id, br.cover_url) AS "coverUrl"`;
 const mobileColumns = `, br.business_id AS "businessId", br.latitude, br.longitude, br.description, br.audience,
   br.time_zone AS "timeZone",br.manual_status_date::text AS "manualStatusDate",br.manual_open AS "manualOpen",
-  br.online_bookings_paused AS "onlineBookingsPaused",
+  br.online_bookings_paused AS "onlineBookingsPaused",${drawerClosed} AS "cashierClosed",
   (SELECT count(*)::int FROM services svc WHERE svc.branch_id=br.id AND svc.is_active) AS "serviceCount",
   (SELECT count(*)::int FROM barber_booking_settings s WHERE s.branch_id=br.id AND ${bookableBarber}) AS "barberCount",
   (SELECT avg(stars)::float FROM salon_reviews r WHERE r.branch_id=br.id) AS rating,
@@ -18,6 +20,7 @@ const mobileColumns = `, br.business_id AS "businessId", br.latitude, br.longitu
   END AS "isOpenNow"`;
 const barberMobileColumns = `s.has_app AS "hasApp",'/api/v1/media/' || u.avatar_id AS "avatarUrl",COALESCE(staff.specialty,'') AS specialty,
   ${barberLiveStatus},
+  (${bookableBarber} AND ${notEndedForToday}) AS "acceptsAppointments",
   EXISTS (SELECT 1 FROM salon_shifts sh WHERE sh.barber_id=u.id AND sh.branch_id=br.id
     AND sh.service_date=(now() AT TIME ZONE br.time_zone)::date AND sh.status='ACTIVE') AS "onShift",
   (SELECT avg(stars)::float FROM salon_reviews r WHERE r.barber_id=u.id) AS rating,
@@ -26,7 +29,7 @@ const barberMobileColumns = `s.has_app AS "hasApp",'/api/v1/media/' || u.avatar_
 
 @Injectable()
 export class CustomerCatalogService {
-  constructor(private readonly database: Database) {}
+  constructor(private readonly database: Database, private readonly automaticShifts: AutomaticShifts) {}
 
   async directory(mobile = false) {
     const result = await this.database.query(
@@ -43,6 +46,7 @@ export class CustomerCatalogService {
       [branchId],
     );
     if (!info.rows[0]) throw new NotFoundException({ code: 'SALON_UNAVAILABLE' });
+    if (mobile) await this.automaticShifts.synchronize(branchId);
     const [services, barbers, hours] = await Promise.all([
       this.database.query(
         `SELECT id, name, description, category, duration_minutes AS "durationMinutes", price_lkr::float AS "priceLkr"
@@ -51,9 +55,10 @@ export class CustomerCatalogService {
       this.database.query(
         `SELECT u.id,${mobile ? 'COALESCE(staff.name,u.name) AS name, '+barberMobileColumns : 'u.name'}
          FROM barber_booking_settings s JOIN users u ON u.id = s.barber_id
-         ${mobile ? `JOIN branches br ON br.id=s.branch_id JOIN businesses b ON b.id=br.business_id
+         JOIN branches br ON br.id=s.branch_id
+         ${mobile ? `JOIN businesses b ON b.id=br.business_id
            LEFT JOIN salon_staff staff ON staff.owner_id=b.owner_id AND staff.user_id=u.id AND staff.archived_at IS NULL` : ''}
-         WHERE s.branch_id = $1 AND ${bookableBarber} ORDER BY name, u.id`, [branchId],
+         WHERE s.branch_id = $1 AND ${bookableBarber} ${mobile ? '' : 'AND '+notEndedForToday} ORDER BY name, u.id`, [branchId],
       ),
       this.database.query(
         `SELECT day_of_week AS day, to_char(opens_at, 'HH24:MI') AS opens, to_char(closes_at, 'HH24:MI') AS closes

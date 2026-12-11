@@ -24,6 +24,7 @@ import { StaffInvitationController, StaffMembershipController, TeamController } 
 import { TeamService } from './modules/salon/team.service.js';
 import { CustomerQueueController, StaffQueueController } from './modules/salon/queue.controller.js';
 import { QueueService } from './modules/salon/queue.service.js';
+import { AutomaticShifts } from './modules/salon/automatic-shifts.service.js';
 import { SalonRealtime } from './modules/salon/realtime.service.js';
 import { SalonRealtimeLifecycle } from './modules/salon/realtime.lifecycle.js';
 import { CashierController, OwnerReportsController, PayrollController } from './modules/salon/finance.controller.js';
@@ -75,7 +76,7 @@ class HealthController {
     AdminAccountController, AdminAccountDeletionController, MobileProfileController, MediaController, MobileCustomerController, OwnerCatalogController, TeamController, StaffInvitationController, StaffMembershipController, StaffQueueController, CustomerQueueController, CashierController, PayrollController, OwnerReportsController, AdminSalonController, VisitProfileController, CustomerNotesController, NotificationsController],
   providers: [AuthGuard, AuthService, SessionService, OAuthService, OtpService, AuthRateLimit,
     BookingService, CustomerCatalogService, WebProfileService, WebOriginGuard, WebSessionGuard,
-    AdminAccountService, AccountDeletionService, SuperAdminGuard, AccountProfileService, OwnerCatalogService, TeamService, QueueService, SalonRealtime, SalonRealtimeLifecycle, CashierService, PayrollService, AdminSalonService, VisitProfileService, NotificationsService,
+    AdminAccountService, AccountDeletionService, SuperAdminGuard, AccountProfileService, OwnerCatalogService, TeamService, QueueService, AutomaticShifts, SalonRealtime, SalonRealtimeLifecycle, CashierService, PayrollService, AdminSalonService, VisitProfileService, NotificationsService,
     { provide: PROVIDER_KEYS, useFactory: createProviderKeys },
     { provide: SmsService, useClass: NotifyLkSmsService }],
 })

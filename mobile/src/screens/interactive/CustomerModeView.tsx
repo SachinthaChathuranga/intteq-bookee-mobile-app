@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { customerSlots } from '../../features/salon/bookeeActions';
+import { bookingErrorKey, customerSlots } from '../../features/salon/bookeeActions';
 import { branchDate } from '../../features/salon/bookeeModels';
 import { useUnratedVisits } from '../../features/salon/bookeeReviews';
 import { loadCustomerBookings, refreshWorkspace, useCustomerData } from '../../features/salon/bookeeWorkspace';
@@ -1918,7 +1918,8 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
   const [confirmSheetOpen, setConfirmSheetOpen] = useState(false);
 
   const branch = demo ? branches.find((b) => b.id === bookingFlow.branchId && isPublishedBranch(b)) : detail?.branch;
-  const drawerClosed = useInteractiveStore((state) => Boolean(state.cashierVerifications[`${bookingFlow.branchId}:${getLocalTodayIso(now)}`]));
+  const demoDrawerClosed = useInteractiveStore((state) => Boolean(state.cashierVerifications[`${bookingFlow.branchId}:${getLocalTodayIso(now)}`]));
+  const drawerClosed = demo ? demoDrawerClosed : branch?.cashierClosed;
   const onlineBookingAvailable = branch !== undefined && !drawerClosed && canRequestOnlineBooking(branch, now);
 
   const branchServices = useMemo(
@@ -1935,8 +1936,9 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
     [branchServices, bookingFlow.selectedServiceIds],
   );
   const previous = bookings.find((booking) => booking.id === bookingFlow.reschedulingBookingId);
-  const branchBarbers = [...(demo ? staff.filter((s) => canTakeBookings(s) && s.inviteStatus !== 'PENDING' && s.assignedBranchId === branch?.id)
-    : detail?.barbers ?? [])].sort((a, b) => Number(!!favoriteStaff?.includes(b.id)) - Number(!!favoriteStaff?.includes(a.id)));
+  const branchBarbers = customerBarbersForServices(demo
+    ? staff.filter((s) => canTakeBookings(s) && s.inviteStatus !== 'PENDING' && s.assignedBranchId === branch?.id)
+    : detail?.barbers ?? [], 'ANY', []).sort((a, b) => Number(!!favoriteStaff?.includes(b.id)) - Number(!!favoriteStaff?.includes(a.id)));
   const chosenBarbers = customerBarbersForServices(branchBarbers, bookingFlow.barberId, []);
   const selectedBarberUnavailable = !bookingFlow.reschedulingBookingId && bookingFlow.barberId !== 'ANY' && !chosenBarbers.length;
   const canContinue = onlineBookingAvailable && (Boolean(bookingFlow.reschedulingBookingId) || chosenBarbers.length > 0);
@@ -2215,7 +2217,8 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
           <View style={[styles.onlineBookingNotice, { backgroundColor: colors.warningLight }]}>
             <Ionicons name="information-circle-outline" size={16} color={colors.warning} />
             <AppText accessibilityLiveRegion="polite" variant="caption" tone="warning" style={styles.flex}>
-              {t(branch.onlineBookingsPaused ? 'ui.owner.onlineBookingsPaused' : 'ui.booking.onlineUnavailable')}
+              {t(drawerClosed ? 'ui.booking.cashierClosed'
+                : branch.onlineBookingsPaused ? 'ui.owner.onlineBookingsPaused' : 'ui.booking.outsideHours')}
             </AppText>
           </View>
         )}
@@ -2840,9 +2843,15 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
               accessibilityState={{ disabled: !canContinue || !selectedEvaluatedSlot }}
               onPress={async () => {
                 setConfirmSheetOpen(false);
-                const result = (await confirmCustomerAppointment(selectedEvaluatedSlot && 'startAt' in selectedEvaluatedSlot ? selectedEvaluatedSlot.startAt : undefined));
+                const result = await Promise.resolve(confirmCustomerAppointment(selectedEvaluatedSlot && 'startAt' in selectedEvaluatedSlot
+                  ? selectedEvaluatedSlot.startAt : undefined)).catch((error: unknown) => {
+                  showToast({ title: t(bookingErrorKey(error)), tone: 'warning' });
+                  void slots.refetch();
+                  return undefined;
+                });
+                if (result === undefined) return;
                 if (!result) {
-                  showToast({ title: t('ui.booking.onlineUnavailable'), tone: 'warning' });
+                  showToast({ title: t('ui.booking.slotChanged'), tone: 'warning' });
                   return;
                 }
                 haptics.success();
@@ -2975,7 +2984,8 @@ function SalonPortfolioContent({ now }: { now: Date }) {
   const toggleBarberFav = useInteractiveStore((s) => s.toggleBarberFav);
 
   const branch = demo ? branches.find((b) => b.id === bookingFlow.branchId && isPublishedBranch(b)) : detail?.branch;
-  const drawerClosed = useInteractiveStore((state) => Boolean(state.cashierVerifications[`${bookingFlow.branchId}:${getLocalTodayIso(now)}`]));
+  const demoDrawerClosed = useInteractiveStore((state) => Boolean(state.cashierVerifications[`${bookingFlow.branchId}:${getLocalTodayIso(now)}`]));
+  const drawerClosed = demo ? demoDrawerClosed : branch?.cashierClosed;
   if (!branch) return null;
 
   const services = demo ? masterServices.filter((s) => branch.assignedServiceIds.includes(s.id)) : detail?.services ?? [];

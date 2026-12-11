@@ -71,7 +71,7 @@ export function canTakeBookings(member: StaffMember) {
 }
 
 export function customerBarbersForServices(barbers: StaffMember[], choice: string, serviceIds: string[]) {
-  return barbers.filter((member) => member.liveStatus !== 'UNAVAILABLE' &&
+  return barbers.filter((member) => member.liveStatus !== 'UNAVAILABLE' && member.acceptsAppointments !== false &&
     (choice === ANY_WALK_IN_BARBER || member.id === choice || member.userId === choice) &&
     (!member.assignedServiceIds || serviceIds.every((id) => member.assignedServiceIds?.includes(id))));
 }

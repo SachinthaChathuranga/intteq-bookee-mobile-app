@@ -151,6 +151,7 @@ export interface StaffMember {
   userId?: string;
   onShift?: boolean;
   liveStatus?: 'AVAILABLE' | 'SERVING' | 'PAUSED' | 'ON_SHIFT' | 'OFF_SHIFT' | 'UNAVAILABLE';
+  acceptsAppointments?: boolean;
   rating?: number | null;
   name: string;
   phone: string;
@@ -241,6 +242,7 @@ export interface SalonBranch {
   manualStatusDate?: string;
   manualStatus?: boolean;
   onlineBookingsPaused?: boolean;
+  cashierClosed?: boolean;
   openHours: string;
   timeZone?: string;
   workingHours?: BranchHoursDay[];
