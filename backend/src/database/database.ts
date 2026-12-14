@@ -12,11 +12,12 @@ export class Database implements OnModuleDestroy {
   constructor(@Inject(ENVIRONMENT) env: Environment) {
     this.pool = new pg.Pool({
       connectionString: env.databaseUrl,
+      max: env.databasePoolMax,
       connectionTimeoutMillis: 5000,
       statement_timeout: 10000,
       idle_in_transaction_session_timeout: 10000,
     });
-    this.pool.on('error', () => console.error('PostgreSQL idle connection failed'));
+    this.pool.on('error', (error) => console.error('PostgreSQL idle connection failed', error instanceof Error ? error.message : error));
   }
 
   query<T extends QueryResultRow>(sql: string, values: unknown[] = []) {

@@ -2,9 +2,11 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import type { PoolClient } from 'pg';
 import { Database } from '../../database/database.js';
 import { imageType } from '../accounts/mobile-profile.service.js';
+import { AutomaticShifts } from './automatic-shifts.service.js';
 import { requireBranch } from './branch-access.js';
 import { branchServiceColumns, enableBranchTemplates, serviceColumns } from './branch-services.js';
 import type { CreateBranchInput, CreateServiceInput, HoursDayInput, PatchBranchInput } from './owner-catalog.inputs.js';
+import { SalonRealtime } from './realtime.service.js';
 
 const branchColumns = `br.id, br.business_id AS "businessId", br.name, br.address, br.latitude, br.longitude,
   br.public_phone AS "publicPhone", br.description, br.audience, br.time_zone AS "timeZone",
@@ -14,7 +16,11 @@ const activeBooking = "status IN ('PENDING','SUGGESTED','APPROVED') AND end_at >
 
 @Injectable()
 export class OwnerCatalogService {
-  constructor(private readonly database: Database) {}
+  constructor(
+    private readonly database: Database,
+    private readonly automaticShifts: AutomaticShifts,
+    private readonly realtime: SalonRealtime,
+  ) {}
 
   async branches(ownerId: string) {
     await this.requireOwner(ownerId);
@@ -71,7 +77,7 @@ export class OwnerCatalogService {
 
   async replaceHours(ownerId: string, branchId: string, hours: HoursDayInput[]) {
     if (hours.some((day) => day.closes <= day.opens)) throw new BadRequestException({ code: 'INVALID_WORKING_HOURS' });
-    await this.database.transaction(async (client) => {
+    const shifted = await this.database.transaction(async (client) => {
       const branch = await requireBranch(client, ownerId, branchId, ['OWNER'], true);
       const draft = JSON.stringify(hours);
       const affected = await client.query(
@@ -80,7 +86,14 @@ export class OwnerCatalogService {
            WHERE h.day = extract(dow from a.start_at AT TIME ZONE $3)
              AND (a.start_at AT TIME ZONE $3)::date = (a.end_at AT TIME ZONE $3)::date
              AND (a.start_at AT TIME ZONE $3)::time >= h.opens AND (a.end_at AT TIME ZONE $3)::time <= h.closes
-         ) LIMIT 1`, [branchId, draft, branch.timeZone],
+         )
+         UNION ALL
+         SELECT 1 FROM salon_queue q WHERE q.branch_id = $1 AND q.service_date = $4
+           AND q.status IN ('WAITING','CALLED','IN_SERVICE') AND NOT EXISTS (
+           SELECT 1 FROM jsonb_to_recordset($2::jsonb) AS h(day int, opens time, closes time)
+           WHERE h.day = extract(dow from now() AT TIME ZONE $3)
+             AND (now() AT TIME ZONE $3)::time < h.closes
+         ) LIMIT 1`, [branchId, draft, branch.timeZone, branch.today],
       );
       if (affected.rowCount) throw new ConflictException({ code: 'BRANCH_HAS_ACTIVE_BOOKINGS' });
       await client.query('DELETE FROM branch_hours WHERE branch_id = $1', [branchId]);
@@ -89,16 +102,20 @@ export class OwnerCatalogService {
          SELECT $1, day, opens, closes FROM jsonb_to_recordset($2::jsonb) AS h(day int, opens time, closes time)`,
         [branchId, draft],
       );
+      return this.automaticShifts.synchronizeLocked(client, branchId);
     });
+    if (shifted) this.realtime.publish({ type: 'shift.changed', branchId });
     return this.branch(ownerId, branchId);
   }
 
   async setOpen(ownerId: string, branchId: string, open: boolean) {
-    await this.database.transaction(async (client) => {
+    const shifted = await this.database.transaction(async (client) => {
       const branch = await requireBranch(client, ownerId, branchId, ['OWNER'], true);
       if (!open) await this.checkNoActiveBookings(client, [branchId]);
       await client.query('UPDATE branches SET manual_open = $2, manual_status_date = $3 WHERE id = $1', [branchId, open, branch.today]);
+      return this.automaticShifts.synchronizeLocked(client, branchId);
     });
+    if (shifted) this.realtime.publish({ type: 'shift.changed', branchId });
     return this.branch(ownerId, branchId);
   }
 
@@ -114,6 +131,7 @@ export class OwnerCatalogService {
     await this.database.transaction(async (client) => {
       await requireBranch(client, ownerId, branchId, ['OWNER'], true);
       await this.checkNoActiveBookings(client, [branchId]);
+      await client.query("UPDATE salon_shifts SET status = 'ENDED', ended_at = now() WHERE branch_id = $1 AND status IN ('ACTIVE','PAUSED')", [branchId]);
       await client.query('UPDATE branches SET archived_at = now(), online_bookings_paused = true WHERE id = $1', [branchId]);
     });
   }
@@ -194,12 +212,20 @@ export class OwnerCatalogService {
   async setServiceEnabled(ownerId: string, branchId: string, serviceId: string, enabled: boolean) {
     return this.database.transaction(async (client) => {
       await requireBranch(client, ownerId, branchId, ['OWNER'], true);
+      const existing = await client.query<{ id: string; template_archived: boolean }>(
+        `SELECT s.id, (t.archived_at IS NOT NULL) AS template_archived
+         FROM services s LEFT JOIN service_templates t ON t.id = s.template_id
+         WHERE s.branch_id = $1 AND s.id = $2 FOR UPDATE OF s`,
+        [branchId, serviceId],
+      );
+      if (!existing.rows[0] || (enabled && existing.rows[0].template_archived)) {
+        throw new NotFoundException({ code: 'SERVICE_UNAVAILABLE' });
+      }
       if (!enabled) await this.checkServicesUnused(client, [serviceId]);
       const result = await client.query(
         `UPDATE services SET is_active = $3 WHERE branch_id = $1 AND id = $2 RETURNING ${branchServiceColumns}`,
         [branchId, serviceId, enabled],
       );
-      if (!result.rowCount) throw new NotFoundException({ code: 'SERVICE_UNAVAILABLE' });
       if (enabled) await this.restoreServiceCoverage(client, branchId, ownerId, serviceId);
       return result.rows[0];
     });

@@ -1542,6 +1542,21 @@ export const en = {
   'ui.auth.linkDemoHelp': 'An account already uses {email}. Enter its password to link this sign-in method.',
   'ui.auth.linkAndSignIn': 'Link and sign in',
   'ui.auth.createAccount': 'Create account',
+  'branch.hours.closeAfterOpen': 'Closing time must be later than opening time.',
+  'ui.auth.rateLimited': 'Too many attempts. Please wait a few minutes and try again.',
+  'ui.auth.forgotPassword': 'Forgot password?',
+  'ui.auth.resetPasswordTitle': 'Reset your password',
+  'ui.auth.resetPasswordHelp': 'Enter your registered phone number or email to receive a reset code.',
+  'ui.auth.sendResetCode': 'Send reset code',
+  'ui.auth.newPasswordLabel': 'New password',
+  'ui.auth.resetPasswordBtn': 'Update password',
+  'ui.auth.passwordResetSuccess': 'Password updated. Sign in with your new password.',
+  'ui.auth.codeResent': 'A new verification code has been sent.',
+  'ui.account.deleteAccount': 'Request account deletion',
+  'ui.account.deleteAccountConfirm': 'Submit a request to permanently delete your account and personal data? You can continue using the app until our team completes the review.',
+  'ui.account.deleteAccountPending': 'Account deletion requested ({status})',
+  'ui.account.deleteAccountSubmitted': 'Account deletion request submitted.',
+  'ui.staff.defaultMemberName': 'Team member',
 } as const;
 
 export type TranslationKey = keyof typeof en;

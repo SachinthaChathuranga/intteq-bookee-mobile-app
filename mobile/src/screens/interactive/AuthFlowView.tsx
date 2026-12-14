@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import * as AppleAuthentication from 'expo-apple-authentication';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState, type ComponentRef, type Ref } from 'react';
 import { BackHandler, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
@@ -8,9 +9,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppText } from '../../components/AppText';
 import { appConfig } from '../../config/app';
 import { BOOKEE_API_URL } from '../../config/api';
-import { signInWithProvider } from '../../api/bookeeProviders';
+import { googleAvailable, signInWithProvider } from '../../api/bookeeProviders';
 import { useInteractiveMode, useInteractiveStore } from '../../store/interactiveStore';
-import { authFailure, cancelBookeeVerification, enterBookee, linkBookeeProvider, signInWithBookee, startBookeeSignup,
+import { authFailure, cancelBookeeVerification, completeBookeePasswordReset, enterBookee, linkBookeeProvider,
+  requestBookeePasswordReset, resendBookeeSignupOtp, signInWithBookee, startBookeeSignup,
   useBookeeAuthFlow, verifyBookeeSignup } from '../../store/bookeeAuth';
 import { SUPPORTED_LANGUAGES, useT, type TranslationKey } from '../../i18n';
 import type { InteractiveStackParams } from '../../navigation/InteractiveNavigator';
@@ -26,8 +28,9 @@ import { DEMO_PROFILE_CODE, normalizeProfileContact } from '../../utils/profileC
 import { AuthBrandMark, SplashScreen } from '../SplashScreen';
 import { SalonLocationFields, useSalonLocations } from './SalonLocationFields';
 
-type AuthPage = 'signIn' | 'roles' | 'details' | 'link';
+type AuthPage = 'signIn' | 'roles' | 'details' | 'link' | 'reset';
 type IconName = keyof typeof Ionicons.glyphMap;
+const allowDemoMode = __DEV__ || process.env.EXPO_PUBLIC_ENABLE_DEMO === 'true';
 
 const SIGNUP_ROLES = [
   { role: 'CUSTOMER', icon: 'person-outline', title: 'ui.auth.customerRole', description: 'ui.auth.customerRoleDescription' },
@@ -48,15 +51,18 @@ const DEMO_PROVIDER_BUTTONS = [
   { id: 'apple', icon: 'logo-apple', label: 'ui.auth.apple' },
 ] as const;
 
-function DemoProviderButtons({ onChoose, disabled, fill = false }: {
+function DemoProviderButtons({ onChoose, disabled, fill = false, providers }: {
   onChoose: (provider: DemoProvider) => void;
   disabled: boolean;
   fill?: boolean;
+  providers: readonly DemoProvider[];
 }) {
   const t = useT();
+  const visible = DEMO_PROVIDER_BUTTONS.filter(({ id }) => providers.includes(id));
+  if (!visible.length) return null;
   return (
     <View style={styles.providerButtons}>
-      {DEMO_PROVIDER_BUTTONS.map(({ id, icon, label }) => (
+      {visible.map(({ id, icon, label }) => (
         <Button key={id} label={t(label)} leftIcon={icon} variant="secondary" size="sm"
           fullWidth={false} disabled={disabled} onPress={() => onChoose(id)}
           style={fill && styles.signInProvider} />
@@ -144,10 +150,26 @@ export function AuthFlowView() {
   const [providerChoice, setProviderChoice] = useState<DemoProvider | null>(null);
   const [languageOpen, setLanguageOpen] = useState(false);
   const [linkPassword, setLinkPassword] = useState('');
+  const [resetIdentifier, setResetIdentifier] = useState('');
+  const [resetCode, setResetCode] = useState('');
+  const [resetPassword, setResetPassword] = useState('');
+  const [resetConfirm, setResetConfirm] = useState('');
+  const [appleAvailable, setAppleAvailable] = useState(false);
+  const resetFlow = useBookeeAuthFlow((state) => state.reset);
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
   const passwordInput = useRef<ComponentRef<typeof Input>>(null);
   const [error, setError] = useState<TranslationKey | undefined>();
+
+  useEffect(() => {
+    let active = true;
+    void AppleAuthentication.isAvailableAsync().then((ok) => { if (active) setAppleAvailable(ok); }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+
+  const availableProviders: DemoProvider[] = demo
+    ? ['google', 'apple']
+    : [...(googleAvailable ? ['google' as const] : []), ...(appleAvailable ? ['apple' as const] : [])];
 
   const verifying = authStage === 'otp';
   const currentPage = verifying ? `otp-${pending?.identifier ?? ''}` : page;
@@ -173,16 +195,24 @@ export function AuthFlowView() {
       setOtp('');
     } else if (page === 'details') {
       setPage('roles');
+    } else if (page === 'reset' && resetFlow) {
+      useBookeeAuthFlow.setState({ reset: null });
+      setResetCode('');
+      setResetPassword('');
+      setResetConfirm('');
     } else {
       clearProvider();
-      useBookeeAuthFlow.setState({ provider: null });
+      useBookeeAuthFlow.setState({ provider: null, reset: null });
       setLinkPassword('');
+      setResetCode('');
+      setResetPassword('');
+      setResetConfirm('');
       setSignupPassword('');
       setConfirmation('');
       if (pendingProvider) setName((value) => value === pendingProvider.identity.name ? '' : value);
       setPage('signIn');
     }
-  }, [cancelVerification, clearProvider, demo, page, pendingProvider, verifying]);
+  }, [cancelVerification, clearProvider, demo, page, pendingProvider, resetFlow, verifying]);
 
   useEffect(() => {
     if (!verifying && page === 'signIn') return;
@@ -234,6 +264,31 @@ export function AuthFlowView() {
     location: location ?? undefined, salonName: provisionedOwner ? undefined : salonName, salonLocations: provisionedOwner ? [] : salon.locations,
   }));
   const submitOtp = () => submit(() => (demo ? verify : verifyBookeeSignup)(otp));
+  const submitResendOtp = () => submit(async () => {
+    const result = await resendBookeeSignupOtp();
+    if (result.ok) showToast({ title: t('ui.auth.codeResent'), tone: 'info' });
+    return result;
+  });
+  const submitRequestReset = () => submit(async () => {
+    Keyboard.dismiss();
+    const result = await requestBookeePasswordReset(resetIdentifier);
+    if (result.ok && resetFlow) showToast({ title: t('ui.auth.codeResent'), tone: 'info' });
+    return result;
+  });
+  const submitCompleteReset = () => submit(async () => {
+    Keyboard.dismiss();
+    const result = await completeBookeePasswordReset(resetCode, resetPassword, resetConfirm);
+    if (result.ok) {
+      setIdentifier(resetFlow?.destination ?? resetIdentifier.trim());
+      setSignInPassword('');
+      setResetCode('');
+      setResetPassword('');
+      setResetConfirm('');
+      setPage('signIn');
+      showToast({ title: t('ui.auth.passwordResetSuccess'), tone: 'success' });
+    }
+    return result;
+  });
   const submitLink = () => submit(() => (demo ? linkProvider : linkBookeeProvider)(linkPassword));
   const openProvider = (provider: DemoProvider) => {
     Keyboard.dismiss();
@@ -352,16 +407,31 @@ export function AuthFlowView() {
                     error={error === 'ui.auth.errEnterIdentifier' ? t(error) : undefined} />
                   <PasswordField inputRef={passwordInput} label={t('ui.auth.passwordLabel')} value={signInPassword}
                     onChange={(value) => { setSignInPassword(value); setError(undefined); }} onSubmit={submitSignIn} />
-                  <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: rememberMe, disabled: busy }}
-                    disabled={busy} onPress={() => setRememberMe(!rememberMe)} style={styles.rememberRow}>
-                    <View style={[styles.checkbox, {
-                      backgroundColor: rememberMe ? colors.primary : colors.surface,
-                      borderColor: rememberMe ? colors.primary : colors.textMuted,
-                    }]}>
-                      {rememberMe && <Ionicons name="checkmark" size={15} color={colors.onPrimary} accessible={false} />}
-                    </View>
-                    <AppText variant="bodySmall" tone="secondary" style={styles.wrapText}>{t('ui.auth.rememberMe')}</AppText>
-                  </Pressable>
+                  <View style={styles.rememberActionsRow}>
+                    <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: rememberMe, disabled: busy }}
+                      disabled={busy} onPress={() => setRememberMe(!rememberMe)} style={styles.rememberRow}>
+                      <View style={[styles.checkbox, {
+                        backgroundColor: rememberMe ? colors.primary : colors.surface,
+                        borderColor: rememberMe ? colors.primary : colors.textMuted,
+                      }]}>
+                        {rememberMe && <Ionicons name="checkmark" size={15} color={colors.onPrimary} accessible={false} />}
+                      </View>
+                      <AppText variant="bodySmall" tone="secondary" style={styles.wrapText}>{t('ui.auth.rememberMe')}</AppText>
+                    </Pressable>
+                    {!demo && !!BOOKEE_API_URL && (
+                      <TextButton label={t('ui.auth.forgotPassword')} size="sm" disabled={busy}
+                        onPress={() => {
+                          Keyboard.dismiss();
+                          setError(undefined);
+                          useBookeeAuthFlow.setState({ reset: null });
+                          setResetIdentifier(identifier);
+                          setResetCode('');
+                          setResetPassword('');
+                          setResetConfirm('');
+                          setPage('reset');
+                        }} />
+                    )}
+                  </View>
                   {error && error !== 'ui.auth.errEnterIdentifier' && (
                     <View style={[styles.signInError, { backgroundColor: colors.dangerLight }]}>
                       <Ionicons name="alert-circle-outline" size={17} color={colors.danger} accessible={false} />
@@ -370,12 +440,14 @@ export function AuthFlowView() {
                   )}
                   <Button label={t('ui.auth.signInTab')} size="lg" rightIcon="arrow-forward" loading={busy} onPress={submitSignIn} />
                 </View>
-                <View style={styles.divider} accessible={false}>
-                  <View style={[styles.dividerLine, { backgroundColor: colors.border }]} />
-                  <AppText variant="caption" tone="secondary">{t('ui.auth.signInOr')}</AppText>
-                  <View style={[styles.dividerLine, { backgroundColor: colors.border }]} />
-                </View>
-                <DemoProviderButtons fill disabled={busy} onChoose={openProvider} />
+                {availableProviders.length > 0 && <>
+                  <View style={styles.divider} accessible={false}>
+                    <View style={[styles.dividerLine, { backgroundColor: colors.border }]} />
+                    <AppText variant="caption" tone="secondary">{t('ui.auth.signInOr')}</AppText>
+                    <View style={[styles.dividerLine, { backgroundColor: colors.border }]} />
+                  </View>
+                  <DemoProviderButtons fill disabled={busy} providers={availableProviders} onChoose={openProvider} />
+                </>}
                 {!!BOOKEE_API_URL && <TextButton label={t('ui.role.superAdmin')} size="sm" disabled={busy}
                   onPress={() => navigation.navigate('AccountDeletionReview')} />}
                 <View style={styles.signInFooter}>
@@ -383,12 +455,12 @@ export function AuthFlowView() {
                     <AppText variant="bodySmall" tone="secondary">{t('ui.auth.newHere')}</AppText>
                     <TextButton label={t('ui.auth.signUpTab')} size="sm" disabled={busy} onPress={openSignup} />
                   </View>
-                  <Pressable accessibilityRole="button" disabled={busy}
+                  {allowDemoMode && <Pressable accessibilityRole="button" disabled={busy}
                     onPress={() => { Keyboard.dismiss(); setDemoOpen(true); }}
                     style={({ pressed }) => [styles.demoLink, { opacity: pressed || busy ? 0.55 : 1 }]}>
                     <Ionicons name="flask-outline" size={15} color={colors.textMuted} accessible={false} />
                     <AppText variant="bodySmall" tone="secondary" style={styles.demoLabel}>{t('ui.auth.previewDemo')}</AppText>
-                  </Pressable>
+                  </Pressable>}
                 </View>
               </View>
             </>
@@ -418,8 +490,45 @@ export function AuthFlowView() {
                   <Ionicons name="arrow-forward" size={18} color={colors.primary} accessible={false} />
                 </Pressable>
               ))}
-              {!pendingProvider && <DemoProviderButtons disabled={busy} onChoose={openProvider} />}
+              {!pendingProvider && <DemoProviderButtons disabled={busy} providers={availableProviders} onChoose={openProvider} />}
               {error && <AppText variant="error" accessibilityLiveRegion="polite">{t(error)}</AppText>}
+            </>
+          )}
+
+          {currentPage === 'reset' && (
+            <>
+              <View style={styles.heading}>
+                <AppText variant="display">{t('ui.auth.resetPasswordTitle')}</AppText>
+                <AppText variant="body" tone="secondary">
+                  {resetFlow ? t('ui.auth.verifyContact', { target: resetFlow.destination }) : t('ui.auth.resetPasswordHelp')}
+                </AppText>
+              </View>
+              <Card padding="lg" style={styles.form}>
+                {!resetFlow ? <>
+                  <Input label={t('ui.auth.identifierLabel')} value={resetIdentifier}
+                    onChangeText={(value) => { setResetIdentifier(value); setError(undefined); }}
+                    autoComplete="username" autoCapitalize="none" autoCorrect={false} spellCheck={false}
+                    leftIcon={resetIdentifier.includes('@') ? 'mail-outline' : 'person-outline'}
+                    error={error ? t(error) : undefined} />
+                  <Button label={t('ui.auth.sendResetCode')} rightIcon="arrow-forward" loading={busy}
+                    disabled={!resetIdentifier.trim()} onPress={submitRequestReset} />
+                </> : <>
+                  <Input label={t('ui.auth.codeLabel')} value={resetCode}
+                    onChangeText={(value) => { setResetCode(value.replace(/\D/g, '')); setError(undefined); }}
+                    keyboardType="number-pad" textContentType="oneTimeCode" maxLength={DEMO_PROFILE_CODE.length}
+                    style={styles.codeInput} />
+                  <PasswordField label={t('ui.auth.newPasswordLabel')} creating value={resetPassword}
+                    onChange={(value) => { setResetPassword(value); setError(undefined); }}
+                    helperText={t('ui.auth.passwordHint', { min: DEMO_PASSWORD_MIN_LENGTH, max: DEMO_PASSWORD_MAX_LENGTH })} />
+                  <PasswordField label={t('ui.auth.confirmPassword')} creating value={resetConfirm}
+                    onChange={(value) => { setResetConfirm(value); setError(undefined); }} onSubmit={submitCompleteReset} />
+                  {error && <AppText variant="error" accessibilityLiveRegion="polite">{t(error)}</AppText>}
+                  <Button label={t('ui.auth.resetPasswordBtn')} rightIcon="checkmark" loading={busy}
+                    disabled={resetCode.length !== DEMO_PROFILE_CODE.length || !resetPassword || !resetConfirm}
+                    onPress={submitCompleteReset} />
+                  <TextButton label={t('otp.resend')} size="sm" disabled={busy} onPress={submitRequestReset} />
+                </>}
+              </Card>
             </>
           )}
 
@@ -508,6 +617,7 @@ export function AuthFlowView() {
                   keyboardType="number-pad" textContentType="oneTimeCode" maxLength={DEMO_PROFILE_CODE.length}
                   style={styles.codeInput} error={error ? t(error) : undefined} />
                 <Button label={t('ui.auth.verifyCode')} disabled={otp.length !== DEMO_PROFILE_CODE.length} loading={busy} rightIcon="checkmark" onPress={submitOtp} />
+                {!demo && <TextButton label={t('otp.resend')} size="sm" disabled={busy} onPress={submitResendOtp} />}
                 {demo && <TextButton label={t('ui.auth.useDemoCode', { code: DEMO_PROFILE_CODE })} size="sm" onPress={() => { setOtp(DEMO_PROFILE_CODE); setError(undefined); }} />}
               </Card>
             </>
@@ -527,11 +637,11 @@ export function AuthFlowView() {
           rightIcon={key === language ? 'checkmark' : undefined} variant={key === language ? 'subtle' : 'secondary'}
           onPress={() => { setLanguage(key); setLanguageOpen(false); }} />)}
       </BottomSheet>
-      <BottomSheet visible={demoOpen} onClose={() => setDemoOpen(false)} title={t('ui.auth.previewDemo')}>
+      {allowDemoMode && <BottomSheet visible={demoOpen} onClose={() => setDemoOpen(false)} title={t('ui.auth.previewDemo')}>
         <AppText variant="caption">{t('ui.auth.demoPassword', { password: DEMO_ACCOUNT_PASSWORD })}</AppText>
         {DEMO_ROLES.map(({ role: demoRole, label, icon }) => <Button key={demoRole} label={t(label)} leftIcon={icon}
           variant="secondary" size="sm" onPress={() => { setDemoOpen(false); quickDemoLogin(demoRole); useInteractiveMode.setState({ demo: true }); }} />)}
-      </BottomSheet>
+      </BottomSheet>}
       {providerChoice && providerButton && (
         <BottomSheet visible onClose={() => setProviderChoice(null)} title={t(providerButton.label)} subtitle={t('ui.auth.demoProviderHelp')}>
           {demoProviderIdentities[providerChoice].map((identity) => (
@@ -590,6 +700,7 @@ const styles = StyleSheet.create({
   roleCopy: { flex: 1, minWidth: 0, gap: spacing.xs },
   roleTag: { alignSelf: 'flex-start', flexDirection: 'row', gap: spacing.sm, alignItems: 'center',
     borderRadius: radius.full, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, marginBottom: spacing.xs },
+  rememberActionsRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.xs },
   rememberRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, minHeight: 44, alignSelf: 'flex-start' },
   wrapText: { flexShrink: 1 },
   checkbox: { width: 22, height: 22, borderRadius: radius.xs, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },

@@ -4,15 +4,15 @@ import {
   ApiProperty, ApiTags, ApiUnauthorizedResponse, getSchemaPath,
 } from '@nestjs/swagger';
 import type { IncomingMessage } from 'node:http';
-import { isIP } from 'node:net';
 import { ENVIRONMENT } from '../../config/environment.js';
 import type { Environment } from '../../config/environment.js';
-import { AuthGuard, CurrentUser } from './auth.guard.js';
+import { AuthGuard, clientAddress, CurrentUser } from './auth.guard.js';
 import { AuthService } from './auth.service.js';
 import { OAuthChallengeInput, OAuthExchangeInput, OAuthLinkInput, OtpRequestInput, OtpVerifyInput,
   RefreshInput, ResetPasswordInput, SignInInput, SignupInput } from './inputs.js';
 import { OAuthService } from './oauth.service.js';
 import { OtpService } from './otp.service.js';
+import { AuthRateLimit } from './rate-limit.js';
 import { SessionService } from './session.service.js';
 import type { SignedInUser } from './session.service.js';
 
@@ -43,6 +43,7 @@ export class AuthController {
     private readonly otp: OtpService,
     private readonly oauth: OAuthService,
     private readonly sessions: SessionService,
+    private readonly rateLimit: AuthRateLimit,
     @Inject(ENVIRONMENT) private readonly environment: Environment,
   ) {}
 
@@ -107,7 +108,8 @@ export class AuthController {
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Link a verified provider identity to the signed-in Bookee account' })
   @ApiNoContentResponse()
-  linkIdentity(@CurrentUser() user: SignedInUser, @Body() body: OAuthLinkInput) {
+  async linkIdentity(@CurrentUser() user: SignedInUser, @Body() body: OAuthLinkInput, @Req() request: IncomingMessage) {
+    await this.rateLimit.hit(`oauth:link:${this.address(request)}`, 20, 600);
     return this.auth.linkIdentity(user.userId, body.oauthTicket);
   }
 
@@ -115,7 +117,8 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Rotate a Remember me refresh token' })
   @ApiOkResponse({ type: TokenResponse })
-  refresh(@Body() body: RefreshInput) {
+  async refresh(@Body() body: RefreshInput, @Req() request: IncomingMessage) {
+    await this.rateLimit.hit(`session:refresh:${this.address(request)}`, 60, 600);
     return this.sessions.refresh(body.refreshToken);
   }
 
@@ -138,9 +141,7 @@ export class AuthController {
   }
 
   private address(request: IncomingMessage) {
-    const forwarded = request.headers['x-bookee-client-ip'];
-    if (this.environment.trustCloudflareClientIp && typeof forwarded === 'string' && isIP(forwarded)) return forwarded;
-    return request.socket.remoteAddress ?? 'unknown';
+    return clientAddress(request, this.environment);
   }
 }
 

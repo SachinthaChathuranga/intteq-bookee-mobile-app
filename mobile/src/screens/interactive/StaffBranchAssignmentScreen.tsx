@@ -40,6 +40,7 @@ function BranchChoices({ member, onSave }: { member: StaffMember; onSave: () => 
     multiple ? getManagedBranchIds(member) : member.assignedBranchId ? [member.assignedBranchId] : []);
   const [primary, setPrimary] = useState(member.assignedBranchId);
   const [worksAsBarber, setWorksAsBarber] = useState(() => canTakeBookings(member));
+  const [saving, setSaving] = useState(false);
   const workingBranch = primary && selected.includes(primary) ? primary : selected[0] ?? null;
   const options = multiple ? branches : [...branches, { id: null, name: t('ui.sheet.unassignToday'), area: '' }];
 
@@ -81,22 +82,28 @@ function BranchChoices({ member, onSave }: { member: StaffMember; onSave: () => 
               name={checked ? 'radio-button-on' : 'radio-button-off'} />
           </Pressable>;
         })}
-        <View style={styles.choice}>
+        <View style={[styles.choice, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <AppText variant="bodyBold" style={styles.flex}>{t('ui.owner.workAsBarber')}</AppText>
           <Switch accessibilityLabel={t('ui.owner.workAsBarber')} value={worksAsBarber} onValueChange={setWorksAsBarber}
             trackColor={{ false: colors.border, true: colors.primary }} />
         </View>
       </>}
-      <Button label={t('common.save')} leftIcon="checkmark-outline" onPress={async () => {
-        const saved = multiple ? await assignMany(member.id, selected, workingBranch, worksAsBarber)
-          : member.userId === ownerId && workingBranch ? await enableOwnerBarber(workingBranch, false)
-            : await assignOne(member.id, workingBranch);
-        if (!saved) {
-          showToast({ title: t('ui.payroll.moveBlocked'), tone: 'warning' });
-          return;
+      <Button label={t('common.save')} leftIcon="checkmark-outline" loading={saving} disabled={saving} onPress={async () => {
+        if (saving) return;
+        setSaving(true);
+        try {
+          const saved = multiple ? await assignMany(member.id, selected, workingBranch, worksAsBarber)
+            : member.userId === ownerId && workingBranch ? await enableOwnerBarber(workingBranch, false)
+              : await assignOne(member.id, workingBranch);
+          if (!saved) {
+            showToast({ title: t('ui.payroll.moveBlocked'), tone: 'warning' });
+            return;
+          }
+          showToast({ title: t('ui.team.assignmentsSaved'), tone: 'success' });
+          onSave();
+        } finally {
+          setSaving(false);
         }
-        showToast({ title: t('ui.team.assignmentsSaved'), tone: 'success' });
-        onSave();
       }} />
     </ScrollView>
   );

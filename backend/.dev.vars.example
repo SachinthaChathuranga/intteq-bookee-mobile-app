@@ -6,3 +6,4 @@ AUTH_CODE_SECRET=<generate-a-different-value-with-openssl-rand-hex-32>
 # Add these only for the delivery services in use.
 # SMTP_PASSWORD=
 # NOTIFY_LK_API_KEY=
+# EXPO_PUSH_ACCESS_TOKEN=

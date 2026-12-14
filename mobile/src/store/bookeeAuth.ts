@@ -24,12 +24,28 @@ export interface ProviderTicket {
   ticket: string;
   rememberMe: boolean;
 }
-export const useBookeeAuthFlow = create<{ signup: SignupState | null; provider: ProviderTicket | null }>(() => ({
-  signup: null, provider: null,
+export interface ResetPasswordState {
+  channel: Channel;
+  destination: string;
+  challengeId: string;
+}
+export const useBookeeAuthFlow = create<{
+  signup: SignupState | null;
+  provider: ProviderTicket | null;
+  reset: ResetPasswordState | null;
+}>(() => ({
+  signup: null, provider: null, reset: null,
 }));
 
 const success = { ok: true } as const;
 export const authFailure = (errorKey: TranslationKey): MobileAuthResult => ({ ok: false, errorKey });
+const apiAuthError = (error: unknown, fallback: TranslationKey): MobileAuthResult => {
+  if (error instanceof ApiError) {
+    if (error.status === 429) return authFailure('ui.auth.rateLimited');
+    if (error.code === 'NETWORK_ERROR') return authFailure('common.error.network');
+  }
+  return authFailure(fallback);
+};
 
 export async function enterBookee(tokens: BookeeTokens) {
   try {
@@ -50,7 +66,8 @@ export async function signInWithBookee({ identifier, password, rememberMe }: Par
   try {
     return await enterBookee(await bookeePublic<BookeeTokens>('/auth/login', 'POST', { identifier: contact, password, rememberMe }));
   } catch (error) {
-    return authFailure(error instanceof ApiError && error.status === 401 ? 'ui.auth.invalidCredentials' : 'ui.auth.sessionUnavailable');
+    if (error instanceof ApiError && error.status === 401) return authFailure('ui.auth.invalidCredentials');
+    return apiAuthError(error, 'ui.auth.sessionUnavailable');
   }
 }
 
@@ -96,7 +113,8 @@ export async function startBookeeSignup(input: Signup): Promise<MobileAuthResult
   try {
     return await advanceSignup({ draft, remaining, identifier: '' });
   } catch (error) {
-    return authFailure(error instanceof ApiError && error.status === 409 ? 'ui.auth.invalidCredentials' : 'ui.auth.sessionUnavailable');
+    if (error instanceof ApiError && error.status === 409) return authFailure('ui.auth.contactInUse');
+    return apiAuthError(error, 'ui.auth.sessionUnavailable');
   }
 }
 
@@ -111,7 +129,58 @@ export async function verifyBookeeSignup(code: string): Promise<MobileAuthResult
     useBookeeAuthFlow.setState({ signup: verified });
     return await advanceSignup(verified);
   } catch (error) {
-    return authFailure(error instanceof ApiError && error.status === 401 ? 'ui.auth.errInvalidOtp' : 'ui.auth.sessionUnavailable');
+    if (error instanceof ApiError && error.status === 401) return authFailure('ui.auth.errInvalidOtp');
+    if (error instanceof ApiError && error.status === 409) return authFailure('ui.auth.contactInUse');
+    return apiAuthError(error, 'ui.auth.sessionUnavailable');
+  }
+}
+
+export async function resendBookeeSignupOtp(): Promise<MobileAuthResult> {
+  const state = useBookeeAuthFlow.getState().signup;
+  const current = state?.remaining[0];
+  if (!state || !current) return authFailure('ui.auth.sessionUnavailable');
+  try {
+    const { challengeId } = await bookeePublic<{ challengeId: string }>('/auth/otp/request', 'POST', { ...current, purpose: 'signup' });
+    useBookeeAuthFlow.setState({ signup: { ...state, challengeId } });
+    return success;
+  } catch (error) {
+    return apiAuthError(error, 'ui.auth.sessionUnavailable');
+  }
+}
+
+export async function requestBookeePasswordReset(identifier: string): Promise<MobileAuthResult> {
+  const phone = normalizeSlMobile(identifier);
+  const email = phone ? '' : normalizeProfileContact('email', identifier);
+  if (!phone && !email) return authFailure('ui.auth.errEnterIdentifier');
+  const channel: Channel = phone ? 'phone' : 'email';
+  const destination = phone || email;
+  try {
+    const { challengeId } = await bookeePublic<{ challengeId: string }>('/auth/otp/request', 'POST', {
+      channel, destination, purpose: 'reset',
+    });
+    useBookeeAuthFlow.setState({ reset: { channel, destination, challengeId } });
+    return success;
+  } catch (error) {
+    return apiAuthError(error, 'ui.auth.sessionUnavailable');
+  }
+}
+
+export async function completeBookeePasswordReset(code: string, password: string, confirmPassword: string): Promise<MobileAuthResult> {
+  const reset = useBookeeAuthFlow.getState().reset;
+  if (!reset) return authFailure('ui.auth.sessionUnavailable');
+  if (!/^\d{6}$/.test(code.trim())) return authFailure('ui.auth.errInvalidOtp');
+  if (password.length < 8 || password.length > 128 || !password.trim()) return authFailure('ui.auth.passwordLength');
+  if (password !== confirmPassword) return authFailure('ui.auth.passwordMismatch');
+  try {
+    const { proof } = await bookeePublic<{ proof: string }>('/auth/otp/verify', 'POST', {
+      challengeId: reset.challengeId, code: code.trim(),
+    });
+    await bookeePublic('/auth/password/reset', 'POST', { proof, password });
+    useBookeeAuthFlow.setState({ reset: null });
+    return success;
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) return authFailure('ui.auth.errInvalidOtp');
+    return apiAuthError(error, 'ui.auth.sessionUnavailable');
   }
 }
 
@@ -130,7 +199,8 @@ export async function linkBookeeProvider(password: string) {
     await bookeePublic('/auth/oauth/link', 'POST', { oauthTicket: provider.ticket }, tokens.accessToken);
     return await enterBookee(tokens);
   } catch (error) {
-    return authFailure(error instanceof ApiError && error.status === 401 ? 'ui.auth.invalidCredentials' : 'ui.auth.sessionUnavailable');
+    if (error instanceof ApiError && error.status === 401) return authFailure('ui.auth.invalidCredentials');
+    return apiAuthError(error, 'ui.auth.sessionUnavailable');
   }
 }
 
@@ -138,6 +208,6 @@ export async function signOutOfBookee() {
   await unregisterBookeePushDevice().catch(() => {});
   try { await bookee('/auth/logout', 'POST'); } catch { /* Clear the device session even when offline. */ }
   await clearBookeeSession().catch(() => {});
-  useBookeeAuthFlow.setState({ signup: null, provider: null });
+  useBookeeAuthFlow.setState({ signup: null, provider: null, reset: null });
   resetWorkspace();
 }

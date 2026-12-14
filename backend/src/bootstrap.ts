@@ -13,11 +13,26 @@ import { SalonRealtimeLifecycle } from './modules/salon/realtime.lifecycle.js';
 export async function createApi() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { abortOnError: false });
   const env = app.get<Environment>(ENVIRONMENT);
+  app.disable('x-powered-by');
   app.setGlobalPrefix('api/v1');
   app.useBodyParser('json', { limit: '1mb' });
   app.useGlobalPipes(new ValidationPipe({ transform: true, whitelist: true, forbidNonWhitelisted: true }));
+  if (env.webOrigins.length > 0) {
+    app.enableCors({
+      origin: env.webOrigins,
+      credentials: true,
+      methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+      allowedHeaders: ['Content-Type', 'Authorization'],
+    });
+  }
   app.use((_request: IncomingMessage, response: ServerResponse, next: () => void) => {
     response.setHeader('Cache-Control', 'no-store');
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    response.setHeader('X-Frame-Options', 'DENY');
+    response.setHeader('Referrer-Policy', 'no-referrer');
+    if (env.nodeEnv === 'production') {
+      response.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
     next();
   });
 

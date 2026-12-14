@@ -8,10 +8,13 @@ const migrationsPath = new URL('../../migrations/', import.meta.url);
 const database = new Database(readEnvironment());
 
 try {
-  const files = (await readdir(migrationsPath)).filter((name) => /^\d+_[a-z0-9_]+\.sql$/.test(name)).sort();
+  const files = (await readdir(migrationsPath))
+    .filter((name) => /^\d+_[a-z0-9_]+\.sql$/.test(name))
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   if (!files.length) throw new Error('No database migrations found');
 
   const applied = await database.transaction(async (client) => {
+    await client.query("SET LOCAL statement_timeout = '120000'");
     await client.query("SELECT pg_advisory_xact_lock(hashtext('bookee_nest_migrations'))");
     await client.query('CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())');
     const installed = await client.query<{ name: string; checksum: string }>('SELECT name, checksum FROM schema_migrations');

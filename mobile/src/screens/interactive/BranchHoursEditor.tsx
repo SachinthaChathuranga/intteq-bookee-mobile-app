@@ -75,8 +75,8 @@ export function BranchHoursEditor({ value, onChange }: {
             })}
           </View>
           {day.openMinute === day.closeMinute && <AppText variant="caption" tone="danger">{t('branch.hours.sameTime')}</AppText>}
-          {day.closeMinute < day.openMinute && <AppText variant="caption">{t('branch.hours.closesNextDay')}</AppText>}
-          <Button variant="subtle" size="sm" label={t('branch.hours.applyOpenDays')} disabled={day.openMinute === day.closeMinute}
+          {day.closeMinute < day.openMinute && <AppText variant="caption" tone="danger">{t('branch.hours.closeAfterOpen')}</AppText>}
+          <Button variant="subtle" size="sm" label={t('branch.hours.applyOpenDays')} disabled={day.closeMinute <= day.openMinute}
             onPress={() => onChange(value.map((item) => item.isClosed ? item
               : { ...item, openMinute: day.openMinute, closeMinute: day.closeMinute }))} />
         </>}

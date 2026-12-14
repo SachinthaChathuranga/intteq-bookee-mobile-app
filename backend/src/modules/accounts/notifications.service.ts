@@ -44,7 +44,8 @@ export async function recordNotifications(client:PoolClient,userIds:readonly str
   if (!userIds.length) return;
   await client.query(`WITH added AS (
       INSERT INTO app_notifications (user_id,event_key,kind,payload)
-      SELECT DISTINCT u.id,$2::text,$3::text,$4::jsonb FROM users u WHERE u.id=ANY($1::uuid[]) AND u.registered_at IS NOT NULL
+      SELECT DISTINCT u.id,$2::text,$3::text,$4::jsonb FROM users u
+      WHERE u.id=ANY($1::uuid[]) AND u.registered_at IS NOT NULL AND u.suspended_at IS NULL
       ON CONFLICT (user_id,event_key) DO NOTHING RETURNING id,user_id
     ) INSERT INTO app_push_deliveries (notification_id,device_id)
       SELECT n.id,d.id FROM added n JOIN user_push_devices d ON d.user_id=n.user_id`,
@@ -56,6 +57,7 @@ export class NotificationsService implements OnApplicationBootstrap,OnModuleDest
   private readonly logger = new Logger(NotificationsService.name);
   private timer?: NodeJS.Timeout;
   private running = false;
+  private inFlight?: Promise<void>;
 
   constructor(private readonly database:Database,@Inject(ENVIRONMENT) private readonly env:Environment) {}
 
@@ -65,8 +67,9 @@ export class NotificationsService implements OnApplicationBootstrap,OnModuleDest
     this.timer.unref();
   }
 
-  onModuleDestroy() {
+  async onModuleDestroy() {
     if (this.timer) clearInterval(this.timer);
+    if (this.inFlight) await this.inFlight.catch(() => {});
   }
 
   async register(userId:string, token:string, platform:'android'|'ios') {
@@ -96,15 +99,20 @@ export class NotificationsService implements OnApplicationBootstrap,OnModuleDest
   private async tick() {
     if (this.running) return;
     this.running = true;
-    try {
-      await this.scheduleReminders();
-      await this.send();
-      await this.receipts();
-    } catch {
-      this.logger.warn('Push queue could not be processed. Pending deliveries will retry.');
-    } finally {
-      this.running = false;
-    }
+    const run = (async () => {
+      try {
+        await this.scheduleReminders();
+        await this.send();
+        await this.receipts();
+      } catch (error) {
+        this.logger.warn(`Push queue could not be processed: ${error instanceof Error ? error.message : 'unknown error'}`);
+      } finally {
+        this.running = false;
+        this.inFlight = undefined;
+      }
+    })();
+    this.inFlight = run;
+    await run;
   }
 
   private async scheduleReminders() {
@@ -112,7 +120,7 @@ export class NotificationsService implements OnApplicationBootstrap,OnModuleDest
       INSERT INTO app_notifications (user_id,event_key,kind,payload)
       SELECT a.customer_id,'reminder:'||a.id||':'||extract(epoch from a.start_at),
         'booking-reminder',jsonb_build_object('bookingId',a.id,'branchId',a.branch_id)
-      FROM appointments a JOIN users u ON u.id=a.customer_id WHERE u.registered_at IS NOT NULL
+      FROM appointments a JOIN users u ON u.id=a.customer_id WHERE u.registered_at IS NOT NULL AND u.suspended_at IS NULL
         AND a.status='APPROVED' AND a.start_at > now() AND a.start_at <= now()+interval '1 hour'
       ON CONFLICT (user_id,event_key) DO NOTHING RETURNING id,user_id
     ) INSERT INTO app_push_deliveries (notification_id,device_id)
@@ -132,10 +140,10 @@ export class NotificationsService implements OnApplicationBootstrap,OnModuleDest
       RETURNING p.notification_id,p.device_id
     ) SELECT x.notification_id,x.device_id,d.token,n.kind,n.payload,u.language
       FROM claimed x JOIN app_notifications n ON n.id=x.notification_id JOIN user_push_devices d ON d.id=x.device_id
-      JOIN users u ON u.id=n.user_id WHERE d.user_id=n.user_id`);
+      JOIN users u ON u.id=n.user_id WHERE d.user_id=n.user_id AND u.suspended_at IS NULL`);
     if (!delivery.rowCount) return;
     const response = await this.expo<{ data:ExpoResult[] }>('send',delivery.rows.map((row) => ({
-      to:row.token,title:this.env.appName,body:text[row.kind][row.language],sound:'default',
+      to:row.token,title:this.env.appName,body:text[row.kind]?.[row.language] ?? text[row.kind]?.en ?? this.env.appName,sound:'default',
       data:{ type:row.kind,notificationId:row.notification_id,...row.payload },
     })));
     for (const [index,row] of delivery.rows.entries()) {

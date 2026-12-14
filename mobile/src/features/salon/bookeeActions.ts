@@ -65,11 +65,12 @@ export function previewStaffPayment(staffId: string, branchId: string, dates: st
 }
 let bookingRetry: { key: string; requestId: string } | undefined;
 let contactChallenge: { challengeId: string; field: ProfileContactField; value: string } | undefined;
+let lastLocationSync: { lat: number; lng: number; label: string; at: number } | undefined;
 
-async function success(run: () => Promise<unknown>, revalidate?: () => Promise<unknown>) {
+async function success(run: () => Promise<unknown>, revalidate?: () => Promise<unknown>, refreshMoney = true) {
   try { await run(); } catch { return false; }
   if (revalidate) await revalidate().catch(() => {});
-  void refreshBookeeMoney();
+  if (refreshMoney) void refreshBookeeMoney();
   return true;
 }
 
@@ -127,16 +128,48 @@ export const bookeeActions = {
   ensureOwnerStaff: () => {},
   simulateAcceptInvite: () => false,
   recordWorkdays: () => {},
+  setUserLocation(loc: Params<'setUserLocation'>[0], isLive = false) {
+    bookeeWorkspace.setState((state) => ({
+      userLocation: { ...loc, isLive },
+      currentUser: { ...state.currentUser, lat: loc.lat, lng: loc.lng, locationLabel: loc.label },
+    }));
+    if (!useBookeeSession.getState().tokens?.accessToken) return;
+    const now = Date.now();
+    if (isLive && lastLocationSync) {
+      const moved = Math.abs(lastLocationSync.lat - loc.lat) > 0.0025 || Math.abs(lastLocationSync.lng - loc.lng) > 0.0025;
+      if (!moved && lastLocationSync.label === loc.label) return;
+      if (now - lastLocationSync.at < 60_000) return;
+    }
+    lastLocationSync = { lat: loc.lat, lng: loc.lng, label: loc.label, at: now };
+    void bookee<BookeeProfile>('/profile', 'PATCH', {
+      location: { label: loc.label, latitude: loc.lat, longitude: loc.lng },
+    }).then(setProfile).catch(() => {});
+  },
   switchRole(role: MockAppState['role']) {
     if (role !== 'customer' && !activeProfile?.workspaces.some((item) => appRoles[item.role] === role)) return;
-    bookeeWorkspace.setState({ role, ownerTab: 'dashboard', customerTab: 'explore', bookingOverlayOpen: false, portfolioOverlayOpen: false });
+    bookeeWorkspace.setState({ role, ownerTab: 'dashboard', ownerBranchDetailId: null, customerTab: 'explore', bookingOverlayOpen: false, portfolioOverlayOpen: false });
+  },
+  switchCustomerTab(customerTab: Params<'switchCustomerTab'>[0]) {
+    bookeeWorkspace.setState({ customerTab });
+  },
+  setCustAudience(custAudience: Params<'setCustAudience'>[0]) {
+    bookeeWorkspace.setState({ custAudience });
+  },
+  setCustBookingTab(custBookingTab: Params<'setCustBookingTab'>[0]) {
+    bookeeWorkspace.setState({ custBookingTab });
+  },
+  switchOwnerTab(ownerTab: Params<'switchOwnerTab'>[0]) {
+    bookeeWorkspace.setState({ ownerTab, ownerBranchDetailId: null });
+  },
+  setOwnerDeskBranch(ownerDeskBranchId: Params<'setOwnerDeskBranch'>[0]) {
+    bookeeWorkspace.setState({ ownerDeskBranchId });
   },
   updateCurrentUser: async (patch: Params<'updateCurrentUser'>[0]) => success(async () => {
     if (patch.avatarUrl?.startsWith('data:')) {
       await bookee('/profile/avatar/data', 'POST', { imageData: patch.avatarUrl });
     }
     setProfile(await bookee('/profile', 'PATCH', { name: patch.name.trim() }));
-  }),
+  }, undefined, false),
   requestProfileContactChange: async (field: ProfileContactField, raw: string): Promise<'invalid' | 'duplicate' | 'saved' | 'verify'> => {
     const value = normalizeProfileContact(field, raw);
     if (!value || value === normalizeProfileContact(field, liveState().currentUser[field])) return 'invalid';
@@ -162,7 +195,7 @@ export const bookeeActions = {
   cancelProfileContactChange: () => { contactChallenge = undefined; },
   toggleSalonFav: async (id: string) => {
     const saved = !liveState().currentUser.favoriteBranchIds?.includes(id);
-    if (!await success(() => bookee(`/customer/favourites/branches/${id}`, 'PUT', { saved }))) return null;
+    if (!await success(() => bookee(`/customer/favourites/branches/${id}`, 'PUT', { saved }), undefined, false)) return null;
     bookeeWorkspace.setState(({ currentUser }) => ({ currentUser: { ...currentUser, favoriteBranchIds: saved
       ? [...new Set([...(currentUser.favoriteBranchIds ?? []), id])]
       : currentUser.favoriteBranchIds?.filter((item) => item !== id) } }));
@@ -172,18 +205,18 @@ export const bookeeActions = {
     const member = customerBarberById(id);
     if (!member?.assignedBranchId || !member.userId) return null;
     const saved = !liveState().currentUser.favoriteStaffIds?.includes(id);
-    if (!await success(() => bookee(`/customer/favourites/branches/${member.assignedBranchId}/barbers/${member.userId}`, 'PUT', { saved }))) return null;
+    if (!await success(() => bookee(`/customer/favourites/branches/${member.assignedBranchId}/barbers/${member.userId}`, 'PUT', { saved }), undefined, false)) return null;
     rememberFavouriteBarber(member, saved);
     return saved;
   },
   acceptMyStaffInvite: async (id: string) => success(() => bookee(`/staff-invitations/${id}/accept`, 'POST'), refreshWorkspace),
-  declineMyStaffInvite: async (id: string) => success(() => bookee(`/staff-invitations/${id}/decline`, 'POST'), refreshWorkspace),
+  declineMyStaffInvite: async (id: string) => success(() => bookee(`/staff-invitations/${id}/decline`, 'POST'), refreshWorkspace, false),
   cancelBooking: async (id: string) => {
     const booking = findCustomerBooking(id);
     return success(() => booking?.isWalkIn && booking.queueEntryId ? bookee(`/customer/queue/${booking.queueEntryId}`, 'DELETE')
-      : bookee(`/customer/bookings/${id}/change`, 'POST', { action: 'cancel' }), loadCustomerBookings);
+      : bookee(`/customer/bookings/${id}/change`, 'POST', { action: 'cancel' }), () => loadCustomerBookings(false), false);
   },
-  acceptSuggestedTime: async (id: string) => success(() => bookee(`/customer/bookings/${id}/change`, 'POST', { action: 'accept' }), loadCustomerBookings),
+  acceptSuggestedTime: async (id: string) => success(() => bookee(`/customer/bookings/${id}/change`, 'POST', { action: 'accept' }), () => loadCustomerBookings(false), false),
   openFullScreenSalonBooking: async (branchId: string, barberId?: string) => {
     try {
       await loadBranch(branchId);
@@ -193,7 +226,7 @@ export const bookeeActions = {
   },
   openRescheduleBookingFlow: async (id: string) => {
     const booking = findCustomerBooking(id);
-    if (!booking || !await success(() => loadBranch(booking.branchId))) return false;
+    if (!booking || !await success(() => loadBranch(booking.branchId), undefined, false)) return false;
     const barber = booking.requestedBarberId ?? booking.barberId;
     openLiveBooking(booking.branchId, customerBarber(booking.branchId, barber)?.id ?? barber);
     bookeeWorkspace.setState(({ bookingFlow }) => ({ bookingFlow: { ...bookingFlow, step: 3,
@@ -257,10 +290,23 @@ export const bookeeActions = {
   },
   approveBookingRequest: async (id: string, barber?: string): Promise<ReturnType<MockAppState['approveBookingRequest']>> => {
     const item = findBooking(id);
-    const ok = Boolean(item && await success(() => bookee(decision(id), 'POST', {
-      action: 'approve', barberId: userBarberId(barber),
-    }), () => loadFloor(item.branchId)));
-    return { ok, customerName: item?.customerName ?? '' };
+    let shifted: { customerName: string; startAt: string; shiftMinutes: number } | undefined;
+    const ok = Boolean(item && await success(async () => {
+      const reply = await bookee<{ id: string; status: string; shifted?: { customerName: string; startAt: string; shiftMinutes: number } }>(
+        decision(id), 'POST', { action: 'approve', barberId: userBarberId(barber) },
+      );
+      shifted = reply?.shifted;
+    }, () => loadFloor(item.branchId)));
+    const tz = item ? findBranch(item.branchId)?.timeZone : undefined;
+    return {
+      ok,
+      customerName: item?.customerName ?? '',
+      ...(shifted ? {
+        shiftedCustomerName: shifted.customerName,
+        shiftMinutes: shifted.shiftMinutes,
+        shiftedToSlot: localTime(shifted.startAt, tz),
+      } : {}),
+    };
   },
   suggestBookingTime: async (id: string, slot: string, barber?: string, note?: string) => {
     const item = findBooking(id);
@@ -389,23 +435,29 @@ export const bookeeActions = {
         await bookee(ownerBranch(id), 'PATCH', { name: patch.name, description: patch.description, audience: patch.audience,
           publicPhone: patch.publicPhone === '' ? null : patch.publicPhone, location });
       }
+      const uploadedPhotoIds = new Map<string, string>();
       if (patch.gallery) {
         for (const item of current.gallery) {
           if (item.id && !patch.gallery.some(({ id: photoId }) => photoId === item.id)) await bookee(`${ownerBranch(id)}/photos/${item.id}`, 'DELETE');
         }
         for (const item of patch.gallery) {
-          if (item.id) {
+          if (item.id && item.imageUri?.startsWith('data:')) {
+            await bookee(`${ownerBranch(id)}/photos/${item.id}`, 'DELETE');
+            const created = await bookee<{ id: string }>(`${ownerBranch(id)}/photos/data`, 'POST', { imageData: item.imageUri, title: item.title });
+            uploadedPhotoIds.set(item.imageUri, created.id);
+          } else if (item.id) {
             if (item.title !== current.gallery.find((photo) => photo.id === item.id)?.title) {
               await bookee(`${ownerBranch(id)}/photos/${item.id}`, 'PATCH', { title: item.title });
             }
           } else if (item.imageUri?.startsWith('data:')) {
-            await bookee(`${ownerBranch(id)}/photos/data`, 'POST', { imageData: item.imageUri, title: item.title });
+            const created = await bookee<{ id: string }>(`${ownerBranch(id)}/photos/data`, 'POST', { imageData: item.imageUri, title: item.title });
+            uploadedPhotoIds.set(item.imageUri, created.id);
           }
         }
       }
       if (patch.coverUri && patch.coverUri !== current.coverUri) {
         const existing = current.gallery.find((photo) => photo.imageUri === patch.coverUri);
-        const photoId = existing?.id ?? (patch.coverUri.startsWith('data:')
+        const photoId = uploadedPhotoIds.get(patch.coverUri) ?? existing?.id ?? (patch.coverUri.startsWith('data:')
           ? (await bookee<{ id: string }>(`${ownerBranch(id)}/photos/data`, 'POST', { imageData: patch.coverUri, title: current.name })).id
           : undefined);
         if (photoId) await bookee(`${ownerBranch(id)}/cover`, 'PUT', { photoId });
@@ -423,6 +475,13 @@ export const bookeeActions = {
     try { await bookee(ownerBranch(id), 'DELETE'); } catch (error) {
       return error instanceof ApiError && error.status === 409 ? 'activeBookings' as const : 'unavailable' as const;
     }
+    bookeeWorkspace.setState((state) => {
+      const remaining = state.branches.filter((branch) => branch.id !== id && branch.ownerId === state.currentUser.id && !branch.archived);
+      return {
+        ownerBranchDetailId: state.ownerBranchDetailId === id ? null : state.ownerBranchDetailId,
+        ownerDeskBranchId: state.ownerDeskBranchId === id ? (remaining[0]?.id ?? '') : state.ownerDeskBranchId,
+      };
+    });
     await refreshWorkspace().catch(() => {});
     return 'archived' as const;
   },
@@ -441,7 +500,14 @@ export const bookeeActions = {
       });
       await refreshStaffBranch(member);
       return { ok: true, resolvedName: member.name, errorKey: undefined };
-    } catch { return { ok: false, errorKey: 'ui.audit.changeUnavailable' as const }; }
+    } catch (error) {
+      const code = error instanceof ApiError ? error.code : undefined;
+      const errorKey: TranslationKey = code === 'INVALID_CONTACT' ? 'ui.auth.errEnterIdentifier'
+        : code === 'STAFF_CONTACT_DUPLICATE' ? 'ui.account.contactInUse'
+        : code === 'NETWORK_ERROR' ? 'common.error.network'
+        : 'ui.audit.changeUnavailable';
+      return { ok: false, errorKey };
+    }
   },
   updateStaffMember: (id: string, input: Params<'updateStaffMember'>[1]) => updateStaff(id, {
     name: input.name, role: input.role, specialty: input.specialty, identifier: input.phone.trim() || undefined,
@@ -482,10 +548,16 @@ export const bookeeActions = {
     const saved = await bookee<BonusTier[]>('/owner/bonus-tiers', 'PUT', { tiers });
     useBonusSettingsStore.getState().setTiers(ownerId, saved);
   }),
-  reviewSalon: (id: string, action: Params<'reviewSalon'>[1]) => success(() =>
-    bookee(`/admin/salons/${findBranch(id)?.businessId}/decision`, 'POST', { action }), refreshWorkspace),
-  renameSalon: (id: string, name: string) => success(() =>
-    bookee(`/admin/salons/${findBranch(id)?.businessId}/name`, 'PATCH', { name }), refreshWorkspace),
+  reviewSalon: (id: string, action: Params<'reviewSalon'>[1]) => {
+    const businessId = findBranch(id)?.businessId;
+    if (!businessId) return Promise.resolve(false);
+    return success(() => bookee(`/admin/salons/${businessId}/decision`, 'POST', { action }), refreshWorkspace);
+  },
+  renameSalon: (id: string, name: string) => {
+    const businessId = findBranch(id)?.businessId;
+    if (!businessId) return Promise.resolve(false);
+    return success(() => bookee(`/admin/salons/${businessId}/name`, 'PATCH', { name }), refreshWorkspace);
+  },
   createSalonAsAdmin: async (input: Params<'createSalonAsAdmin'>[0]) => {
     const locations = validateSalonLocations(input.name, input.locations);
     if (!locations) return false;
@@ -514,8 +586,10 @@ export const bookeeActions = {
       return result.cancelledAppointments + result.closedQueueEntries;
     } catch { return 0; }
   },
-  recordStaffAdvance: (id: string, amount: number, branch = findStaff(id)?.assignedBranchId) =>
-    success(() => bookee(`${branchRoute(branch ?? '')}/staff/${id}/advances`, 'POST', { requestId: uuid.v4(), amountLkr: amount })),
+  recordStaffAdvance: (id: string, amount: number, branch = findStaff(id)?.assignedBranchId) => {
+    if (!branch) return Promise.resolve(false);
+    return success(() => bookee(`${branchRoute(branch)}/staff/${id}/advances`, 'POST', { requestId: uuid.v4(), amountLkr: amount }));
+  },
   settleStaffDays: async (id: string, dates: string[], expected: number, branch?: string,
     quoted?: { key: string; cashDue: number }[]) => {
     const batches: { branchId: string; dates: string[]; expected: number }[] = [];

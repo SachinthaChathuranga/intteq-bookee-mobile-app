@@ -1,4 +1,5 @@
-import { BadRequestException, HttpException, HttpStatus, Inject, Injectable, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, HttpException, HttpStatus, Inject, Injectable, Logger, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import type { OnModuleDestroy } from '@nestjs/common';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import nodemailer from 'nodemailer';
 import type { PoolClient } from 'pg';
@@ -15,7 +16,8 @@ type Proof = { channel: ContactChannel; destination: string };
 type VerificationPurpose = OtpPurpose | 'contact_change';
 
 @Injectable()
-export class OtpService {
+export class OtpService implements OnModuleDestroy {
+  private readonly logger = new Logger(OtpService.name);
   private readonly emailTransport: ReturnType<typeof nodemailer.createTransport> | null;
 
   constructor(
@@ -33,6 +35,10 @@ export class OtpService {
     }) : null;
   }
 
+  onModuleDestroy() {
+    this.emailTransport?.close();
+  }
+
   async request(input: Proof & { purpose: VerificationPurpose }, clientIp: string, requestedBy?: string) {
     const { channel, purpose } = input;
     const destination = normalizeContact(channel, input.destination);
@@ -46,10 +52,13 @@ export class OtpService {
     const id = randomUUID();
     const code = makeVerificationCode();
     const hash = this.codeDigest(id, code);
+    const conflictTarget = requestedBy
+      ? '(channel, destination, purpose, requested_by) WHERE requested_by IS NOT NULL'
+      : '(channel, destination, purpose) WHERE requested_by IS NULL';
     const result = await this.database.query<{ id: string }>(
       `INSERT INTO auth_otps (id, channel, destination, purpose, code_digest, expires_at, requested_by)
        VALUES ($1, $2, $3, $4, $5, now() + interval '5 minutes', $6)
-       ON CONFLICT (channel, destination, purpose) DO UPDATE SET
+       ON CONFLICT ${conflictTarget} DO UPDATE SET
          id = EXCLUDED.id, code_digest = EXCLUDED.code_digest, expires_at = EXCLUDED.expires_at, requested_by = EXCLUDED.requested_by,
          attempts = 0, delivery_ready = false, sent_at = now(), verified_at = NULL,
          proof_digest = NULL, proof_expires_at = NULL, proof_used_at = NULL
@@ -66,7 +75,8 @@ export class OtpService {
         await this.deliver(channel, destination, code);
       }
       await this.database.query('UPDATE auth_otps SET delivery_ready = true WHERE id = $1', [id]);
-    } catch {
+    } catch (error) {
+      this.logger.warn(`OTP delivery failed (${channel}/${purpose}): ${error instanceof Error ? error.message : 'unknown error'}`);
       await this.database.query('DELETE FROM auth_otps WHERE id = $1 AND delivery_ready = false', [id]);
       throw new ServiceUnavailableException('Could not deliver a verification code');
     }
@@ -121,7 +131,8 @@ export class OtpService {
   private async hasRegisteredContact(channel: ContactChannel, destination: string) {
     const column = channel === 'phone' ? 'phone' : 'email';
     const result = await this.database.query(
-      `SELECT id FROM users WHERE ${column} = $1 AND ${column}_verified_at IS NOT NULL AND registered_at IS NOT NULL`,
+      `SELECT id FROM users WHERE ${column} = $1 AND ${column}_verified_at IS NOT NULL
+         AND registered_at IS NOT NULL AND suspended_at IS NULL`,
       [destination],
     );
     return Boolean(result.rowCount);

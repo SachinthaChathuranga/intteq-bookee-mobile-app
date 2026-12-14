@@ -302,7 +302,7 @@ function BarberPerformance({ member, branchId, today, from, to, demoDays, former
         ? paid ? 'paid' : total > 0 ? 'unpaid' : 'none'
         : undefined} />
       <AppText variant="bodyBold" style={styles.payAmount}>
-        {demo || history.data ? formatCurrency(total) : t(history.isError ? 'ui.expenses.saveUnavailable' : 'app.loading')}
+        {demo || history.data ? formatCurrency(total) : t(history.isError ? 'common.error.generic' : 'app.loading')}
       </AppText>
       <Ionicons name="chevron-forward" size={17} color={colors.textSecondary} />
     </View>

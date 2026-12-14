@@ -5,7 +5,7 @@ import { normalizeProfileContact } from '../../utils/profileContact';
 import { BookeeShiftControls, BookeeTeamMemberShift } from './BookeeShifts';
 import { currentShift, loadBranch, loadFloor, refreshWorkspace } from '../../features/salon/bookeeWorkspace';
 import { Ionicons } from '@expo/vector-icons';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useIsFocused, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { InteractiveStackParams } from '../../navigation/InteractiveNavigator';
@@ -437,8 +437,13 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
   });
   const matchedStaffUser = demo ? findMatchingRegisteredUser(registeredUsers, stIdentifier)
     : staffLookup === normalizedStaffContact && staffContact.data?.name ? { name: staffContact.data.name } : undefined;
+  const ownerBranchDetailId = useInteractiveStore((s) => s.ownerBranchDetailId);
   const detectedKind = detectIdentifierKind(stIdentifier);
-  const stIdKind = !demo && detectedKind === 'USERNAME' ? undefined : detectedKind;
+  const invalidLiveUsername = !demo && detectedKind === 'USERNAME';
+  const stIdKind = invalidLiveUsername ? undefined : detectedKind;
+  const [suggesting, setSuggesting] = useState(false);
+  const [addingWalkIn, setAddingWalkIn] = useState(false);
+  const [completingWork, setCompletingWork] = useState(false);
 
   // Create Branch Sheet state (with exact map location!)
   const [newBranchOpen, setNewBranchOpen] = useState(false);
@@ -2010,7 +2015,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                               showToast({
                                 title: t('ui.toast.branchOpenStatus', {
                                   name: br.name,
-                                  status: isOpen ? 'OPEN' : 'CLOSED',
+                                  status: t(isOpen ? 'branch.open' : 'branch.closed'),
                                 }),
                                 tone: isOpen ? 'success' : 'warning',
                               });
@@ -2494,7 +2499,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                       {t('ui.owner.activeBranchesRow')}
                     </AppText>
                     <AppText variant="bodyBold" style={{ fontSize: 12 }}>
-                      {t('ui.cust.branchesCount', { count: branches.length })}
+                      {t('ui.cust.branchesCount', { count: ownedBranches.length })}
                     </AppText>
                   </View>
                   <View
@@ -2507,7 +2512,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                       {t('ui.owner.totalStaffRow')}
                     </AppText>
                     <AppText variant="bodyBold" style={{ fontSize: 12 }}>
-                      {t('ui.owner.staffCountVal', { count: staff.length })}
+                      {t('ui.owner.staffCountVal', { count: teamMembers.length })}
                     </AppText>
                   </View>
                   <View
@@ -2762,7 +2767,233 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
         </View>
       ) : null}
 
-      {isFocused && <>
+      {isFocused && (() => {
+        const renderAssignSheets = (inModal: boolean) => (
+          <>
+            <BottomSheet
+              visible={assignServicesBranch !== null}
+              inModal={inModal}
+              onClose={() => {
+                setAssignServicesBranchId(null);
+                showToast({
+                  title: t('ui.toast.branchServicesUpdated'),
+                  tone: 'success',
+                });
+              }}
+              title={t('ui.sheet.assignServicesTitle', {
+                branch: assignServicesBranch?.name ?? '',
+              })}
+              subtitle={t('ui.sheet.branchMenu')}
+              footer={
+                <Pressable
+                  onPress={() => {
+                    setAssignServicesBranchId(null);
+                    showToast({
+                      title: t('ui.toast.branchServicesUpdated'),
+                      tone: 'success',
+                    });
+                  }}
+                  style={[styles.fullActionBtn, { backgroundColor: colors.primary }]}
+                >
+                  <AppText
+                    variant="label"
+                    style={{ color: colors.onPrimary, fontSize: 12 }}
+                  >
+                    {t('ui.sheet.doneSaveMenu')}
+                  </AppText>
+                </Pressable>
+              }
+            >
+              {assignServicesBranch
+                ? masterServices.map((s) => {
+                    const checked =
+                      assignServicesBranch.assignedServiceIds.includes(s.id);
+                    return (
+                      <Pressable
+                        key={s.id}
+                        onPress={async () => {
+                          haptics.selection();
+                          if (!(await toggleBranchService(assignServicesBranch.id, s.id))) showToast({ title: t('ui.audit.serviceInUse'), tone: 'warning' });
+                        }}
+                        style={[
+                          styles.sheetOptionCard,
+                          {
+                            backgroundColor: checked
+                              ? colors.primaryLight
+                              : colors.surface,
+                            borderColor: checked ? colors.primary : colors.border,
+                          },
+                        ]}
+                      >
+                        <View style={styles.flex}>
+                          <AppText variant="bodyBold" style={{ fontSize: 12 }}>
+                            {s.name}
+                          </AppText>
+                          <AppText variant="caption" style={{ fontSize: 10 }}>
+                            {`${formatCurrency(s.price)} • ${t('ui.booking.mins', {
+                              mins: s.duration,
+                            })}`}
+                          </AppText>
+                        </View>
+                        <View
+                          style={[
+                            styles.checkboxSquare,
+                            {
+                              backgroundColor: checked
+                                ? colors.primary
+                                : colors.surface,
+                              borderColor: checked ? colors.primary : colors.border,
+                            },
+                          ]}
+                        >
+                          {checked ? (
+                            <Ionicons
+                              name="checkmark"
+                              size={13}
+                              color={colors.onPrimary}
+                            />
+                          ) : null}
+                        </View>
+                      </Pressable>
+                    );
+                  })
+                : null}
+            </BottomSheet>
+
+            <BottomSheet
+              visible={assignBarbersBranch !== null}
+              inModal={inModal}
+              onClose={() => {
+                setAssignBarbersBranchId(null);
+                showToast({
+                  title: t('ui.toast.branchRosterUpdated'),
+                  tone: 'success',
+                });
+              }}
+              title={t('ui.sheet.assignBarbersTitle', {
+                branch: assignBarbersBranch?.name ?? '',
+              })}
+              subtitle={t('ui.sheet.assignBarbersSub')}
+              footer={
+                <Pressable
+                  onPress={() => {
+                    setAssignBarbersBranchId(null);
+                    showToast({
+                      title: t('ui.toast.branchRosterUpdated'),
+                      tone: 'success',
+                    });
+                  }}
+                  style={[styles.fullActionBtn, { backgroundColor: colors.success }]}
+                >
+                  <AppText
+                    variant="label"
+                    style={{ color: colors.onPrimary, fontSize: 12 }}
+                  >
+                    {t('ui.sheet.doneUpdateRoster')}
+                  </AppText>
+                </Pressable>
+              }
+            >
+              {assignBarbersBranch
+                ? teamMembers
+                    .filter((member) => member.role === 'MANAGER' || canTakeBookings(member))
+                    .map((b) => {
+                      const needsAssignment = b.role === 'MANAGER' && !getManagedBranchIds(b).includes(assignBarbersBranch.id);
+                      const assignedHere = isAssignedBranchBarber(b, assignBarbersBranch.id);
+                      const otherBr =
+                        canTakeBookings(b) && b.assignedBranchId && !assignedHere
+                          ? branches.find((x) => x.id === b.assignedBranchId)
+                          : null;
+                      return (
+                        <Pressable
+                          key={b.id}
+                          accessibilityRole={needsAssignment ? 'button' : 'checkbox'}
+                          accessibilityState={needsAssignment ? undefined : { checked: assignedHere }}
+                          onPress={async () => {
+                            haptics.selection();
+                            if (needsAssignment) {
+                              setAssignBarbersBranchId(null);
+                              useInteractiveStore.getState().closeOwnerBranchDetail();
+                              navigation.push('StaffBranches', { staffId: b.id });
+                              return;
+                            }
+                            if (!(await toggleBranchBarber(assignBarbersBranch.id, b.id))) {
+                              showToast({ title: t('ui.payroll.moveBlocked'), tone: 'warning' });
+                            }
+                          }}
+                          style={[
+                            styles.sheetOptionCard,
+                            {
+                              backgroundColor: assignedHere
+                                ? colors.successLight
+                                : colors.surface,
+                              borderColor: assignedHere
+                                ? colors.success
+                                : colors.border,
+                            },
+                          ]}
+                        >
+                          <View style={styles.flex}>
+                            <View style={styles.rowGapSm}>
+                              <AppText variant="bodyBold" style={{ fontSize: 12 }}>
+                                {b.name}
+                              </AppText>
+                              {b.role === 'MANAGER' && <AppText variant="caption">{t('ui.role.manager')}</AppText>}
+                              {!b.hasSmartphone ? (
+                                <View
+                                  style={[
+                                    styles.tinyTag,
+                                    { backgroundColor: colors.warningLight },
+                                  ]}
+                                >
+                                  <AppText
+                                    variant="label"
+                                    style={{ color: colors.warning, fontSize: 9 }}
+                                  >
+                                    {t('ui.owner.noPhoneShort')}
+                                  </AppText>
+                                </View>
+                              ) : null}
+                            </View>
+                            <AppText variant="caption" style={{ fontSize: 10 }}>
+                              {needsAssignment ? t('ui.team.managerAssignCashierBranch') : assignedHere
+                                ? t('ui.sheet.assignedHereToday')
+                                : otherBr
+                                  ? t('ui.sheet.currentlyAtOther', {
+                                      branch: otherBr.name,
+                                    })
+                                  : t('ui.sheet.currentlyUnassigned')}
+                            </AppText>
+                          </View>
+                          <View
+                            style={[
+                              styles.checkboxSquare,
+                              {
+                                backgroundColor: assignedHere
+                                  ? colors.success
+                                  : colors.surface,
+                                borderColor: assignedHere
+                                  ? colors.success
+                                  : colors.border,
+                              },
+                            ]}
+                          >
+                            {assignedHere ? (
+                              <Ionicons
+                                name="checkmark"
+                                size={13}
+                                color={colors.onPrimary}
+                              />
+                            ) : null}
+                          </View>
+                        </Pressable>
+                      );
+                    })
+                : null}
+            </BottomSheet>
+          </>
+        );
+        return <>
       {/* =================================================================== */}
       {/* FULL-SCREEN OVERLAY 3: OWNER BRANCH DETAIL & MANAGEMENT VIEW        */}
       {/* =================================================================== */}
@@ -2770,6 +3001,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
         now={now}
         onOpenAssignServices={(id) => setAssignServicesBranchId(id)}
         onOpenAssignBarbers={(id) => setAssignBarbersBranchId(id)}
+        assignSheets={ownerBranchDetailId ? renderAssignSheets(true) : null}
       />
 
       <BottomSheet visible={Boolean(staffServicesId)} title={t('ui.payroll.staffServices')} onClose={() => setStaffServicesId(null)}
@@ -2909,230 +3141,9 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
       {/* BOTTOM SHEET 2: OWNER DASHBOARD DATE RANGE & CALENDAR PICKER        */}
       {/* =================================================================== */}
       {/* =================================================================== */}
-      {/* BOTTOM SHEET 3: ASSIGN SERVICES TO BRANCH                           */}
+      {/* BOTTOM SHEET 3 & 4: ASSIGN SERVICES / BARBERS (OUTSIDE MODAL)       */}
       {/* =================================================================== */}
-      <BottomSheet
-        visible={assignServicesBranch !== null}
-        onClose={() => {
-          setAssignServicesBranchId(null);
-          showToast({
-            title: t('ui.toast.branchServicesUpdated'),
-            tone: 'success',
-          });
-        }}
-        title={t('ui.sheet.assignServicesTitle', {
-          branch: assignServicesBranch?.name ?? '',
-        })}
-        subtitle={t('ui.sheet.branchMenu')}
-        footer={
-          <Pressable
-            onPress={() => {
-              setAssignServicesBranchId(null);
-              showToast({
-                title: t('ui.toast.branchServicesUpdated'),
-                tone: 'success',
-              });
-            }}
-            style={[styles.fullActionBtn, { backgroundColor: colors.primary }]}
-          >
-            <AppText
-              variant="label"
-              style={{ color: colors.onPrimary, fontSize: 12 }}
-            >
-              {t('ui.sheet.doneSaveMenu')}
-            </AppText>
-          </Pressable>
-        }
-      >
-        {assignServicesBranch
-          ? masterServices.map((s) => {
-              const checked =
-                assignServicesBranch.assignedServiceIds.includes(s.id);
-              return (
-                <Pressable
-                  key={s.id}
-                  onPress={async () => {
-                    haptics.selection();
-                    if (!(await toggleBranchService(assignServicesBranch.id, s.id))) showToast({ title: t('ui.audit.serviceInUse'), tone: 'warning' });
-                  }}
-                  style={[
-                    styles.sheetOptionCard,
-                    {
-                      backgroundColor: checked
-                        ? colors.primaryLight
-                        : colors.surface,
-                      borderColor: checked ? colors.primary : colors.border,
-                    },
-                  ]}
-                >
-                  <View style={styles.flex}>
-                    <AppText variant="bodyBold" style={{ fontSize: 12 }}>
-                      {s.name}
-                    </AppText>
-                    <AppText variant="caption" style={{ fontSize: 10 }}>
-                      {`${formatCurrency(s.price)} • ${t('ui.booking.mins', {
-                        mins: s.duration,
-                      })}`}
-                    </AppText>
-                  </View>
-                  <View
-                    style={[
-                      styles.checkboxSquare,
-                      {
-                        backgroundColor: checked
-                          ? colors.primary
-                          : colors.surface,
-                        borderColor: checked ? colors.primary : colors.border,
-                      },
-                    ]}
-                  >
-                    {checked ? (
-                      <Ionicons
-                        name="checkmark"
-                        size={13}
-                        color={colors.onPrimary}
-                      />
-                    ) : null}
-                  </View>
-                </Pressable>
-              );
-            })
-          : null}
-      </BottomSheet>
-
-      {/* =================================================================== */}
-      {/* BOTTOM SHEET 4: ASSIGN BARBERS TO BRANCH                            */}
-      {/* =================================================================== */}
-      <BottomSheet
-        visible={assignBarbersBranch !== null}
-        onClose={() => {
-          setAssignBarbersBranchId(null);
-          showToast({
-            title: t('ui.toast.branchRosterUpdated'),
-            tone: 'success',
-          });
-        }}
-        title={t('ui.sheet.assignBarbersTitle', {
-          branch: assignBarbersBranch?.name ?? '',
-        })}
-        subtitle={t('ui.sheet.assignBarbersSub')}
-        footer={
-          <Pressable
-            onPress={() => {
-              setAssignBarbersBranchId(null);
-              showToast({
-                title: t('ui.toast.branchRosterUpdated'),
-                tone: 'success',
-              });
-            }}
-            style={[styles.fullActionBtn, { backgroundColor: colors.success }]}
-          >
-            <AppText
-              variant="label"
-              style={{ color: colors.onPrimary, fontSize: 12 }}
-            >
-              {t('ui.sheet.doneUpdateRoster')}
-            </AppText>
-          </Pressable>
-        }
-      >
-        {assignBarbersBranch
-          ? teamMembers
-              .filter((member) => member.role === 'MANAGER' || canTakeBookings(member))
-              .map((b) => {
-                const needsAssignment = b.role === 'MANAGER' && !getManagedBranchIds(b).includes(assignBarbersBranch.id);
-                const assignedHere = isAssignedBranchBarber(b, assignBarbersBranch.id);
-                const otherBr =
-                  canTakeBookings(b) && b.assignedBranchId && !assignedHere
-                    ? branches.find((x) => x.id === b.assignedBranchId)
-                    : null;
-                return (
-                  <Pressable
-                    key={b.id}
-                    accessibilityRole={needsAssignment ? 'button' : 'checkbox'}
-                    accessibilityState={needsAssignment ? undefined : { checked: assignedHere }}
-                    onPress={async () => {
-                      haptics.selection();
-                      if (needsAssignment) {
-                        setAssignBarbersBranchId(null);
-                        useInteractiveStore.getState().closeOwnerBranchDetail();
-                        navigation.push('StaffBranches', { staffId: b.id });
-                        return;
-                      }
-                      if (!(await toggleBranchBarber(assignBarbersBranch.id, b.id))) {
-                        showToast({ title: t('ui.payroll.moveBlocked'), tone: 'warning' });
-                      }
-                    }}
-                    style={[
-                      styles.sheetOptionCard,
-                      {
-                        backgroundColor: assignedHere
-                          ? colors.successLight
-                          : colors.surface,
-                        borderColor: assignedHere
-                          ? colors.success
-                          : colors.border,
-                      },
-                    ]}
-                  >
-                    <View style={styles.flex}>
-                      <View style={styles.rowGapSm}>
-                        <AppText variant="bodyBold" style={{ fontSize: 12 }}>
-                          {b.name}
-                        </AppText>
-                        {b.role === 'MANAGER' && <AppText variant="caption">{t('ui.role.manager')}</AppText>}
-                        {!b.hasSmartphone ? (
-                          <View
-                            style={[
-                              styles.tinyTag,
-                              { backgroundColor: colors.warningLight },
-                            ]}
-                          >
-                            <AppText
-                              variant="label"
-                              style={{ color: colors.warning, fontSize: 9 }}
-                            >
-                              {t('ui.owner.noPhoneShort')}
-                            </AppText>
-                          </View>
-                        ) : null}
-                      </View>
-                      <AppText variant="caption" style={{ fontSize: 10 }}>
-                        {needsAssignment ? t('ui.team.managerAssignCashierBranch') : assignedHere
-                          ? t('ui.sheet.assignedHereToday')
-                          : otherBr
-                            ? t('ui.sheet.currentlyAtOther', {
-                                branch: otherBr.name,
-                              })
-                            : t('ui.sheet.currentlyUnassigned')}
-                      </AppText>
-                    </View>
-                    <View
-                      style={[
-                        styles.checkboxSquare,
-                        {
-                          backgroundColor: assignedHere
-                            ? colors.success
-                            : colors.surface,
-                          borderColor: assignedHere
-                            ? colors.success
-                            : colors.border,
-                        },
-                      ]}
-                    >
-                      {assignedHere ? (
-                        <Ionicons
-                          name="checkmark"
-                          size={13}
-                          color={colors.onPrimary}
-                        />
-                      ) : null}
-                    </View>
-                  </Pressable>
-                );
-              })
-          : null}
-      </BottomSheet>
+      {!ownerBranchDetailId && renderAssignSheets(false)}
 
       {/* =================================================================== */}
       {/* BOTTOM SHEET 5: ADD NEW STAFF (IDENTIFIER LOOKUP + AUTO-FILL)       */}
@@ -3171,7 +3182,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                 }
                 return;
               }
-              const finalName = res.resolvedName ?? 'Staff';
+              const finalName = res.resolvedName ?? t('ui.staff.defaultMemberName');
               setStIdentifier('');
               setStName('');
               setStSpecialty('');
@@ -3218,7 +3229,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                 backgroundColor: colors.inputBackground,
                 borderColor: matchedStaffUser
                   ? colors.success
-                  : stIdentifier.trim().length > 0 && stIdKind === 'USERNAME'
+                  : stIdentifier.trim().length > 0 && (stIdKind === 'USERNAME' || invalidLiveUsername)
                     ? colors.danger
                     : colors.border,
                 color: colors.text,
@@ -3252,7 +3263,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
               </AppText>
             </View>
           ) : stIdentifier.trim().length > 0 ? (
-            stIdKind === 'USERNAME' ? (
+            stIdKind === 'USERNAME' || invalidLiveUsername ? (
               <View
                 style={[
                   styles.infoBanner,
@@ -3320,7 +3331,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
               ]}
             />
           </View>
-        ) : stIdentifier.trim().length > 0 && stIdKind !== 'USERNAME' ? (
+        ) : (stIdentifier.trim().length > 0 && stIdKind !== 'USERNAME' && !invalidLiveUsername) || (!stHasPhone && stRole !== 'MANAGER') ? (
           <View style={{ gap: 6 }}>
             <AppText variant="label" style={{ color: colors.textSecondary }}>
               {t('ui.staff.optionalNameLabel')}
@@ -3459,22 +3470,28 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
         subtitle={t('ui.approval.suggestSheetSub')}
         footer={
           <Pressable
+            disabled={suggesting || !suggestSlot}
             onPress={async () => {
-              if (!suggestSheetBookingId || !suggestSlot) return;
-              haptics.success();
-              if (!(await suggestBookingTime(suggestSheetBookingId, suggestSlot, suggestBarberId || undefined, suggestNote))) {
-                showToast({ title: t('ui.payroll.requestUnavailable'), tone: 'warning' });
-                return;
+              if (!suggestSheetBookingId || !suggestSlot || suggesting) return;
+              setSuggesting(true);
+              try {
+                if (!(await suggestBookingTime(suggestSheetBookingId, suggestSlot, suggestBarberId || undefined, suggestNote))) {
+                  showToast({ title: t('ui.payroll.requestUnavailable'), tone: 'warning' });
+                  return;
+                }
+                haptics.success();
+                setSuggestSheetBookingId(null);
+                showToast({
+                  title: t('ui.approval.suggestedSentToast', {
+                    slot: suggestSlot,
+                  }),
+                  tone: 'success',
+                });
+              } finally {
+                setSuggesting(false);
               }
-              setSuggestSheetBookingId(null);
-              showToast({
-                title: t('ui.approval.suggestedSentToast', {
-                  slot: suggestSlot,
-                }),
-                tone: 'success',
-              });
             }}
-            style={[styles.fullActionBtn, { backgroundColor: colors.primary }]}
+            style={[styles.fullActionBtn, { backgroundColor: colors.primary, opacity: suggesting || !suggestSlot ? 0.6 : 1 }]}
           >
             <AppText
               variant="label"
@@ -3490,7 +3507,17 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
             ? bookings.find((b) => b.id === suggestSheetBookingId)
             : null;
           if (!req) return null;
-          const slotCandidates = generateDaySlotMinutes(9 * 60, 21 * 60, 30);
+          const reqBranch = branches.find((b) => b.id === req.branchId);
+          const windows = reqBranch ? getBranchBookingWindows(reqBranch, now) : [];
+          const nowMins = now.getHours() * 60 + now.getMinutes();
+          const isToday = getBookingIsoDate(req) === getLocalTodayIso(now);
+          const rawSlots = windows.length
+            ? windows.flatMap((w) => generateDaySlotMinutes(w.start, w.end, 30))
+            : generateDaySlotMinutes(9 * 60, 21 * 60, 30);
+          const slotCandidates = [...new Set(rawSlots)]
+            .filter((m) => !isToday || m > nowMins)
+            .filter((m) => !windows.length || windows.some((w) => m >= w.start && m + Math.max(15, req.duration) <= w.end))
+            .sort((a, b) => a - b);
           return (
             <View style={{ gap: spacing.md }}>
               <View
@@ -3766,7 +3793,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                 showToast({ title: t('ui.payroll.payInvalid'), tone: 'warning' });
                 return;
               }
-              const name = editStName.trim() || 'Team Member';
+              const name = editStName.trim() || t('ui.staff.defaultMemberName');
               haptics.medium();
               const updated = (await updateStaffMember(editingStaffId, {
                 name,
@@ -3964,7 +3991,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                 return;
               }
               const name = editingBooking.isWalkIn
-                ? editBkName.trim() || 'Guest'
+                ? editBkName.trim() || t('ui.walkin.guest')
                 : editingBooking.customerName;
               const targetBarberId =
                 role === 'barber' ? editingBooking.barberId : editBkBarberId;
@@ -4658,29 +4685,36 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                 showToast({ title: t('ui.walkin.nameNeeded'), tone: 'warning' });
                 return;
               }
+              if (addingWalkIn) return;
               if (!wiEligibleBarbers.some((member) => canTakeWalkInServices(member, wiServiceIds))) {
                 showToast({ title: t('ui.walkin.noMatchingBarber'), tone: 'warning' });
                 return;
               }
+              setAddingWalkIn(true);
               haptics.medium();
-              const addedName = (await addWalkInBooking({
-                branchId: wiBranchId,
-                barberId: wiBarberId,
-                serviceIds: wiServiceIds,
-                customerName: customerName || t('ui.walkin.guest'),
-                customerPhone: wiPhone,
-              }));
-              if (!addedName) {
-                showToast({ title: t('ui.payroll.requestUnavailable'), tone: 'warning' });
-                return;
+              try {
+                const addedName = await addWalkInBooking({
+                  branchId: wiBranchId,
+                  barberId: wiBarberId,
+                  serviceIds: wiServiceIds,
+                  customerName: customerName || t('ui.walkin.guest'),
+                  customerPhone: wiPhone,
+                });
+                if (!addedName) {
+                  showToast({ title: t('ui.payroll.requestUnavailable'), tone: 'warning' });
+                  return;
+                }
+                setWalkInOpen(false);
+                showToast({
+                  title: t('ui.toast.addedWalkIn', { name: addedName }),
+                  tone: 'success',
+                });
+              } finally {
+                setAddingWalkIn(false);
               }
-              setWalkInOpen(false);
-              showToast({
-                title: t('ui.toast.addedWalkIn', { name: addedName }),
-                tone: 'success',
-              });
             }}
-            style={[styles.fullActionBtn, { backgroundColor: colors.success }]}
+            disabled={addingWalkIn}
+            style={[styles.fullActionBtn, { backgroundColor: colors.success, opacity: addingWalkIn ? 0.6 : 1 }]}
           >
             <AppText
               variant="label"
@@ -4781,8 +4815,9 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
         footer={
           <Pressable
             accessibilityRole="button"
+            disabled={completingWork}
             onPress={async () => {
-              if (!completingBooking) return;
+              if (!completingBooking || completingWork) return;
               const amount = parseCashAmount(cwAmount);
               if (completionZeroRestricted) {
                 showToast({ title: t('ui.booking.zeroPricePermission'), tone: 'warning' });
@@ -4792,20 +4827,25 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                 showToast({ title: t('ui.booking.priceAdjustmentRequired'), tone: 'warning' });
                 return;
               }
-              if (amount === null || !(await completeBookingWork({
-                bookingId: completingBooking.id, amount, adjustmentReason: cwAdjustmentReason,
-              }))) {
-                showToast({ title: t('ui.audit.changeUnavailable'), tone: 'warning' });
-                return;
+              setCompletingWork(true);
+              try {
+                if (amount === null || !(await completeBookingWork({
+                  bookingId: completingBooking.id, amount, adjustmentReason: cwAdjustmentReason,
+                }))) {
+                  showToast({ title: t('ui.audit.changeUnavailable'), tone: 'warning' });
+                  return;
+                }
+                haptics.success();
+                setCompleteBookingId(null);
+                showToast({
+                  title: t('ui.toast.bookingCompletedAmount', { amount: amount.toLocaleString() }),
+                  tone: 'success',
+                });
+              } finally {
+                setCompletingWork(false);
               }
-              haptics.success();
-              setCompleteBookingId(null);
-              showToast({
-                title: t('ui.toast.bookingCompletedAmount', { amount: amount.toLocaleString() }),
-                tone: 'success',
-              });
             }}
-            style={[styles.fullActionBtn, { backgroundColor: colors.success }]}
+            style={[styles.fullActionBtn, { backgroundColor: colors.success, opacity: completingWork ? 0.6 : 1 }]}
           >
             <AppText
               variant="label"
@@ -5024,7 +5064,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
           </View>
         </View>
       </BottomSheet>
-      </>}
+      </>; })()}
     </View>
   );
 }
@@ -5053,10 +5093,12 @@ function FullScreenOwnerBranchDetailModal({
   now,
   onOpenAssignServices,
   onOpenAssignBarbers,
+  assignSheets,
 }: {
   now: Date;
   onOpenAssignServices: (branchId: string) => void;
   onOpenAssignBarbers: (branchId: string) => void;
+  assignSheets?: ReactNode;
 }) {
   const t = useT();
   const { colors } = useTheme();
@@ -5389,7 +5431,7 @@ function FullScreenOwnerBranchDetailModal({
                   showToast({
                     title: t('ui.toast.branchOpenStatus', {
                       name: branch.name,
-                      status: isOpen ? 'OPEN' : 'CLOSED',
+                      status: t(isOpen ? 'branch.open' : 'branch.closed'),
                     }),
                     tone: isOpen ? 'success' : 'warning',
                   });
@@ -5583,6 +5625,7 @@ function FullScreenOwnerBranchDetailModal({
 
         <BottomSheet
           visible={editSection !== null && !editMapOpen}
+          inModal
           onClose={() => photoTarget === null ? setEditSection(null) : setPhotoTarget(null)}
           title={photoTarget !== null ? t('ui.branchEdit.choosePhoto') : editSection ? t(branchSectionTitles[editSection]) : undefined}
           footer={photoTarget === null && <Button label={t('common.save')} leftIcon="checkmark-outline"
@@ -5662,6 +5705,7 @@ function FullScreenOwnerBranchDetailModal({
         {/* DELETE CONFIRMATION SHEET INSIDE BRANCH DETAIL MODAL */}
         <BottomSheet
           visible={branchDeleteConfirm.visible}
+          inModal
           onClose={() =>
             setBranchDeleteConfirm((prev) => ({ ...prev, visible: false }))
           }
@@ -5805,6 +5849,7 @@ function FullScreenOwnerBranchDetailModal({
             </View>
           </View>
         </BottomSheet>
+        {assignSheets}
       </View>
       <ModalToastViewport visible />
     </Modal>

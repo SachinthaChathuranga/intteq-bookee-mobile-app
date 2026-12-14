@@ -1,6 +1,6 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { AppState, Platform } from 'react-native';
-import { bookee, registerBookeePushDevice, useBookeeSession } from '../api/bookee';
+import { bookee, refreshBookeeAccessToken, registerBookeePushDevice, useBookeeSession } from '../api/bookee';
 import { ApiError } from '../api/client';
 import { refreshBookeeMoney, refreshBookeeReviews } from '../api/queries';
 import { APP_NAME } from '../config/app';
@@ -21,7 +21,8 @@ export function watchForegroundFloor() {
 }
 
 export function BookeeWorkspaceSync() {
-  const session = useBookeeSession((state) => state.tokens);
+  const accessToken = useBookeeSession((state) => state.tokens?.accessToken);
+  const hasSession = Boolean(accessToken);
   const signedIn = useInteractiveStore((state) => state.authStage === 'signedIn');
   const staffBranch = useInteractiveStore(getStaffWorkspaceBranch);
   const owner = useInteractiveStore((state) => state.role === 'owner');
@@ -34,33 +35,97 @@ export function BookeeWorkspaceSync() {
     ? state.bookingFlow.branchId : undefined);
   const showFavourites = useInteractiveStore((state) => state.role === 'customer' && state.customerTab === 'profile');
 
+  const socketRef = useRef<WebSocket | undefined>(undefined);
+  const branchIdRef = useRef(branchId);
+  branchIdRef.current = branchId;
+
   useEffect(() => {
-    if (!session || !signedIn) return;
-    let socket: WebSocket | undefined;
+    if (!accessToken) return;
+    const socket = socketRef.current;
+    if (socket && socket.readyState === WebSocket.OPEN) {
+      try {
+        socket.send(JSON.stringify({ type: 'auth', token: accessToken }));
+      } catch {
+        // Reconnect path will pick up the latest token if the socket closed mid-send.
+      }
+    }
+  }, [accessToken]);
+
+  useEffect(() => {
+    if (!hasSession || !signedIn) return;
     let disconnected = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
-    const revalidate = () => {
-      if (branchId) void loadFloor(branchId).catch((error: unknown) => {
+    let debounce: ReturnType<typeof setTimeout> | undefined;
+    const pendingEvents = new Set<string>();
+
+    const revalidate = (events?: ReadonlySet<string>) => {
+      const full = !events || events.size === 0;
+      const needsFloor = full || events.has('queue.changed') || events.has('appointments.changed') ||
+        events.has('shift.changed') || events.has('cashier.changed');
+      const needsCustomer = full || events.has('queue.changed') || events.has('appointments.changed');
+      const needsBranch = full || events.has('queue.changed') || events.has('appointments.changed') ||
+        events.has('shift.changed') || events.has('cashier.changed');
+      const needsMoney = Boolean(events && (events.has('cashier.changed') || events.has('queue.changed') || events.has('appointments.changed')));
+
+      if (branchId && needsFloor) void loadFloor(branchId).catch((error: unknown) => {
         if (staffRole && error instanceof ApiError && ['STAFF_WORK_BRANCH_ONLY', 'BRANCH_ACCESS_DENIED'].includes(error.code)) {
           void refreshWorkspace().catch(() => {});
         }
       });
-      if (customerBranchId) void loadBranch(customerBranchId).catch(() => {});
-      else if (showFavourites) void loadFavouriteBarbers().catch(() => {});
-      void loadCustomerBookings().catch(() => {});
-      void refreshBookeeReviews();
+      if (customerBranchId && needsBranch) void loadBranch(customerBranchId).catch(() => {});
+      else if (showFavourites && (full || events?.has('shift.changed'))) void loadFavouriteBarbers().catch(() => {});
+      if (needsCustomer) {
+        void loadCustomerBookings(false).catch(() => {});
+        void refreshBookeeReviews();
+      }
+      if (needsMoney) void refreshBookeeMoney();
     };
-    function connect() {
+
+    const scheduleFlush = (eventType: string) => {
+      pendingEvents.add(eventType);
+      if (debounce) return;
+      debounce = setTimeout(() => {
+        debounce = undefined;
+        const batch = new Set(pendingEvents);
+        pendingEvents.clear();
+        revalidate(batch);
+      }, 250);
+    };
+
+    function connect(overrideToken?: string) {
       if (Platform.OS === 'web' || disconnected) return;
+      const token = overrideToken ?? useBookeeSession.getState().tokens?.accessToken;
+      if (!token) return;
       const base = BOOKEE_API_URL.replace(/^http/, 'ws');
-      socket = new AuthenticatedSocket(`${base}/realtime${branchId ? '?branchId=' + branchId : ''}`, [],
-        { headers: { Authorization: `Bearer ${session!.accessToken}` } });
-      socket.onmessage = () => {
-        revalidate();
-        void refreshBookeeMoney();
+      const socket = new AuthenticatedSocket(`${base}/realtime${branchId ? '?branchId=' + branchId : ''}`, [],
+        { headers: { Authorization: `Bearer ${token}` } });
+      socketRef.current = socket;
+      socket.onmessage = (message) => {
+        try {
+          const parsed = JSON.parse(String(message.data)) as { type?: string };
+          if (!parsed.type || parsed.type === 'connected' || parsed.type === 'authenticated') return;
+          scheduleFlush(parsed.type);
+        } catch {
+          scheduleFlush('queue.changed');
+        }
       };
-      socket.onclose = () => { if (!disconnected) retry = setTimeout(connect, 15_000); };
+      socket.onclose = (event) => {
+        if (socketRef.current === socket) socketRef.current = undefined;
+        if (disconnected) return;
+        const delay = event.code === 1008 ? 2_000 : 10_000;
+        retry = setTimeout(() => {
+          if (disconnected) return;
+          if (event.code === 1008) {
+            void refreshBookeeAccessToken().then((fresh) => {
+              if (!disconnected && fresh) connect(fresh);
+            });
+          } else {
+            connect();
+          }
+        }, delay);
+      };
     }
+
     revalidate();
     connect();
     const timer = setInterval(() => { if (AppState.currentState === 'active' || Platform.OS === 'web') revalidate(); }, 30_000);
@@ -71,12 +136,14 @@ export function BookeeWorkspaceSync() {
     });
     return () => {
       disconnected = true;
-      socket?.close();
+      socketRef.current?.close();
+      socketRef.current = undefined;
       clearTimeout(retry);
+      clearTimeout(debounce);
       clearInterval(timer);
       appState.remove();
     };
-  }, [session, signedIn, branchId, staffRole, customerBranchId, showFavourites]);
+  }, [hasSession, signedIn, userId, branchId, staffRole, customerBranchId, showFavourites]);
 
   useEffect(() => {
     const projectId = process.env.EXPO_PUBLIC_EAS_PROJECT_ID;
@@ -94,7 +161,8 @@ export function BookeeWorkspaceSync() {
       const response = notifications.addNotificationResponseReceivedListener((event) => {
         const id = event.notification.request.content.data?.notificationId;
         if (typeof id === 'string') void bookee(`/notifications/${id}/read`, 'PUT').catch(() => {});
-        void loadCustomerBookings().catch(() => {});
+        if (branchIdRef.current) void loadFloor(branchIdRef.current).catch(() => {});
+        void loadCustomerBookings(false).catch(() => {});
       });
       removeResponse = () => response.remove();
       if (platform === 'android') {

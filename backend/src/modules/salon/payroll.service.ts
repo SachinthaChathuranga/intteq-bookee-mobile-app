@@ -8,6 +8,7 @@ import { financialActor, validateRange } from './cashier.service.js';
 import type { FinancialActor } from './cashier.service.js';
 import type { AdvanceInput, RangeInput, SettlementInput } from './finance.inputs.js';
 import { SalonRealtime } from './realtime.service.js';
+import { requireDailyWorkBranch, requireManagerWorkBranch } from './work-branch.js';
 
 type Rule = 'PERCENT' | 'FIXED' | 'DAILY' | 'PER_SERVICE_PERCENT';
 type Tier = { min:number; max:number|null; rate:number };
@@ -134,9 +135,13 @@ export class PayrollService {
   async attend(actorId:string,branchId:string,staffId:string) {
     return this.change(branchId,async (client) => {
       const branch = await requireBranch(client,actorId,branchId,['OWNER','MANAGER','BARBER','RECEPTIONIST'],true);
+      await requireManagerWorkBranch(client,actorId,branch);
       const member = await this.member(client,staffId,true);
       if (member.user_id !== actorId) await requireBranch(client,actorId,branchId,['OWNER','MANAGER']);
+      else await requireDailyWorkBranch(client,[actorId],branchId,branch.today);
       await this.checkAssignment(client,member,branch);
+      await requireManagerWorkBranch(client,member.user_id,branch);
+      await requireDailyWorkBranch(client,[member.user_id],branchId,branch.today);
       await requireOpenDrawer(client,branchId,branch.today);
       await captureWorkday(client,staffId,branchId,branch.today,actorId);
       return this.day(client,member,branchId,branch.today);
@@ -150,10 +155,10 @@ export class PayrollService {
       await this.checkAssignment(client,member,branch);
       const duplicate = await this.previous(client,actorId,staffId,branchId,input.requestId);
       if (duplicate.length) {
-        if (duplicate.length !== 1 || duplicate[0].kind !== 'ADVANCE' || duplicate[0].cashLkr !== input.amountLkr) {
+        if (duplicate.length !== 1 || duplicate[0].voidedAt !== null || duplicate[0].kind !== 'ADVANCE' || duplicate[0].cashLkr !== input.amountLkr) {
           throw new ConflictException({ code:'PAYOUT_RETRY_CONFLICT' });
         }
-        return duplicate[0];
+        return { id: duplicate[0].id, date: duplicate[0].date, kind: duplicate[0].kind, cashLkr: duplicate[0].cashLkr };
       }
       await requireOpenDrawer(client,branchId,branch.today);
       const actor = await financialActor(client,actorId,branch);
@@ -179,8 +184,13 @@ export class PayrollService {
       const { branch,member } = await this.settlementScope(client,actorId,branchId,staffId,input.dates);
       const duplicate = await this.previous(client,actorId,staffId,branchId,input.requestId);
       if (duplicate.length) {
-        if (duplicate.some((row) => row.kind === 'ADVANCE' || !input.dates.includes(row.date))) throw new ConflictException({ code:'PAYOUT_RETRY_CONFLICT' });
-        return { payments:duplicate,cashLkr:money(duplicate.reduce((sum,row) => sum + row.cashLkr,0)) };
+        if (duplicate.some((row) => row.voidedAt !== null || row.kind === 'ADVANCE' || !input.dates.includes(row.date))) {
+          throw new ConflictException({ code:'PAYOUT_RETRY_CONFLICT' });
+        }
+        return {
+          payments: duplicate.map(({ id, date, kind, cashLkr }) => ({ id, date, kind, cashLkr })),
+          cashLkr: money(duplicate.reduce((sum,row) => sum + row.cashLkr,0)),
+        };
       }
       await requireOpenDrawer(client,branchId,branch.today);
       const actor = await financialActor(client,actorId,branch);
@@ -373,8 +383,8 @@ export class PayrollService {
   }
 
   private async previous(client:PoolClient,actorId:string,staffId:string,branchId:string,requestId:string) {
-    return (await client.query<{ id:string; date:string; kind:string; cashLkr:number }>(
-      `SELECT id,service_date::text AS date,kind,cash_lkr::float AS "cashLkr" FROM salon_payouts
+    return (await client.query<{ id:string; date:string; kind:string; cashLkr:number; voidedAt:string|null }>(
+      `SELECT id,service_date::text AS date,kind,cash_lkr::float AS "cashLkr",voided_at::text AS "voidedAt" FROM salon_payouts
        WHERE actor_id=$1 AND staff_id=$2 AND branch_id=$3 AND request_id=$4 ORDER BY service_date,id`,
     [actorId,staffId,branchId,requestId])).rows;
   }

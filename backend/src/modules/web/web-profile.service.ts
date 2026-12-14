@@ -40,7 +40,8 @@ export class WebProfileService {
   async requestAccountDeletion(userId: string) {
     const result = await this.database.query(
       `INSERT INTO account_deletion_requests (user_id) VALUES ($1)
-       ON CONFLICT (user_id) DO UPDATE SET user_id = EXCLUDED.user_id RETURNING ${deletionColumns}`, [userId],
+       ON CONFLICT (user_id) WHERE status IN ('PENDING', 'IN_REVIEW') AND user_id IS NOT NULL
+       DO UPDATE SET user_id = EXCLUDED.user_id RETURNING ${deletionColumns}`, [userId],
     );
     return { request: result.rows[0] };
   }

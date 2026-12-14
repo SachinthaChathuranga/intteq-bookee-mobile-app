@@ -141,6 +141,8 @@ export function LocationMapPicker({
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const webViewRef = useRef<{ injectJavaScript: (script: string) => void } | null>(null);
+  const wasVisibleRef = useRef(false);
+  const geocodeSeqRef = useRef(0);
 
   const startLoc = initialLocation ?? DEFAULT_SRI_LANKA_LOCATION;
   const [selected, setSelected] = useState<GeoLocation>(startLoc);
@@ -149,19 +151,23 @@ export function LocationMapPicker({
   const [gpsError, setGpsError] = useState<string | null>(null);
   const [mapFailed, setMapFailed] = useState(false);
 
-  // Capture initial center once per open so WebView doesn't reload on every tap
+  // Capture initial center once per open so WebView doesn't reload on parent re-renders
   const [initialCenter, setInitialCenter] = useState<{ lat: number; lng: number }>({
     lat: startLoc.lat,
     lng: startLoc.lng,
   });
 
   useEffect(() => {
-    if (visible) {
+    const opening = visible && !wasVisibleRef.current;
+    wasVisibleRef.current = visible;
+    if (opening) {
+      geocodeSeqRef.current++;
       const loc = initialLocation ?? DEFAULT_SRI_LANKA_LOCATION;
       setSelected(loc);
       setInitialCenter({ lat: loc.lat, lng: loc.lng });
       setGpsError(null);
       setMapFailed(false);
+      setResolvingAddress(false);
     }
   }, [visible, initialLocation]);
 
@@ -202,6 +208,7 @@ export function LocationMapPicker({
         lng?: number;
       };
       if (typeof payload.lat === 'number' && typeof payload.lng === 'number') {
+        const requestId = ++geocodeSeqRef.current;
         haptics.selection();
         setGpsError(null);
         setSelected((prev) => ({
@@ -211,6 +218,7 @@ export function LocationMapPicker({
         }));
         setResolvingAddress(true);
         const label = await reverseGeocodeCoords(payload.lat, payload.lng);
+        if (requestId !== geocodeSeqRef.current) return;
         setSelected({ lat: payload.lat, lng: payload.lng, label });
         setResolvingAddress(false);
       }
@@ -226,6 +234,8 @@ export function LocationMapPicker({
     const res = await fetchCurrentGpsLocation();
     setLocatingGps(false);
     if (res.ok && res.location) {
+      geocodeSeqRef.current++;
+      setResolvingAddress(false);
       setSelected(res.location);
       moveMapTo(res.location.lat, res.location.lng, 16);
     } else {
@@ -329,6 +339,8 @@ export function LocationMapPicker({
               <Pressable
                 key={preset.id}
                 onPress={() => {
+                  geocodeSeqRef.current++;
+                  setResolvingAddress(false);
                   haptics.selection();
                   setGpsError(null);
                   setSelected({
@@ -393,6 +405,9 @@ export function LocationMapPicker({
             style={styles.webView}
             onMessage={handleWebViewMessage}
             onError={() => setMapFailed(true)}
+            onShouldStartLoadWithRequest={(req: { url: string }) =>
+              req.url === 'about:blank' || req.url.startsWith('data:')
+            }
             javaScriptEnabled
             domStorageEnabled
             originWhitelist={['*']}

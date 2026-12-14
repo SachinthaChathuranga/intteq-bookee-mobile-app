@@ -1,11 +1,11 @@
 import {
-  BadRequestException, Body, Controller, Get, HttpCode, Inject, Param, ParseUUIDPipe, Patch, Post, Req,
+  BadRequestException, Body, Controller, Get, Header, HttpCode, Inject, Param, ParseUUIDPipe, Patch, Post, Req,
   StreamableFile, UploadedFile, UseGuards, UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsIn, IsObject, IsString, Length, Matches, MaxLength, ValidateIf, ValidateNested } from 'class-validator';
+import { Equals, IsIn, IsObject, IsString, Length, Matches, MaxLength, ValidateIf, ValidateNested } from 'class-validator';
 import type { IncomingMessage } from 'node:http';
 import { ENVIRONMENT } from '../../config/environment.js';
 import type { Environment } from '../../config/environment.js';
@@ -13,6 +13,7 @@ import { AuthGuard, clientAddress, CurrentUser } from '../auth/auth.guard.js';
 import { LocationInput, OtpVerifyInput } from '../auth/inputs.js';
 import { OtpService } from '../auth/otp.service.js';
 import type { SignedInUser } from '../auth/session.service.js';
+import { WebProfileService } from '../web/web-profile.service.js';
 import { AccountProfileService, maxImageBytes, maxPickerImageLength, pickerImage } from './mobile-profile.service.js';
 import type { ProfilePatch } from './mobile-profile.service.js';
 
@@ -54,6 +55,12 @@ export class PickerImageInput {
   imageData!: string;
 }
 
+class MobileAccountDeletionInput {
+  @ApiProperty({ example: true })
+  @Equals(true)
+  confirm!: true;
+}
+
 @ApiTags('Mobile profile')
 @ApiBearerAuth()
 @UseGuards(AuthGuard)
@@ -61,6 +68,7 @@ export class PickerImageInput {
 export class MobileProfileController {
   constructor(
     private readonly profile: AccountProfileService,
+    private readonly webProfile: WebProfileService,
     private readonly otp: OtpService,
     @Inject(ENVIRONMENT) private readonly env: Environment,
   ) {}
@@ -100,6 +108,17 @@ export class MobileProfileController {
   uploadPickerAvatar(@CurrentUser() user: SignedInUser, @Body() input: PickerImageInput) {
     return this.profile.uploadAvatar(user.userId, pickerImage(input.imageData));
   }
+
+  @Get('deletion-request')
+  deletionRequest(@CurrentUser() user: SignedInUser) {
+    return this.webProfile.accountDeletionRequest(user.userId);
+  }
+
+  @Post('deletion-request')
+  @HttpCode(200)
+  requestDeletion(@CurrentUser() user: SignedInUser, @Body() _input: MobileAccountDeletionInput) {
+    return this.webProfile.requestAccountDeletion(user.userId);
+  }
 }
 
 @ApiTags('Media')
@@ -108,6 +127,7 @@ export class MediaController {
   constructor(private readonly profile: AccountProfileService) {}
 
   @Get(':id')
+  @Header('Cache-Control', 'public, max-age=31536000, immutable')
   async get(@Param('id', new ParseUUIDPipe({ version: '4' })) id: string) {
     const image = await this.profile.readImage(id);
     return new StreamableFile(image.content, { type: image.content_type, length: image.content.length });

@@ -34,7 +34,7 @@ export class PatchBranchInput {
   audience?: typeof audiences[number];
 
   @ApiPropertyOptional({ type: String, nullable: true }) @ValidateIf((body: PatchBranchInput) => body.publicPhone != null)
-  @IsString() @Matches(/^\+?[\d ()-]{7,24}$/)
+  @IsString() @Matches(/^(?=(?:.*\d){7})\+?[\d ()-]{7,24}$/)
   publicPhone?: string | null;
 }
 

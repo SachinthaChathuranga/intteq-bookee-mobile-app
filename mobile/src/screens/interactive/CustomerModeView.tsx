@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { bookee } from '../../api/bookee';
 import { bookingErrorKey, customerSlots } from '../../features/salon/bookeeActions';
 import { branchDate } from '../../features/salon/bookeeModels';
 import { useUnratedVisits } from '../../features/salon/bookeeReviews';
@@ -37,6 +38,7 @@ import {
   BottomSheet,
   Button,
   Card,
+  ConfirmationDialog,
   LocationMapPicker,
   MetaTag,
   SALON_COVERS,
@@ -299,6 +301,16 @@ export function CustomerModeView() {
   };
 
   const [cancelConfirmBookingId, setCancelConfirmBookingId] = useState<string | null>(null);
+  const [cancellingBooking, setCancellingBooking] = useState(false);
+  const [acceptingBookingId, setAcceptingBookingId] = useState<string | null>(null);
+  const [inviteBusy, setInviteBusy] = useState(false);
+  const [deletionConfirmOpen, setDeletionConfirmOpen] = useState(false);
+  const [submittingDeletion, setSubmittingDeletion] = useState(false);
+  const deletionRequest = useQuery({
+    queryKey: ['bookee-my-deletion-request', currentUser.id],
+    enabled: !demo && customerTab === 'profile' && Boolean(currentUser.id),
+    queryFn: () => bookee<{ id: string; status: 'PENDING' | 'IN_REVIEW' | 'COMPLETED' | 'REJECTED'; requestedAt: string } | null>('/profile/deletion-request'),
+  });
   const bookingToCancel = cancelConfirmBookingId
     ? bookings.find((b) => b.id === cancelConfirmBookingId) ?? null
     : null;
@@ -412,16 +424,23 @@ export function CustomerModeView() {
         </AppText>
         <View style={styles.rowGapSm}>
           <Pressable
+            disabled={inviteBusy}
             onPress={async () => {
-              if (!(await acceptMyStaffInvite(myPendingInvite.id))) {
-                showToast({ title: t('ui.payroll.moveBlocked'), tone: 'warning' });
-                return;
+              if (inviteBusy) return;
+              setInviteBusy(true);
+              try {
+                if (!(await acceptMyStaffInvite(myPendingInvite.id))) {
+                  showToast({ title: t('ui.payroll.moveBlocked'), tone: 'warning' });
+                  return;
+                }
+                haptics.success();
+                showToast({
+                  title: t('ui.invite.acceptedToast'),
+                  tone: 'success',
+                });
+              } finally {
+                setInviteBusy(false);
               }
-              haptics.success();
-              showToast({
-                title: t('ui.invite.acceptedToast'),
-                tone: 'success',
-              });
             }}
             style={[
               styles.bookSlotBtn,
@@ -430,6 +449,7 @@ export function CustomerModeView() {
                 backgroundColor: colors.success,
                 alignItems: 'center',
                 paddingVertical: 10,
+                opacity: inviteBusy ? 0.6 : 1,
               },
             ]}
           >
@@ -441,13 +461,24 @@ export function CustomerModeView() {
             </AppText>
           </Pressable>
           <Pressable
-            onPress={() => {
+            disabled={inviteBusy}
+            onPress={async () => {
+              if (inviteBusy) return;
+              setInviteBusy(true);
               haptics.light();
-              void declineMyStaffInvite(myPendingInvite.id);
-              showToast({
-                title: t('ui.invite.declinedToast'),
-                tone: 'info',
-              });
+              try {
+                const ok = await declineMyStaffInvite(myPendingInvite.id);
+                if (ok === false) {
+                  showToast({ title: t('ui.action.saveFailed'), tone: 'warning' });
+                  return;
+                }
+                showToast({
+                  title: t('ui.invite.declinedToast'),
+                  tone: 'info',
+                });
+              } finally {
+                setInviteBusy(false);
+              }
             }}
             style={[
               styles.smallActionBtn,
@@ -456,6 +487,7 @@ export function CustomerModeView() {
                 borderColor: colors.border,
                 borderWidth: 1,
                 paddingVertical: 10,
+                opacity: inviteBusy ? 0.6 : 1,
               },
             ]}
           >
@@ -960,8 +992,8 @@ export function CustomerModeView() {
                         variant="caption"
                         style={{ color: colors.warning, fontSize: 11 }}
                       >
-                        {b.requestedTarget === 'BARBER' && bar
-                          ? t('ui.approval.waitingBarberHint', { name: bar.name })
+                        {b.requestedTarget === 'BARBER' && (bar?.name ?? b.historicalBarberName)
+                          ? t('ui.approval.waitingBarberHint', { name: (bar?.name ?? b.historicalBarberName)! })
                           : t('ui.approval.waitingReceptionistHint')}
                       </AppText>
                     ) : null}
@@ -1016,22 +1048,29 @@ export function CustomerModeView() {
                         ) : null}
                         <View style={styles.rowGapSm}>
                           <Pressable
+                            disabled={acceptingBookingId === b.id}
                             onPress={async () => {
-                              if (!(await acceptSuggestedTime(b.id))) {
-                                showToast({ title: t('ui.audit.bookingChanged'), tone: 'warning' });
-                                return;
+                              if (acceptingBookingId === b.id) return;
+                              setAcceptingBookingId(b.id);
+                              try {
+                                if (!(await acceptSuggestedTime(b.id))) {
+                                  showToast({ title: t('ui.audit.bookingChanged'), tone: 'warning' });
+                                  return;
+                                }
+                                haptics.success();
+                                showToast({
+                                  title: t('ui.approval.acceptedSuggestionToast', {
+                                    slot: b.suggestedTimeSlot!,
+                                  }),
+                                  tone: 'success',
+                                });
+                              } finally {
+                                setAcceptingBookingId(null);
                               }
-                              haptics.success();
-                              showToast({
-                                title: t('ui.approval.acceptedSuggestionToast', {
-                                  slot: b.suggestedTimeSlot!,
-                                }),
-                                tone: 'success',
-                              });
                             }}
                             style={[
                               styles.smallActionBtn,
-                              { backgroundColor: colors.primary },
+                              { backgroundColor: colors.primary, opacity: acceptingBookingId === b.id ? 0.6 : 1 },
                             ]}
                           >
                             <AppText
@@ -1620,6 +1659,28 @@ export function CustomerModeView() {
                 </View>
               </View>
 
+              {/* Account Deletion Request (Live Mode) */}
+              {!demo && !currentUser.isSuperAdmin && (
+                deletionRequest.data && ['PENDING', 'IN_REVIEW'].includes(deletionRequest.data.status) ? (
+                  <Card padding="sm" style={styles.rowGapSm}>
+                    <Ionicons name="time-outline" size={16} color={colors.warning} />
+                    <AppText variant="caption" tone="warning" style={styles.flex}>
+                      {t('ui.account.deleteAccountPending', {
+                        status: t(deletionRequest.data.status === 'IN_REVIEW' ? 'ui.deletion.inReview' : 'ui.deletion.pending'),
+                      })}
+                    </AppText>
+                  </Card>
+                ) : (
+                  <Button
+                    label={t('ui.account.deleteAccount')}
+                    variant="ghost"
+                    leftIcon="trash-outline"
+                    disabled={submittingDeletion}
+                    onPress={() => setDeletionConfirmOpen(true)}
+                  />
+                )
+              )}
+
               {/* Sign Out Button in Profile */}
               <Pressable
                 onPress={() => {
@@ -1763,21 +1824,28 @@ export function CustomerModeView() {
               </AppText>
             </Pressable>
             <Pressable
+              disabled={cancellingBooking}
               onPress={async () => {
-                if (!bookingToCancel) return;
+                if (!bookingToCancel || cancellingBooking) return;
+                setCancellingBooking(true);
                 haptics.medium();
-                const cancelled = (await cancelBooking(bookingToCancel.id));
-                setCancelConfirmBookingId(null);
-                showToast({
-                  title: t(cancelled ? 'ui.toast.bookingCancelled' : 'ui.audit.bookingChanged'),
-                  tone: 'warning',
-                });
+                try {
+                  const cancelled = await cancelBooking(bookingToCancel.id);
+                  setCancelConfirmBookingId(null);
+                  showToast({
+                    title: t(cancelled ? 'ui.toast.bookingCancelled' : 'ui.audit.bookingChanged'),
+                    tone: 'warning',
+                  });
+                } finally {
+                  setCancellingBooking(false);
+                }
               }}
               style={[
                 styles.choiceChip,
                 {
                   backgroundColor: colors.danger,
                   borderColor: colors.danger,
+                  opacity: cancellingBooking ? 0.6 : 1,
                 },
               ]}
             >
@@ -1824,15 +1892,11 @@ export function CustomerModeView() {
                 </View>
               </View>
               <AppText variant="heading3">
-                {bookingToCancelBranch
-                  ? bookingToCancelBranch.name
-                  : t('term.salon')}
+                {bookingToCancelBranch?.name ?? bookingToCancel.branchName ?? t('term.salon')}
               </AppText>
               <AppText variant="caption" style={{ color: colors.textSecondary }}>
                 {`${t('ui.cust.barberLabel', {
-                  name: bookingToCancelBarber
-                    ? bookingToCancelBarber.name
-                    : t('ui.booking.anyBarber'),
+                  name: bookingToCancelBarber?.name ?? bookingToCancel.historicalBarberName ?? t('ui.booking.anyBarber'),
                 })} • ${bookingToCancel.serviceNames.join(' + ')} • ${formatCurrency(
                   bookingToCancel.amount,
                 )}`}
@@ -1871,6 +1935,31 @@ export function CustomerModeView() {
           </View>
         ) : null}
       </BottomSheet>
+
+      <ConfirmationDialog
+        visible={deletionConfirmOpen}
+        title={t('ui.account.deleteAccount')}
+        description={t('ui.account.deleteAccountConfirm')}
+        confirmLabel={t('common.confirm')}
+        cancelLabel={t('common.cancel')}
+        tone="danger"
+        loading={submittingDeletion}
+        onCancel={() => { if (!submittingDeletion) setDeletionConfirmOpen(false); }}
+        onConfirm={async () => {
+          if (submittingDeletion) return;
+          setSubmittingDeletion(true);
+          try {
+            await bookee('/profile/deletion-request', 'POST', { confirm: true });
+            setDeletionConfirmOpen(false);
+            await deletionRequest.refetch();
+            showToast({ title: t('ui.account.deleteAccountSubmitted'), tone: 'success' });
+          } catch {
+            showToast({ title: t('ui.action.saveFailed'), tone: 'warning' });
+          } finally {
+            setSubmittingDeletion(false);
+          }
+        }}
+      />
     </View>
   );
 }
@@ -1916,6 +2005,7 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
     (s) => s.confirmCustomerAppointment,
   );
   const [confirmSheetOpen, setConfirmSheetOpen] = useState(false);
+  const [submittingBooking, setSubmittingBooking] = useState(false);
 
   const branch = demo ? branches.find((b) => b.id === bookingFlow.branchId && isPublishedBranch(b)) : detail?.branch;
   const demoDrawerClosed = useInteractiveStore((state) => Boolean(state.cashierVerifications[`${bookingFlow.branchId}:${getLocalTodayIso(now)}`]));
@@ -2128,7 +2218,11 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
               <Pressable
                 onPress={async () => {
                   haptics.light();
-                  const added = (await toggleSalonFav(branch.id));
+                  const added = await toggleSalonFav(branch.id);
+                  if (added === null) {
+                    showToast({ title: t('ui.action.saveFailed'), tone: 'warning' });
+                    return;
+                  }
                   showToast({
                     title: added
                       ? t('ui.toast.addedFav')
@@ -2242,10 +2336,13 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
           ).map((item) => {
             const isCurrent = bookingFlow.step === item.step;
             const isDone = bookingFlow.step > item.step;
+            const locked = Boolean(bookingFlow.reschedulingBookingId && item.step < 3) ||
+              (!bookingFlow.reschedulingBookingId && item.step === 3 && pickedServices.length === 0);
             return (
               <Pressable
                 key={item.step}
-                onPress={() => goToBookingStep(item.step)}
+                disabled={locked}
+                onPress={() => { if (!locked) goToBookingStep(item.step); }}
                 style={[
                   styles.stepPill,
                   {
@@ -2256,6 +2353,7 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
                         : colors.surfaceMuted,
                     borderColor: isDone ? colors.successBorder : colors.border,
                     borderWidth: isDone ? 1 : 0,
+                    opacity: locked ? 0.55 : 1,
                   },
                 ]}
               >
@@ -2831,39 +2929,46 @@ function FullScreenSalonBookingModal({ now }: { now: Date }) {
         {/* Booking Request Summary Confirmation Bottom Form Sheet */}
         <BottomSheet
           visible={confirmSheetOpen}
-          onClose={() => setConfirmSheetOpen(false)}
+          inModal
+          onClose={() => { if (!submittingBooking) setConfirmSheetOpen(false); }}
           title={t('ui.booking.confirmSheetTitle')}
           subtitle={t('ui.approval.confirmSheetSub', {
             target: requestTargetLabel,
           })}
           footer={
             <Pressable
-              disabled={!canContinue || !selectedEvaluatedSlot}
+              disabled={submittingBooking || !canContinue || !selectedEvaluatedSlot}
               accessibilityRole="button"
-              accessibilityState={{ disabled: !canContinue || !selectedEvaluatedSlot }}
+              accessibilityState={{ disabled: submittingBooking || !canContinue || !selectedEvaluatedSlot }}
               onPress={async () => {
-                setConfirmSheetOpen(false);
-                const result = await Promise.resolve(confirmCustomerAppointment(selectedEvaluatedSlot && 'startAt' in selectedEvaluatedSlot
-                  ? selectedEvaluatedSlot.startAt : undefined)).catch((error: unknown) => {
-                  showToast({ title: t(bookingErrorKey(error)), tone: 'warning' });
-                  void slots.refetch();
-                  return undefined;
-                });
-                if (result === undefined) return;
-                if (!result) {
-                  showToast({ title: t('ui.booking.slotChanged'), tone: 'warning' });
-                  return;
+                if (submittingBooking) return;
+                setSubmittingBooking(true);
+                try {
+                  const result = await Promise.resolve(confirmCustomerAppointment(selectedEvaluatedSlot && 'startAt' in selectedEvaluatedSlot
+                    ? selectedEvaluatedSlot.startAt : undefined)).catch((error: unknown) => {
+                    showToast({ title: t(bookingErrorKey(error)), tone: 'warning' });
+                    void slots.refetch();
+                    return undefined;
+                  });
+                  setConfirmSheetOpen(false);
+                  if (result === undefined) return;
+                  if (!result) {
+                    showToast({ title: t('ui.booking.slotChanged'), tone: 'warning' });
+                    return;
+                  }
+                  haptics.success();
+                  const { slot, isReschedule, routedTo } = result;
+                  showToast({
+                    title: isReschedule
+                      ? t('ui.toast.rescheduledTo', { slot })
+                      : routedTo === 'BARBER'
+                        ? t('ui.approval.sentToBarberToast', { slot })
+                        : t('ui.approval.sentToReceptionistToast', { slot }),
+                    tone: 'success',
+                  });
+                } finally {
+                  setSubmittingBooking(false);
                 }
-                haptics.success();
-                const { slot, isReschedule, routedTo } = result;
-                showToast({
-                  title: isReschedule
-                    ? t('ui.toast.rescheduledTo', { slot })
-                    : routedTo === 'BARBER'
-                      ? t('ui.approval.sentToBarberToast', { slot })
-                      : t('ui.approval.sentToReceptionistToast', { slot }),
-                  tone: 'success',
-                });
               }}
               style={[
                 styles.confirmSheetBtn,

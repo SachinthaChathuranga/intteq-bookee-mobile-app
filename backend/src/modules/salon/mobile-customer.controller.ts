@@ -51,8 +51,8 @@ export class MobileCustomerController {
 
   @Post('salons/:branchId/slots')
   @HttpCode(200)
-  slots(@Param('branchId', uuid) branchId: string, @Body() input: ServicesInput) {
-    return this.bookings.slots(branchId, input);
+  slots(@CurrentUser() user: SignedInUser, @Param('branchId', uuid) branchId: string, @Body() input: ServicesInput) {
+    return this.bookings.slots(branchId, input, user.userId);
   }
 
   @Post('salons/:branchId/bookings')

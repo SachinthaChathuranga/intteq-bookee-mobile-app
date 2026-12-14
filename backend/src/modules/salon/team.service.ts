@@ -80,9 +80,10 @@ export class TeamService {
 
   private async verifiedContactName(ownerId:string, contact:string) {
     await this.rateLimit.hit(`staff-contact:${ownerId}`, 30, 60);
-    const row = (await this.database.query<{ name:string }>(`SELECT name FROM users WHERE registered_at IS NOT NULL AND (
-      (email=$1 AND email_verified_at IS NOT NULL) OR (phone=$1 AND phone_verified_at IS NOT NULL)
-    )`, [contact])).rows[0];
+    const row = (await this.database.query<{ name:string }>(`SELECT name FROM users
+      WHERE registered_at IS NOT NULL AND suspended_at IS NULL AND (
+        (email=$1 AND email_verified_at IS NOT NULL) OR (phone=$1 AND phone_verified_at IS NOT NULL)
+      )`, [contact])).rows[0];
     return row?.name ?? null;
   }
 
@@ -90,6 +91,13 @@ export class TeamService {
     await this.requireOwner(ownerId);
     const contact = contactIdentifier(input.identifier);
     this.checkSettings(input.role, input.commissionType, input.commissionValue, input.hasSmartphone, contact, input.branchIds ?? []);
+    if (contact && input.role !== 'BARBER') {
+      const self = await this.database.query(
+        `SELECT 1 FROM users WHERE id=$1 AND ((email=$2 AND email_verified_at IS NOT NULL) OR (phone=$2 AND phone_verified_at IS NOT NULL))`,
+        [ownerId, contact],
+      );
+      if (self.rowCount) throw new BadRequestException({ code: 'INVALID_STAFF_CONTACT' });
+    }
     const name = input.name?.trim() ?? (contact ? await this.verifiedContactName(ownerId,contact) : null);
     if (!name) throw new BadRequestException({ code:'STAFF_NAME_REQUIRED' });
     const id = await this.write(async (client) => {
@@ -133,7 +141,8 @@ export class TeamService {
       const addedServices = serviceIds.filter((id) => !member.assigned_service_ids.includes(id));
       const removedServices = member.assigned_service_ids.filter((id) => !serviceIds.includes(id));
       const performer = input.canPerformServices ?? (role !== member.role || addedServices.length > 0
-        ? role !== 'BARBER' && serviceIds.length > 0 : member.can_perform_services);
+        ? role !== 'BARBER' && serviceIds.length > 0
+        : member.can_perform_services && (role === 'BARBER' || input.serviceIds === undefined || serviceIds.length > 0));
       const inviteChanged = contact !== member.contact || (hasApp && !member.has_smartphone);
       this.checkSettings(role, commission, value, hasApp, contact, branchIds);
       await this.checkBranches(client, ownerId, branchIds);
@@ -142,11 +151,12 @@ export class TeamService {
       const previousWork = member.role === 'MANAGER'
         ? this.managerWorkBranch(member.role, oldBranches, undefined, member.working_branch_id) : oldBranches[0] ?? null;
       const nextWork = role === 'MANAGER' ? workingBranch : branchIds[0] ?? null;
-      const workChanged = previousWork !== nextWork || (role !== 'MANAGER' && membershipChanged);
       const identityChanged = Boolean(member.accepted_at && (inviteChanged || !hasApp));
+      const allowedWorkBranches = identityChanged ? null : role === 'MANAGER' ? (workingBranch ? [workingBranch] : []) : branchIds;
+      const workChanged = previousWork !== nextWork || (role !== 'MANAGER' && membershipChanged);
       if (workChanged || identityChanged) {
         await lockWorkUsers(client, [member.user_id]);
-        await requireDailyWorkBranch(client, [member.user_id], identityChanged ? null : nextWork);
+        await requireDailyWorkBranch(client, [member.user_id], allowedWorkBranches);
       }
       if (workChanged || role !== member.role || performer !== member.can_perform_services || inviteChanged ||
           hasApp !== member.has_smartphone) await this.checkNoBookings(client, member);
@@ -245,7 +255,8 @@ export class TeamService {
         return;
       }
       const branches = await this.branchIds(client, staffId);
-      const work = this.managerWorkBranch(member.role, branches, undefined, member.working_branch_id) ?? branches[0] ?? null;
+      const work = member.role === 'MANAGER'
+        ? this.managerWorkBranch(member.role, branches, undefined, member.working_branch_id) : branches;
       await lockWorkUsers(client, [userId]);
       await requireDailyWorkBranch(client, [userId], work);
       const updated = (await client.query<Member>(
@@ -267,13 +278,18 @@ export class TeamService {
       await requireDailyWorkBranch(client, [ownerId], branchId);
       if (existing) {
         const branches = await this.branchIds(client, existing.id);
-        if (branches.includes(branchId)) return existing.id;
+        if (branches.includes(branchId) && (existing.role === 'BARBER' || existing.can_perform_services)) return existing.id;
         await this.checkNoBookings(client, existing);
       }
       const member = existing ?? (await client.query<Member>(
         `INSERT INTO salon_staff (owner_id, user_id, name, contact, role, accepted_at)
          SELECT id, id, name, COALESCE(phone,email), 'BARBER', now() FROM users WHERE id = $1 RETURNING *`, [ownerId],
       )).rows[0];
+      if (member.role !== 'BARBER' && !member.can_perform_services) {
+        member.role = 'BARBER';
+        member.can_perform_services = true;
+        await client.query("UPDATE salon_staff SET role = 'BARBER', can_perform_services = true WHERE id = $1", [member.id]);
+      }
       const services = await client.query<{ id: string }>('SELECT COALESCE(template_id,id) AS id FROM services WHERE branch_id = $1 AND is_active', [branchId]);
       member.assigned_service_ids = services.rows.map((row) => row.id);
       await client.query('UPDATE salon_staff SET assigned_service_ids = $2 WHERE id = $1', [member.id, member.assigned_service_ids]);
@@ -354,7 +370,7 @@ export class TeamService {
   private async checkBranches(client: PoolClient, ownerId: string, branchIds: string[]) {
     const result = await client.query(
       `SELECT br.id FROM branches br JOIN businesses b ON b.id = br.business_id WHERE b.owner_id = $1
-       AND br.id = ANY($2::uuid[]) AND br.archived_at IS NULL ORDER BY br.id FOR UPDATE OF br`, [ownerId, branchIds],
+       AND b.status <> 'REJECTED' AND br.id = ANY($2::uuid[]) AND br.archived_at IS NULL ORDER BY br.id FOR UPDATE OF br`, [ownerId, branchIds],
     );
     if (result.rowCount !== branchIds.length) throw new BadRequestException({ code: 'INVALID_STAFF_BRANCH' });
   }
@@ -403,6 +419,9 @@ export class TeamService {
 
   private async removeRoles(client: PoolClient, member: Member) {
     const values = [member.user_id, member.owner_id];
+    await client.query(`UPDATE salon_shifts sh SET status = 'ENDED', ended_at = now()
+      FROM branches br JOIN businesses b ON b.id = br.business_id
+      WHERE sh.branch_id = br.id AND sh.barber_id = $1 AND b.owner_id = $2 AND sh.status IN ('ACTIVE','PAUSED')`, values);
     await client.query(`DELETE FROM role_assignments r USING businesses b WHERE r.business_id = b.id
       AND r.user_id = $1 AND b.owner_id = $2 AND r.role IN ('BARBER','RECEPTIONIST','MANAGER')`, values);
     await client.query(`UPDATE barber_booking_settings s SET accepts_appointments = false FROM branches br JOIN businesses b ON b.id = br.business_id

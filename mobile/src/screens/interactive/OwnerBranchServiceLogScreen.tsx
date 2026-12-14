@@ -66,7 +66,7 @@ export function OwnerBranchServiceLogScreen({ route, navigation }: NativeStackSc
             </View>
           </View>
         )}
-        ListEmptyComponent={<Card><AppText variant="caption">{t(report.isError ? 'ui.expenses.saveUnavailable' : report.isLoading ? 'app.loading' : 'ui.owner.noWorkHistory')}</AppText></Card>}
+        ListEmptyComponent={<Card><AppText variant="caption">{t(report.isError ? 'common.error.generic' : report.isLoading ? 'app.loading' : 'ui.owner.noWorkHistory')}</AppText></Card>}
         ItemSeparatorComponent={() => <View style={[styles.divider, { backgroundColor: colors.divider }]} />}
         renderItem={({ item: { booking, date, time } }) => (
           <View style={[styles.row, { backgroundColor: colors.surface }]}>

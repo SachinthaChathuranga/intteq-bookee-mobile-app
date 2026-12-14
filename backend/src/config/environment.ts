@@ -48,6 +48,14 @@ function audiences(value: string | undefined) {
   return [...new Set((value ?? '').split(',').map((item) => item.trim()).filter(Boolean))];
 }
 
+function poolSize(name: string, value: string) {
+  const parsed = Number(value);
+  if (!/^\d+$/.test(value) || !Number.isInteger(parsed) || parsed < 2 || parsed > 100) {
+    throw new Error(`${name} must be an integer between 2 and 100`);
+  }
+  return parsed;
+}
+
 export function readEnvironment(env: NodeJS.ProcessEnv = process.env) {
   const nodeEnv = choice<NodeEnvironment>('NODE_ENV', env.NODE_ENV ?? 'development', ['development', 'test', 'production']);
   const databaseUrl = required(env, 'DATABASE_URL');
@@ -70,6 +78,7 @@ export function readEnvironment(env: NodeJS.ProcessEnv = process.env) {
     port: port('PORT', env.PORT ?? '3000'),
     appName: required(env, 'APP_NAME').trim(),
     databaseUrl,
+    databasePoolMax: poolSize('DATABASE_POOL_MAX', env.DATABASE_POOL_MAX ?? '20'),
     auth: {
       issuer: issuer.href,
       tokenSecret,

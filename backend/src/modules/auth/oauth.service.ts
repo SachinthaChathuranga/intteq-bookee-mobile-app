@@ -135,7 +135,7 @@ export class OAuthService {
     const email = normalizeContact('email', claims.email);
     if (!email) return null;
     // Google is authoritative for Gmail and verified Workspace domains. Other mailboxes require their own OTP.
-    if (provider === 'google' && !email.endsWith('@gmail.com') && !claims.hd) return null;
+    if (provider === 'google' && !email.endsWith('@gmail.com') && !email.endsWith('@googlemail.com') && !claims.hd) return null;
     return email;
   }
 

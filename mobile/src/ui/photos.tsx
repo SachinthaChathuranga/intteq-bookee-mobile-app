@@ -1,5 +1,5 @@
 import { Image, type ImageContentFit, type ImageSource } from 'expo-image';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { StyleSheet, View, type ImageRequireSource, type StyleProp, type ViewStyle } from 'react-native';
 import { useTheme } from '../theme/ThemeProvider';
 
@@ -90,6 +90,10 @@ export function AppImage({
 }: AppImageProps) {
   const { colors, gradients } = useTheme();
   const [failed, setFailed] = useState(false);
+  const sourceKey = typeof source === 'string' ? source : typeof source === 'number' ? source : source?.uri;
+  useEffect(() => {
+    setFailed(false);
+  }, [sourceKey]);
 
   const fallback = fallbackSource ?? getFallbackSalonCover(fallbackSeed);
   let resolvedSource: ImageSource | ImageRequireSource = fallback;

@@ -66,6 +66,7 @@ interface AdminSalon {
   id: string;
   name: string;
   status: BusinessStatus;
+  heldFromStatus?: BusinessStatus | null;
   owner: { id: string; name: string; phone: string | null };
   branches: { id: string; name: string; address: string; latitude: number; longitude: number }[];
 }
@@ -236,24 +237,29 @@ async function listAppointments() {
   return appointments;
 }
 
-export async function loadCustomerBookings() {
+export async function loadCustomerBookings(fullHistory = true) {
   const revision = useBookeeSession.getState().revision;
   const request = ++customerLoad;
   const customerId = liveState().currentUser.id;
   const today = getLocalTodayIso();
   const [appointments, queue, history] = await Promise.all([
-    listAppointments(), bookee<BookingRecord[]>('/customer/queue'),
-    bookee<BookingRecord[]>(`/customer/queue/history?from=${shiftIsoDate(today, -365)}&to=${today}`),
+    fullHistory ? listAppointments() : bookee<BookingRecord[]>('/appointments/mine'),
+    bookee<BookingRecord[]>('/customer/queue'),
+    fullHistory
+      ? bookee<BookingRecord[]>(`/customer/queue/history?from=${shiftIsoDate(today, -365)}&to=${today}`)
+      : Promise.resolve([] as BookingRecord[]),
   ]);
   if (useBookeeSession.getState().revision !== revision || request < appliedCustomerLoad) return;
   appliedCustomerLoad = request;
   const catalog = useCustomerData.getState().branches;
-  const bookings = mergeById(mergeById(history, queue).filter((row) => !row.appointmentId), appointments).map((row) => {
+  const mapRow = (row: BookingRecord) => {
     const detail = catalog[row.branchId];
     // Both endpoints are scoped to the signed-in customer. Older API builds omit customerId on appointments.
     return bookingModel({ ...row, customerId: row.customerId ?? customerId }, detail?.barbers ?? [],
       detail?.branch ?? liveState().branches.find((item) => item.id === row.branchId));
-  });
+  };
+  const fresh = mergeById(mergeById(history, queue).filter((row) => !row.appointmentId), appointments).map(mapRow);
+  const bookings = fullHistory ? fresh : mergeById(useCustomerData.getState().bookings, fresh);
   useCustomerData.setState({ bookings });
   publishBookings();
 }
@@ -265,9 +271,10 @@ export async function refreshWorkspace(enter = false) {
   const owner = profile.roles.includes('OWNER');
   const admin = profile.roles.includes('SUPER_ADMIN');
   const [publicBranches, favourites, memberships, invitations, owned, team, templates, salons, bonusTiers] = await Promise.all([
-    bookee<BranchRecord[]>('/customer/salons'),
-    bookee<CustomerFavourites>('/customer/favourites'),
-    bookee<StaffRecord[]>('/salon/staff/me'), bookee<Invitation[]>('/staff-invitations'),
+    bookee<BranchRecord[]>('/customer/salons').catch(() => [] as BranchRecord[]),
+    bookee<CustomerFavourites>('/customer/favourites').catch(() => ({ branches: [], barbers: [] } as CustomerFavourites)),
+    bookee<StaffRecord[]>('/salon/staff/me').catch(() => [] as StaffRecord[]),
+    bookee<Invitation[]>('/staff-invitations').catch(() => [] as Invitation[]),
     owner ? bookee<BranchRecord[]>('/owner/branches') : [],
     owner ? bookee<StaffRecord[]>('/owner/team') : [],
     owner ? bookee<ServiceRecord[]>('/owner/service-templates') : [],
@@ -284,7 +291,7 @@ export async function refreshWorkspace(enter = false) {
   const currentUser = { ...fromProfile(profile), favoriteBranchIds: favourites.branches.map(({ id }) => id),
     favoriteStaffIds: favouriteBarbers.map(({ id }) => id) };
   const companies = salons.flatMap((salon) => salon.branches.map((branch) => branchModel({
-    ...branch, businessId: salon.id, businessName: salon.name, businessStatus: salon.status,
+    ...branch, businessId: salon.id, businessName: salon.name, businessStatus: salon.status, heldFromStatus: salon.heldFromStatus,
   }, salon.owner.id)));
   const branchIds = new Set(publicBranches.map(({ id }) => id));
   const assignments = profile.workspaces.flatMap((item) => item.branchId && item.businessId && !branchIds.has(item.branchId) ?
@@ -327,7 +334,7 @@ export async function refreshWorkspace(enter = false) {
     useSettingsStore.getState().setLanguage(profile.language);
     useSettingsStore.getState().setTheme(profile.theme);
   }
-  await loadCustomerBookings();
+  await loadCustomerBookings().catch(() => {});
 }
 
 export function openLiveBooking(branchId: string, barberId?: string) {

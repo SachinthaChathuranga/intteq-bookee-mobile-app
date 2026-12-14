@@ -72,6 +72,7 @@ export class SessionService {
 
   async logout(user: SignedInUser) {
     await this.database.query('UPDATE auth_sessions SET revoked_at = now() WHERE user_id = $1 AND id = $2', [user.userId, user.sessionId]);
+    this.accountEvents.emit('session-revoked', user.sessionId);
   }
 
   async issueWeb(client: PoolClient, userId: string, rememberMe: boolean) {
@@ -105,6 +106,11 @@ export class SessionService {
   onAccountSuspended(callback: (userId: string) => void) {
     this.accountEvents.on('suspended', callback);
     return () => this.accountEvents.off('suspended', callback);
+  }
+
+  onSessionRevoked(callback: (sessionId: string) => void) {
+    this.accountEvents.on('session-revoked', callback);
+    return () => this.accountEvents.off('session-revoked', callback);
   }
 
   notifyAccountSuspended(userId: string) {

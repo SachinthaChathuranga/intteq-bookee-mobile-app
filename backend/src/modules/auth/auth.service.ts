@@ -119,6 +119,8 @@ export class AuthService {
 
       const existing = phone ? await client.query<{ id: string; registered_at: Date | null }>(
         'SELECT id, registered_at FROM users WHERE phone = $1 FOR UPDATE', [phone],
+      ) : email ? await client.query<{ id: string; registered_at: Date | null }>(
+        'SELECT id, registered_at FROM users WHERE email = $1 FOR UPDATE', [email],
       ) : null;
       const walkIn = existing?.rows[0];
       if (walkIn?.registered_at) throw new ConflictException('Sign in to your existing account');
@@ -135,10 +137,12 @@ export class AuthService {
       const location = input.role === 'OWNER' ? input.business?.branches[0] ?? existingLocation : input.location;
       if (!location) throw new BadRequestException('A location or a provisioned business is required');
       const result = await (walkIn ? client.query<{ id: string }>(
-        `UPDATE users SET name = $1, email = $3, password_hash = $4, location_label = $5, latitude = $6, longitude = $7,
-           phone_verified_at = now(), email_verified_at = CASE WHEN $3::text IS NOT NULL THEN now() ELSE NULL END, registered_at = now()
-         WHERE phone = $2 AND registered_at IS NULL RETURNING id`,
-        [input.name.trim(), phone, email, password, location.label.trim(), location.latitude, location.longitude],
+        `UPDATE users SET name = $1, phone = COALESCE($2, phone), email = COALESCE($3, email), password_hash = $4,
+           location_label = $5, latitude = $6, longitude = $7,
+           phone_verified_at = CASE WHEN $2::text IS NOT NULL THEN now() ELSE phone_verified_at END,
+           email_verified_at = CASE WHEN $3::text IS NOT NULL THEN now() ELSE email_verified_at END, registered_at = now()
+         WHERE id = $8 AND registered_at IS NULL RETURNING id`,
+        [input.name.trim(), phone, email, password, location.label.trim(), location.latitude, location.longitude, walkIn.id],
       ) : client.query<{ id: string }>(
         `INSERT INTO users (name, phone, email, password_hash, location_label, latitude, longitude,
            phone_verified_at, email_verified_at, registered_at)
@@ -172,17 +176,19 @@ export class AuthService {
     if (!isValidPassword(input.password)) throw new BadRequestException('Enter a valid password');
     await this.rateLimit.hit(`password:reset:${clientIp}`, 10, 600);
     const password = await hashPassword(input.password);
-    await this.database.transaction(async (client) => {
+    const resetUserId = await this.database.transaction(async (client) => {
       const proof = await this.otp.consume(client, input.proof, 'reset');
       const column = proof.channel === 'phone' ? 'phone' : 'email';
       const result = await client.query<{ id: string }>(
         `UPDATE users SET password_hash = $2 WHERE ${column} = $1 AND ${column}_verified_at IS NOT NULL
-          AND registered_at IS NOT NULL RETURNING id`, [proof.destination, password],
+          AND registered_at IS NOT NULL AND suspended_at IS NULL RETURNING id`, [proof.destination, password],
       );
       if (result.rows[0]) {
         await client.query('UPDATE auth_sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL', [result.rows[0].id]);
       }
+      return result.rows[0]?.id;
     });
+    if (resetUserId) this.sessions.notifyAccountSuspended(resetUserId);
   }
 
   async profile(userId: string) {
@@ -233,7 +239,7 @@ export class AuthService {
     await client.query("INSERT INTO role_assignments (user_id, role, business_id) VALUES ($1, 'OWNER', $2)", [userId, id]);
     for (const branch of business.branches) {
       await client.query(
-        'INSERT INTO branches (business_id, name, address, latitude, longitude) VALUES ($1, $2, $3, $4, $5)',
+        'INSERT INTO branches (business_id, name, address, public_area, latitude, longitude) VALUES ($1, $2, $3, $3, $4, $5)',
         [id, branch.name.trim(), branch.label.trim(), branch.latitude, branch.longitude],
       );
     }

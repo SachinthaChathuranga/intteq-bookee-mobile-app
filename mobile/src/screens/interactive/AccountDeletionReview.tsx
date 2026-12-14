@@ -10,6 +10,8 @@ import { AppText } from '../../components/AppText';
 import { useT } from '../../i18n';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button, Card, ConfirmationDialog, Input, SegmentedControl, spacing, useToast } from '../../ui';
+import { normalizeSlMobile } from '../../utils/phone';
+import { normalizeProfileContact } from '../../utils/profileContact';
 
 const statusLabels = {
   PENDING: 'ui.deletion.pending', IN_REVIEW: 'ui.deletion.inReview',
@@ -32,7 +34,8 @@ export function AccountDeletionReview({ onClose }: { onClose: () => void }) {
   const userId = useInteractiveStore((state) => state.currentUser.id);
   const admin = useInteractiveStore((state) => state.authStage === 'signedIn' && state.currentUser.isSuperAdmin);
   const demo = useInteractiveMode((state) => state.demo);
-  const live = useBookeeSession((state) => Boolean(state.tokens)) && !demo && admin;
+  const [standaloneFallback, setStandaloneFallback] = useState(false);
+  const live = useBookeeSession((state) => Boolean(state.tokens)) && !demo && admin && !standaloneFallback;
   const bearer = token || null;
   const [scope, setScope] = useState<'open' | 'closed'>('open');
   const [decision, setDecision] = useState<{ id: string; action: 'reject' | 'complete' }>();
@@ -40,7 +43,10 @@ export function AccountDeletionReview({ onClose }: { onClose: () => void }) {
     if (token) return () => { void closeDeletionReview(token).catch(() => undefined); };
   }, [token]);
   const signIn = useMutation({
-    mutationFn: () => openDeletionReview(identifier.trim(), password),
+    mutationFn: () => {
+      const contact = normalizeSlMobile(identifier) || normalizeProfileContact('email', identifier) || identifier.trim();
+      return openDeletionReview(contact, password);
+    },
     onSuccess: (session) => { setToken(session.accessToken); setPassword(''); },
   });
   const queue = useInfiniteQuery({
@@ -55,6 +61,7 @@ export function AccountDeletionReview({ onClose }: { onClose: () => void }) {
   });
   const sessionExpired = queue.error instanceof ApiError && [401, 403].includes(queue.error.status);
   function leaveReview() {
+    if (live && sessionExpired) setStandaloneFallback(true);
     setToken('');
     setDecision(undefined);
     client.removeQueries({ queryKey: queueKey });

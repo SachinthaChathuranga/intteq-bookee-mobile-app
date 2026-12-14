@@ -38,6 +38,7 @@ export function SuperAdminWorkspace() {
   const [editing, setEditing] = useState<SalonBranch>();
   const [draftName, setDraftName] = useState('');
   const [rejecting, setRejecting] = useState<SalonBranch>();
+  const [busy, setBusy] = useState(false);
   const salons = new Map<string, SalonBranch[]>();
   for (const branch of branches) {
     if (branch.archived) continue;
@@ -54,8 +55,17 @@ export function SuperAdminWorkspace() {
   });
 
   const applyReview = async (branch: SalonBranch, action: 'accept' | 'hold' | 'resume' | 'reject') => {
-    if (!(await review(branch.id, action))) return;
-    showToast({ title: t(action === 'accept' ? 'ui.salon.published' : 'ui.salon.statusUpdated'), tone: 'success' });
+    if (busy) return;
+    setBusy(true);
+    try {
+      if (!(await review(branch.id, action))) {
+        showToast({ title: t('ui.action.saveFailed'), tone: 'warning' });
+        return;
+      }
+      showToast({ title: t(action === 'accept' ? 'ui.salon.published' : 'ui.salon.statusUpdated'), tone: 'success' });
+    } finally {
+      setBusy(false);
+    }
   };
   if (creating) return <CreateSalonForm onClose={() => setCreating(false)} onCreated={() => setView('published')} />;
 
@@ -100,14 +110,14 @@ export function SuperAdminWorkspace() {
               ))}
               <View style={styles.actions}>
                 {canDecide && <Button label={t('ui.salon.approveAndPublish')} leftIcon="checkmark-outline"
-                  size="sm" fullWidth={false} onPress={() => applyReview(salon, 'accept')} />}
+                  size="sm" fullWidth={false} disabled={busy} onPress={() => applyReview(salon, 'accept')} />}
                 {status !== 'REJECTED' && <Button label={t(salon.onHold ? 'ui.salon.resume' : 'ui.salon.hold')}
                   leftIcon={salon.onHold ? 'play-outline' : 'pause-outline'} variant="secondary" size="sm" fullWidth={false}
-                  onPress={() => applyReview(salon, salon.onHold ? 'resume' : 'hold')} />}
+                  disabled={busy} onPress={() => applyReview(salon, salon.onHold ? 'resume' : 'hold')} />}
                 <Button label={t('ui.salon.rename')} leftIcon="pencil-outline" variant="secondary" size="sm" fullWidth={false}
-                  onPress={() => { setDraftName(salon.groupName); setEditing(salon); }} />
+                  disabled={busy} onPress={() => { setDraftName(salon.groupName); setEditing(salon); }} />
                 {canDecide && <Button label={t('ui.salon.reject')} leftIcon="close-outline" variant="danger" size="sm" fullWidth={false}
-                  onPress={() => setRejecting(salon)} />}
+                  disabled={busy} onPress={() => setRejecting(salon)} />}
               </View>
             </Card>
           );
@@ -119,12 +129,20 @@ export function SuperAdminWorkspace() {
           <Button label={t('profile.signOut')} variant="ghost" onPress={signOut} />
         </View>
       </ScrollView>
-      <BottomSheet visible={!!editing} title={t('ui.salon.rename')} onClose={() => setEditing(undefined)}
-        footer={<Button label={t('common.save')} disabled={!draftName.trim() || draftName.trim() === editing?.groupName}
+      <BottomSheet visible={!!editing} title={t('ui.salon.rename')} onClose={() => { if (!busy) setEditing(undefined); }}
+        footer={<Button label={t('common.save')} loading={busy} disabled={busy || !draftName.trim() || draftName.trim() === editing?.groupName}
           onPress={async () => {
-            if (editing && (await rename(editing.id, draftName))) {
-              setEditing(undefined);
-              showToast({ title: t('ui.salon.nameUpdated'), tone: 'success' });
+            if (!editing || busy) return;
+            setBusy(true);
+            try {
+              if (await rename(editing.id, draftName)) {
+                setEditing(undefined);
+                showToast({ title: t('ui.salon.nameUpdated'), tone: 'success' });
+              } else {
+                showToast({ title: t('ui.action.saveFailed'), tone: 'warning' });
+              }
+            } finally {
+              setBusy(false);
             }
           }} />}>
         <Input label={t('ui.auth.salonNameLabel')} value={draftName} onChangeText={setDraftName} />
@@ -198,19 +216,28 @@ function CreateSalonForm({ onClose, onCreated }: { onClose: () => void; onCreate
   const [name, setName] = useState('');
   const [ownerName, setOwnerName] = useState('');
   const [phone, setPhone] = useState('');
+  const [saving, setSaving] = useState(false);
   const salon = useSalonLocations();
 
   const submit = async () => {
+    if (saving) return;
     if (!name.trim() || !ownerName.trim() || !isValidSlMobile(phone)) {
       showToast({ title: t('ui.salon.ownerDetailsRequired'), tone: 'warning' });
     } else if (!validateSalonLocations(name, salon.locations)) {
       showToast({ title: t('ui.salon.completeLocations'), tone: 'warning' });
-    } else if ((await create({ name, ownerName, phone, locations: salon.locations }))) {
-      onClose();
-      onCreated();
-      showToast({ title: t('ui.salon.published'), tone: 'success' });
     } else {
-      showToast({ title: t('ui.salon.createFailed'), tone: 'warning' });
+      setSaving(true);
+      try {
+        if (await create({ name, ownerName, phone, locations: salon.locations })) {
+          onClose();
+          onCreated();
+          showToast({ title: t('ui.salon.published'), tone: 'success' });
+        } else {
+          showToast({ title: t('ui.salon.createFailed'), tone: 'warning' });
+        }
+      } finally {
+        setSaving(false);
+      }
     }
   };
 
@@ -221,8 +248,8 @@ function CreateSalonForm({ onClose, onCreated }: { onClose: () => void; onCreate
       <Input label={t('ui.salon.ownerName')} value={ownerName} onChangeText={setOwnerName} />
       <Input label={t('ui.salon.ownerPhone')} value={phone} onChangeText={setPhone} keyboardType="phone-pad" />
       <SalonLocationFields model={salon} />
-      <Button label={t('ui.salon.createAndPublish')} leftIcon="checkmark-outline" onPress={submit} />
-      <Button label={t('common.cancel')} variant="ghost" onPress={onClose} />
+      <Button label={t('ui.salon.createAndPublish')} leftIcon="checkmark-outline" loading={saving} disabled={saving} onPress={submit} />
+      <Button label={t('common.cancel')} variant="ghost" disabled={saving} onPress={onClose} />
     </ScrollView>
   );
 }

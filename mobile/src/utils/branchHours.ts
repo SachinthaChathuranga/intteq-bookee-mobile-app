@@ -56,7 +56,7 @@ export function isValidBranchHours(schedule: BranchHoursDay[]) {
       Number.isInteger(dayOfWeek) && dayOfWeek >= 0 && dayOfWeek < 7 &&
       typeof isClosed === 'boolean' &&
       [openMinute, closeMinute].every((time) => Number.isInteger(time) && time >= 0 && time < dayMinutes) &&
-      (isClosed || openMinute !== closeMinute));
+      (isClosed || closeMinute > openMinute));
 }
 
 function dayWindows(schedule: BranchHoursDay[], dayOfWeek: number): BranchHoursWindow[] {

@@ -100,6 +100,16 @@ async function rotateRefresh(tokens: BookeeTokens, revision: number) {
   return refreshInFlight;
 }
 
+export async function refreshBookeeAccessToken() {
+  const { tokens, revision } = useBookeeSession.getState();
+  if (!tokens?.refreshToken) return null;
+  try {
+    return (await rotateRefresh(tokens, revision)).accessToken;
+  } catch {
+    return null;
+  }
+}
+
 export async function bookee<T = void>(path: string, method: Method = 'GET', body?: unknown): Promise<T> {
   const { tokens, revision } = useBookeeSession.getState();
   if (!tokens) throw new ApiError(401, 'SESSION_EXPIRED');

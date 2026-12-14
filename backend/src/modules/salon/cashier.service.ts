@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import type { PoolClient, QueryResult, QueryResultRow } from 'pg';
 import { Database } from '../../database/database.js';
+import { AutomaticShifts } from './automatic-shifts.service.js';
 import { requireBranch } from './branch-access.js';
 import type { BranchAccess, BranchRole } from './branch-access.js';
 import { requireOpenDrawer } from './cash-access.js';
@@ -39,7 +40,11 @@ export function validateRange(range: RangeInput) {
 
 @Injectable()
 export class CashierService {
-  constructor(private readonly database: Database, private readonly realtime: SalonRealtime) {}
+  constructor(
+    private readonly database: Database,
+    private readonly realtime: SalonRealtime,
+    private readonly automaticShifts: AutomaticShifts,
+  ) {}
 
   async summary(actorId: string, branchId: string, date: string) {
     const branch = await requireBranch(this.database, actorId, branchId, financeRoles);
@@ -162,7 +167,8 @@ export class CashierService {
 
   async close(actorId: string, branchId: string, input: CashCloseInput) {
     if (input.carryLkr > input.countedLkr) throw new BadRequestException({ code:'CARRY_EXCEEDS_CASH' });
-    return this.change(actorId, branchId, financeRoles, async (client, branch, actor) => {
+    let shiftsChanged = false;
+    const result = await this.change(actorId, branchId, financeRoles, async (client, branch, actor) => {
       this.checkDate(actor, branch, input.date, true);
       await requireOpenDrawer(client, branchId, input.date);
       if (await this.hasPendingVisits(client,branch,input.date)) throw new ConflictException({ code:'CASHIER_PENDING_BOOKINGS' });
@@ -173,13 +179,17 @@ export class CashierService {
         SELECT $1,$2,$3,$4 WHERE NOT EXISTS (
           SELECT 1 FROM salon_cash_closes WHERE branch_id=$1 AND service_date=$2 AND reopened_at IS NULL
         ) ON CONFLICT (branch_id,service_date) DO UPDATE SET opening_lkr=EXCLUDED.opening_lkr,generated_from=EXCLUDED.generated_from
-        WHERE salon_cash_days.opening_lkr IS NULL`, [branchId,shiftDate(input.date,1),input.carryLkr,input.date]);
+        WHERE salon_cash_days.opening_lkr IS NULL OR salon_cash_days.generated_from=$4`, [branchId,shiftDate(input.date,1),input.carryLkr,input.date]);
+      shiftsChanged = await this.automaticShifts.synchronizeLocked(client, branchId);
       return this.cash(client,branchId,input.date);
     });
+    if (shiftsChanged) this.realtime.publish({ type:'shift.changed', branchId });
+    return result;
   }
 
   async reopen(actorId: string, branchId: string, date: string) {
-    return this.change(actorId, branchId, ['OWNER'], async (client) => {
+    let shiftsChanged = false;
+    const result = await this.change(actorId, branchId, ['OWNER'], async (client) => {
       const result = await client.query(`UPDATE salon_cash_closes SET reopened_at=now(),reopened_by=$3
         WHERE branch_id=$1 AND service_date=$2 AND reopened_at IS NULL`, [branchId,date,actorId]);
       if (!result.rowCount) throw new ConflictException({ code:'CASHIER_NOT_CLOSED' });
@@ -190,12 +200,15 @@ export class CashierService {
           AND NOT EXISTS (SELECT 1 FROM salon_expenses WHERE branch_id=$1 AND service_date=$2 AND voided_at IS NULL)
           AND NOT EXISTS (SELECT 1 FROM salon_payouts WHERE branch_id=$1 AND paid_on=$2 AND voided_at IS NULL)`,
       [branchId,shiftDate(date,1),date]);
+      shiftsChanged = await this.automaticShifts.synchronizeLocked(client, branchId);
       return this.cash(client,branchId,date);
     });
+    if (shiftsChanged) this.realtime.publish({ type:'shift.changed', branchId });
+    return result;
   }
 
   async clearExpired(actorId: string, branchId: string, date: string) {
-    return this.change(actorId, branchId, ['OWNER'], async (client, branch) => {
+    const result = await this.change(actorId, branchId, ['OWNER'], async (client, branch) => {
       if (date >= branch.today) throw new BadRequestException({ code:'INVALID_CASHIER_DATE' });
       await requireOpenDrawer(client, branchId,date);
       const expired = await client.query(`UPDATE appointments SET status='CANCELLED',no_show_flagged=false,updated_at=now()
@@ -205,6 +218,9 @@ export class CashierService {
         WHERE branch_id=$1 AND service_date=$2 AND status IN ('WAITING','CALLED','IN_SERVICE')`, [branchId,date]);
       return { cancelledAppointments:expired.rowCount, closedQueueEntries:queue.rowCount };
     });
+    if (result.cancelledAppointments) this.realtime.publish({ type:'appointments.changed', branchId });
+    if (result.closedQueueEntries) this.realtime.publish({ type:'queue.changed', branchId });
+    return result;
   }
 
   async reports(actorId: string, range: RangeInput, branchId?: string) {
@@ -244,7 +260,7 @@ export class CashierService {
         FROM salon_visit_payments p JOIN users u ON u.id=p.barber_id JOIN branches br ON br.id=p.branch_id
         JOIN businesses b ON b.id=br.business_id LEFT JOIN salon_staff s ON s.id=p.staff_id
         WHERE ${reportScope} AND p.service_date BETWEEN $2 AND $3 GROUP BY s.id,u.id,p.barber_id ORDER BY income DESC,name`,values),
-      this.database.query(`SELECT item.name,count(*)::int AS bookings,sum(item.price)::float AS menuRevenue
+      this.database.query(`SELECT item.name,count(*)::int AS bookings,sum(item.price)::float AS "menuRevenue"
         FROM salon_visit_payments p JOIN branches br ON br.id=p.branch_id JOIN businesses b ON b.id=br.business_id
         JOIN LATERAL (
           SELECT name,price_lkr AS price FROM salon_queue_services WHERE entry_id=p.queue_entry_id

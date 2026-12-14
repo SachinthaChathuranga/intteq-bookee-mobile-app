@@ -59,6 +59,7 @@ export function OwnerBranchSummaryScreen({ route, navigation }: NativeStackScree
   const data = summary.data;
   const demoVerification = useInteractiveStore((state) => state.cashierVerifications[`${branchId}:${endIso}`]);
   const [cashEdit, setCashEdit] = useState<CashEdit | null>(null);
+  const [savingCash, setSavingCash] = useState(false);
   const [confirmReopen, setConfirmReopen] = useState(false);
   const [confirmExpired, setConfirmExpired] = useState(false);
 
@@ -79,8 +80,10 @@ export function OwnerBranchSummaryScreen({ route, navigation }: NativeStackScree
   const title = t(manager ? 'ui.manager.cashier' : 'ui.owner.branchSummary');
   const managerDateAllowed = startIso === endIso && (endIso === today || endIso === yesterday);
   if (!branch || !report || (manager && !managerDateAllowed)) return <WorkspacePage title={title} onBack={navigation.goBack}>
-    {summary.isError ? <Button label={t('ui.expenses.saveUnavailable')} onPress={() => { void summary.refetch(); }} />
-      : summary.isLoading ? <AppText>{t('app.loading')}</AppText> : null}
+    {summary.isError ? <View style={styles.content}>
+      <AppText variant="caption">{t('common.error.generic')}</AppText>
+      <Button variant="secondary" label={t('common.retry')} onPress={() => { void summary.refetch(); }} />
+    </View> : summary.isLoading ? <AppText style={styles.content}>{t('app.loading')}</AppText> : null}
   </WorkspacePage>;
 
   const startLabel = formatIsoDateReadable(startIso);
@@ -114,14 +117,20 @@ export function OwnerBranchSummaryScreen({ route, navigation }: NativeStackScree
   const carryTooHigh = countedCash !== null && carry !== null && carry > countedCash;
   const opening = cashEdit?.kind === 'opening' ? readNonNegativeCash(cashEdit.amount) : null;
   const saveCash = async () => {
-    const saved = cashEdit?.kind === 'opening'
-      ? opening !== null && (await updatePettyCash(branchId, startIso, { opening }))
-      : countedCash !== null && carry !== null && !carryTooHigh && (await verifyCashier(branchId, endIso, { countedCash, nextDayCash: carry }));
-    if (saved) {
-      setCashEdit(null);
-      haptics.success();
-    } else {
-      showToast({ title: t('ui.expenses.saveUnavailable'), tone: 'warning' });
+    if (savingCash) return;
+    setSavingCash(true);
+    try {
+      const saved = cashEdit?.kind === 'opening'
+        ? opening !== null && (await updatePettyCash(branchId, startIso, { opening }))
+        : countedCash !== null && carry !== null && !carryTooHigh && (await verifyCashier(branchId, endIso, { countedCash, nextDayCash: carry }));
+      if (saved) {
+        setCashEdit(null);
+        haptics.success();
+      } else {
+        showToast({ title: t('ui.action.saveFailed'), tone: 'warning' });
+      }
+    } finally {
+      setSavingCash(false);
     }
   };
 
@@ -220,11 +229,12 @@ export function OwnerBranchSummaryScreen({ route, navigation }: NativeStackScree
       </ScrollView>
       <BottomSheet
         visible={isFocused && cashEdit !== null && canVerify}
-        onClose={() => setCashEdit(null)}
+        onClose={() => { if (!savingCash) setCashEdit(null); }}
         title={t(cashEdit?.kind === 'opening' ? 'ui.expenses.opening' : 'ui.expenses.verifyAndClose')}
         subtitle={cashEdit?.kind === 'opening' ? startLabel : endLabel}
         footer={<Button label={t(cashEdit?.kind === 'opening' ? 'common.save' : 'ui.expenses.confirmCash')}
-          disabled={cashEdit?.kind === 'opening' ? opening === null : activeBookings || countedCash === null || carry === null || carryTooHigh}
+          loading={savingCash}
+          disabled={savingCash || (cashEdit?.kind === 'opening' ? opening === null : activeBookings || countedCash === null || carry === null || carryTooHigh)}
           onPress={saveCash} />}
       >
         {cashEdit?.kind === 'opening' && <Input

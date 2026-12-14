@@ -129,7 +129,7 @@ export class PayrollController {
 }
 
 function spreadsheetCell(value: unknown) {
-  const raw = value === null || value === undefined ? '' : String(value);
+  const raw = value === null || value === undefined ? '' : value instanceof Date ? value.toISOString() : String(value);
   const text = typeof value === 'string' && /^[=+\-@\t\r]/.test(raw.trimStart()) ? "'" + raw : raw;
   return '"' + text.replaceAll('"','""') + '"';
 }

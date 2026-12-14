@@ -9,19 +9,25 @@ const publicKeys = [
 const secretKeys = ['DATABASE_URL', 'AUTH_TOKEN_SECRET', 'AUTH_CODE_SECRET', 'SMTP_PASSWORD', 'NOTIFY_LK_API_KEY', 'EXPO_PUSH_ACCESS_TOKEN'];
 const requiredKeys = ['APP_NAME', 'AUTH_ISSUER', 'DATABASE_URL', 'AUTH_TOKEN_SECRET', 'AUTH_CODE_SECRET'];
 
+const unavailable = () => new Response(JSON.stringify({ code: 'SERVICE_UNAVAILABLE', message: 'API unavailable' }), {
+  status: 503,
+  headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+});
+
 export class BookeeContainer extends DurableObject {
   starting;
   ready = false;
 
   async fetch(request) {
     const container = this.ctx.container;
-    if (!container) return new Response('API unavailable', { status: 503 });
+    if (!container) return unavailable();
     if (!this.ready || !container.running || this.starting) {
       this.starting ??= this.start(container).finally(() => { this.starting = undefined; });
       try {
         await this.starting;
-      } catch {
-        return new Response('API unavailable', { status: 503 });
+      } catch (error) {
+        console.error('Bookee container start failed:', error instanceof Error ? error.message : error);
+        return unavailable();
       }
     }
 
@@ -35,9 +41,10 @@ export class BookeeContainer extends DurableObject {
     if (ip) origin.headers.set('x-bookee-client-ip', ip);
     try {
       return await container.getTcpPort(port).fetch(origin);
-    } catch {
+    } catch (error) {
+      console.error('Bookee container proxy failed:', error instanceof Error ? error.message : error);
       this.ready = false;
-      return new Response('API unavailable', { status: 503 });
+      return unavailable();
     }
   }
 

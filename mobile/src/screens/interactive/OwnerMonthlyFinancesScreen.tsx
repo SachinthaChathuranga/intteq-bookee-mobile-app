@@ -64,7 +64,10 @@ export function OwnerMonthlyFinancesScreen({ navigation }: NativeStackScreenProp
             <IconButton icon="chevron-forward" variant="subtle" accessibilityLabel={t('ui.payroll.nextPeriod')}
               disabled={offset === 0} onPress={() => setOffset((current) => current - 1)} />
           </View>
-          {!report && <AppText>{t(query.isError ? 'ui.expenses.saveUnavailable' : 'app.loading')}</AppText>}
+          {!report && (query.isError ? <Card style={styles.stack}>
+            <AppText variant="caption">{t('common.error.generic')}</AppText>
+            <Button variant="secondary" label={t('common.retry')} onPress={() => { void query.refetch(); }} />
+          </Card> : <AppText>{t('app.loading')}</AppText>)}
           {report && <><Card padding="none">
             <AppText variant="bodyBold" style={styles.cell}>{t('ui.expenses.monthTotal')}</AppText>
             {columns.map(({ key, label: columnLabel, tone }) => <View key={key}
@@ -122,6 +125,7 @@ function getMonth(today: string, offset: number, language: string) {
 
 const styles = StyleSheet.create({
   content: { padding: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.md },
+  stack: { gap: spacing.sm },
   heading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
   month: { flex: 1, textAlign: 'center' },
   main: { flex: 1, minWidth: 0 },

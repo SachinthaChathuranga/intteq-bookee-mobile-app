@@ -1,6 +1,7 @@
 import { mediaUri, type BookeeProfile, type BookeeRole, type BusinessStatus } from '../../api/bookee';
 import type { AppRole, BookingStatus, FixedCategoryId, MasterService, RegisteredUser, SalonBooking, SalonBranch, StaffMember } from '../../store/mockAppStore';
 import { formatMinutesToTimeSlot } from '../../utils/bookingSlots';
+import { branchWeekdays } from '../../utils/branchHours';
 
 export const appRoles: Record<BookeeRole, AppRole> = {
   SUPER_ADMIN: 'superAdmin', OWNER: 'owner', MANAGER: 'manager', BARBER: 'barber', RECEPTIONIST: 'receptionist',
@@ -26,6 +27,7 @@ export interface BranchRecord {
   branchName?: string;
   businessName?: string;
   businessStatus?: BusinessStatus;
+  heldFromStatus?: BusinessStatus | null;
   address?: string;
   area?: string;
   latitude?: number;
@@ -165,12 +167,18 @@ export function branchModel(record: BranchRecord, ownerId?: string): SalonBranch
     name: record.branchName ?? record.name, area: record.address ?? record.area ?? '',
     lat: record.latitude ?? 0, lng: record.longitude ?? 0, audience: record.audience ?? 'BOTH',
     isOpenToday: record.isOpenToday ?? (record.hours?.length ?? 0) > 0,
-    publicationStatus: record.businessStatus === 'ON_HOLD' ? 'PENDING' : record.businessStatus ?? 'PUBLISHED',
+    publicationStatus: record.businessStatus === 'ON_HOLD'
+      ? (record.heldFromStatus === 'PUBLISHED' ? 'PUBLISHED' : record.heldFromStatus === 'REJECTED' ? 'REJECTED' : 'PENDING')
+      : record.businessStatus ?? 'PUBLISHED',
     onHold: record.businessStatus === 'ON_HOLD', publicPhone: record.publicPhone ?? undefined,
     manualStatusDate: record.manualStatusDate ?? undefined, manualStatus: record.manualOpen ?? undefined,
     onlineBookingsPaused: record.onlineBookingsPaused, cashierClosed: record.cashierClosed, openHours: '', timeZone: record.timeZone,
-    workingHours: record.hours?.map((day) => ({ dayOfWeek: day.day, openMinute: hoursToMinutes(day.opens),
-      closeMinute: hoursToMinutes(day.closes), isClosed: false })),
+    workingHours: record.hours ? branchWeekdays.map((dayOfWeek) => {
+      const found = record.hours!.find((day) => day.day === dayOfWeek);
+      return found
+        ? { dayOfWeek, openMinute: hoursToMinutes(found.opens), closeMinute: hoursToMinutes(found.closes), isClosed: false }
+        : { dayOfWeek, openMinute: 9 * 60, closeMinute: 20 * 60, isClosed: true };
+    }) : undefined,
     assignedServiceIds: record.services?.filter(({ active }) => active !== false).map((service) => service.templateId ?? service.id)
       ?? record.serviceIds ?? [],
     description: record.description ?? '', coverUri: mediaUri(record.coverUrl), isFavorite: false,
@@ -212,7 +220,7 @@ export function bookingModel(record: BookingRecord, staff: StaffMember[], branch
     staff.find((item) => item.userId === userId)?.id ?? userId;
   const when = record.suggestedFromStartAt && status === 'SUGGESTED' ? record.suggestedFromStartAt : record.startAt ?? record.joinedAt;
   const zone = record.timeZone ?? branch?.timeZone;
-  const date = record.date ?? branchDate(when!, zone);
+  const date = record.date ?? (when ? branchDate(when, zone) : '');
   const duration = record.services.reduce((sum, item) => sum + item.durationMinutes, 0);
   const price = record.services.reduce((sum, item) => sum + item.priceLkr, 0);
   const visit = record.completedAt ?? (status === 'COMPLETED' ? record.closedAt : null);

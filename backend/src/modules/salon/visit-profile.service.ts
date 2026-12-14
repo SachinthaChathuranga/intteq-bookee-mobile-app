@@ -39,14 +39,15 @@ export class VisitProfileService {
       before = row.time;
     }
     return (await this.database.query<QueryResultRow & { id:string }>(`SELECT p.id, p.appointment_id AS "appointmentId",p.queue_entry_id AS "queueEntryId",
-      p.branch_id AS "branchId",br.name AS "branchName",b.name AS "salonName",p.barber_id AS "barberId",u.name AS "barberName",
+      p.branch_id AS "branchId",br.name AS "branchName",b.name AS "salonName",p.barber_id AS "barberId",COALESCE(staff.name,u.name) AS "barberName",
       p.service_date::text AS date,p.amount_lkr::float AS "amountLkr",p.tip_lkr::float AS "tipLkr",p.completed_at AS "completedAt",
       review.stars,review.comment,ARRAY(
         SELECT name FROM salon_queue_services WHERE entry_id=p.queue_entry_id
-        UNION SELECT service_name FROM appointment_services WHERE appointment_id=p.appointment_id AND p.queue_entry_id IS NULL
+        UNION ALL SELECT service_name FROM appointment_services WHERE appointment_id=p.appointment_id AND p.queue_entry_id IS NULL
        ) AS services
       FROM salon_visit_payments p JOIN branches br ON br.id=p.branch_id JOIN businesses b ON b.id=br.business_id
-      JOIN users u ON u.id=p.barber_id LEFT JOIN salon_reviews review ON review.payment_id=p.id
+      JOIN users u ON u.id=p.barber_id LEFT JOIN salon_staff staff ON staff.id=p.staff_id
+      LEFT JOIN salon_reviews review ON review.payment_id=p.id
       WHERE p.customer_id=$1 AND ($3::timestamptz IS NULL OR p.completed_at<$3 OR (p.completed_at=$3 AND p.id>$4::uuid))
       ORDER BY p.completed_at DESC,p.id LIMIT $2`, [userId,limit,before,cursor ?? null])).rows;
   }
@@ -95,7 +96,14 @@ export class VisitProfileService {
   }
 
   private async checkVisit(barberId:string,customerId:string) {
-    const allowed = await this.database.query('SELECT 1 FROM salon_visit_payments WHERE barber_id=$1 AND customer_id=$2 LIMIT 1',[barberId,customerId]);
+    const allowed = await this.database.query(
+      `SELECT 1 FROM role_assignments r WHERE r.user_id = $1 AND r.role IN ('OWNER','MANAGER','RECEPTIONIST','BARBER')
+       AND EXISTS (
+         SELECT 1 FROM salon_visit_payments WHERE barber_id=$1 AND customer_id=$2
+         UNION ALL SELECT 1 FROM salon_queue WHERE barber_id=$1 AND customer_id=$2 AND status IN ('WAITING','CALLED','IN_SERVICE')
+         UNION ALL SELECT 1 FROM appointments WHERE barber_id=$1 AND customer_id=$2 AND status IN ('PENDING','SUGGESTED','APPROVED')
+       ) LIMIT 1`, [barberId,customerId],
+    );
     if (!allowed.rowCount) throw new ForbiddenException({ code:'CUSTOMER_NOTES_UNAVAILABLE' });
   }
 }

@@ -40,6 +40,7 @@ export function OwnerExpensesScreen({ navigation, route }: NativeStackScreenProp
   const [category, setCategory] = useState<ExpenseCategory>('TEA');
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
+  const [saving, setSaving] = useState(false);
   const [pendingVoid, setPendingVoid] = useState<string | null>(null);
   const today = getLocalTodayIso();
   const date = route.params.date ?? today;
@@ -61,24 +62,32 @@ export function OwnerExpensesScreen({ navigation, route }: NativeStackScreenProp
     : null;
 
   if (!demo && !expenseQuery.data) return <WorkspacePage title={t('ui.expenses.title')} onBack={navigation.goBack}>
-    {expenseQuery.isError ? <Button label={t('ui.expenses.saveUnavailable')} onPress={() => { void expenseQuery.refetch(); }} />
-      : <AppText>{t('app.loading')}</AppText>}
+    {expenseQuery.isError ? <View style={styles.content}>
+      <AppText variant="caption">{t('common.error.generic')}</AppText>
+      <Button variant="secondary" label={t('common.retry')} onPress={() => { void expenseQuery.refetch(); }} />
+    </View> : <AppText style={styles.entriesHeading}>{t('app.loading')}</AppText>}
   </WorkspacePage>;
 
   const saveExpense = async () => {
+    if (saving) return;
     const value = parseCashAmount(amount);
     if (value === null || value <= 0) {
       showToast({ title: t('ui.expenses.invalidAmount'), tone: 'warning' });
       return;
     }
-    if (!(await addExpense({ branchId: branch.id, date, category, amount: value, note: note.trim() }))) {
-      showToast({ title: t('ui.expenses.saveUnavailable'), tone: 'warning' });
-      return;
+    setSaving(true);
+    try {
+      if (!(await addExpense({ branchId: branch.id, date, category, amount: value, note: note.trim() }))) {
+        showToast({ title: t('ui.expenses.saveUnavailable'), tone: 'warning' });
+        return;
+      }
+      setAmount('');
+      setNote('');
+      haptics.success();
+      showToast({ title: t('ui.expenses.saved'), tone: 'success' });
+    } finally {
+      setSaving(false);
     }
-    setAmount('');
-    setNote('');
-    haptics.success();
-    showToast({ title: t('ui.expenses.saved'), tone: 'success' });
   };
 
   return (
@@ -117,7 +126,7 @@ export function OwnerExpensesScreen({ navigation, route }: NativeStackScreenProp
           </View>
           <Input label={t('ui.expenses.amount')} keyboardType="decimal-pad" value={amount} onChangeText={setAmount} />
           <Input label={t('ui.expenses.note')} value={note} onChangeText={setNote} />
-          <Button onPress={saveExpense} leftIcon="checkmark-outline" label={t('ui.expenses.save')} />
+          <Button onPress={saveExpense} loading={saving} disabled={saving} leftIcon="checkmark-outline" label={t('ui.expenses.save')} />
         </Card> : <AppText variant="caption">{t(closed ? 'ui.audit.drawerClosed' : 'ui.expenses.dateReadOnly')}</AppText>}
         <Card padding="none">
           <AppText variant="bodyBold" style={styles.entriesHeading}>{t('ui.expenses.entries')}</AppText>

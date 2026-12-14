@@ -13,11 +13,14 @@ export async function requireManagerWorkBranch(client: BranchQuery, userId: stri
   if (manager && manager.branchId !== branch.id) throw new ForbiddenException({ code: 'STAFF_WORK_BRANCH_ONLY' });
 }
 
-export async function requireDailyWorkBranch(client: BranchQuery, userIds: string[], branchId: string | null, serviceDate?: string) {
+export async function requireDailyWorkBranch(
+  client: BranchQuery, userIds: string[], allowed: string | readonly string[] | null, serviceDate?: string,
+) {
+  const allowedIds = allowed === null ? [] : typeof allowed === 'string' ? [allowed] : [...allowed];
   const existing = await client.query(`SELECT 1 FROM salon_work_branch_days w JOIN branches br ON br.id = w.branch_id
-    WHERE w.user_id = ANY($1::uuid[]) AND w.branch_id IS DISTINCT FROM $2::uuid
+    WHERE w.user_id = ANY($1::uuid[]) AND NOT (w.branch_id = ANY($2::uuid[]))
       AND (w.service_date = (now() AT TIME ZONE br.time_zone)::date OR w.service_date = $3::date) LIMIT 1`,
-  [userIds, branchId, serviceDate ?? null]);
+  [userIds, allowedIds, serviceDate ?? null]);
   if (existing.rowCount) throw new ConflictException({ code: 'STAFF_WORK_BRANCH_LOCKED' });
 }
 

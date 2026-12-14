@@ -181,8 +181,8 @@ export class CustomerWebController {
   @Post('salons/:branchId/slots')
   @HttpCode(200)
   @RequireWebSession()
-  slots(@Param('branchId', uuid) branchId: string, @Body() body: ServicesInput) {
-    return this.bookings.slots(branchId, body);
+  slots(@CurrentUser() user: SignedInUser, @Param('branchId', uuid) branchId: string, @Body() body: ServicesInput) {
+    return this.bookings.slots(branchId, body, user.userId);
   }
 
   @Post('salons/:branchId/bookings')

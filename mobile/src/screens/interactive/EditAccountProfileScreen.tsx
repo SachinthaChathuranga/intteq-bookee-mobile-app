@@ -6,7 +6,7 @@ import { appConfig } from '../../config/app';
 import { useT } from '../../i18n';
 import type { TranslationKey } from '../../i18n/en';
 import type { InteractiveStackParams } from '../../navigation/InteractiveNavigator';
-import { useInteractiveStore } from '../../store/interactiveStore';
+import { useInteractiveMode, useInteractiveStore } from '../../store/interactiveStore';
 import { Avatar, BottomSheet, Button, Card, Input, spacing, useToast } from '../../ui';
 import { DEMO_PROFILE_CODE, type ProfileContactField } from '../../utils/profileContact';
 import { BranchPhotoPicker } from './BranchPhotoPicker';
@@ -22,6 +22,7 @@ const contactError = {
 export function EditAccountProfileScreen({ navigation }: NativeStackScreenProps<InteractiveStackParams, 'EditProfile'>) {
   const t = useT();
   const { showToast } = useToast();
+  const demo = useInteractiveMode((state) => state.demo);
   const user = useInteractiveStore((state) => state.currentUser);
   const save = useInteractiveStore((state) => state.updateCurrentUser);
   const request = useInteractiveStore((state) => state.requestProfileContactChange);
@@ -34,9 +35,12 @@ export function EditAccountProfileScreen({ navigation }: NativeStackScreenProps<
   const [contact, setContact] = useState('');
   const [code, setCode] = useState('');
   const [verification, setVerification] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [submittingContact, setSubmittingContact] = useState(false);
   const [error, setError] = useState<TranslationKey>();
 
   const closeContact = () => {
+    if (submittingContact) return;
     cancel();
     setField(null);
     setVerification(false);
@@ -52,22 +56,33 @@ export function EditAccountProfileScreen({ navigation }: NativeStackScreenProps<
     showToast({ title: t('ui.account.contactSaved'), tone: 'success' });
   };
   const submitContact = async () => {
-    if (!field) return;
-    const result = (await request(field, contact));
-    setError(undefined);
-    if (result === 'verify') {
-      setVerification(true);
-      setCode('');
-    } else if (result === 'saved') contactSaved();
-    else setError(contactError[result]);
+    if (!field || submittingContact) return;
+    setSubmittingContact(true);
+    try {
+      const result = await request(field, contact);
+      setError(undefined);
+      if (result === 'verify') {
+        setVerification(true);
+        setCode('');
+      } else if (result === 'saved') contactSaved();
+      else setError(contactError[result]);
+    } finally {
+      setSubmittingContact(false);
+    }
   };
   const submitCode = async () => {
-    const result = (await verify(code));
-    if (result === 'saved') contactSaved();
-    else if (result === 'invalid') setError('otp.invalid');
-    else {
-      setVerification(false);
-      setError(contactError[result]);
+    if (submittingContact) return;
+    setSubmittingContact(true);
+    try {
+      const result = await verify(code);
+      if (result === 'saved') contactSaved();
+      else if (result === 'invalid') setError('otp.invalid');
+      else {
+        setVerification(false);
+        setError(contactError[result]);
+      }
+    } finally {
+      setSubmittingContact(false);
     }
   };
 
@@ -81,8 +96,18 @@ export function EditAccountProfileScreen({ navigation }: NativeStackScreenProps<
               variant="secondary" onPress={() => setPhotosOpen(true)} />
           </View>
           <Input label={t('ui.account.displayName')} value={name} onChangeText={setName} />
-          <Button label={t('common.save')} disabled={!name.trim() || (name.trim() === user.name && avatarUrl === user.avatarUrl)}
-            onPress={async () => { if ((await save({ name, avatarUrl }))) showToast({ title: t('ui.owner.profileUpdated'), tone: 'success' }); }} />
+          <Button label={t('common.save')} loading={savingProfile}
+            disabled={savingProfile || !name.trim() || (name.trim() === user.name && avatarUrl === user.avatarUrl)}
+            onPress={async () => {
+              if (savingProfile) return;
+              setSavingProfile(true);
+              try {
+                const ok = await save({ name, avatarUrl });
+                showToast({ title: t(ok ? 'ui.owner.profileUpdated' : 'ui.action.saveFailed'), tone: ok ? 'success' : 'warning' });
+              } finally {
+                setSavingProfile(false);
+              }
+            }} />
         </Card>
         <Card style={styles.stack}>
           {(['phone', 'email'] as const).map((type) => (
@@ -110,13 +135,14 @@ export function EditAccountProfileScreen({ navigation }: NativeStackScreenProps<
         {photosOpen && <BranchPhotoPicker onPick={(uri) => { setAvatarUrl(uri); setPhotosOpen(false); }} />}
       </BottomSheet>
       <BottomSheet visible={!!field} onClose={closeContact} title={verification ? t('otp.title') : field ? t(contactLabel[field]) : undefined}
-        footer={<Button label={t(verification ? 'common.confirm' : user.isSuperAdmin ? 'common.save' : 'ui.account.requestCode')}
-          disabled={verification ? code.length !== 6 : !contact.trim()} onPress={verification ? submitCode : submitContact} />}>
+        footer={<Button label={t(verification ? 'common.confirm' : demo && user.isSuperAdmin ? 'common.save' : 'ui.account.requestCode')}
+          loading={submittingContact}
+          disabled={submittingContact || (verification ? code.length !== 6 : !contact.trim())} onPress={verification ? submitCode : submitContact} />}>
         {verification ? <>
-          <AppText variant="caption">{t('ui.account.demoCode', { code: DEMO_PROFILE_CODE })}</AppText>
+          {demo && <AppText variant="caption">{t('ui.account.demoCode', { code: DEMO_PROFILE_CODE })}</AppText>}
           <Input label={t('otp.codeLabel')} autoComplete="one-time-code" keyboardType="number-pad" maxLength={6}
             value={code} onChangeText={(text) => { setCode(text.replace(/\D/g, '')); setError(undefined); }} error={error && t(error)} />
-          <Button label={t('otp.resend')} variant="ghost" onPress={submitContact} />
+          <Button label={t('otp.resend')} variant="ghost" disabled={submittingContact} onPress={submitContact} />
         </> : field && <Input label={t(contactLabel[field])} value={contact} autoCapitalize="none"
           keyboardType={field === 'phone' ? 'phone-pad' : 'email-address'}
           onChangeText={(text) => { setContact(text); setError(undefined); }} error={error && t(error)} />}

@@ -1,6 +1,6 @@
 import { payoutErrorKey, previewStaffPayment } from '../../features/salon/bookeeActions';
 import { branchDate } from '../../features/salon/bookeeModels';
-import { payrollModel, useBookeePayroll } from '../../features/salon/bookeeMoney';
+import { payrollModel, useBookeeExpenses, useBookeePayroll } from '../../features/salon/bookeeMoney';
 import { useInteractiveMode } from '../../store/interactiveStore';
 import { Ionicons } from '@expo/vector-icons';
 import { useIsFocused } from '@react-navigation/native';
@@ -77,6 +77,7 @@ type Advance = ReturnType<typeof getStaffAdvances>[number];
 type HistoryPeriod = 'ALL' | 'WEEK' | 'MONTH';
 
 function usePaymentStaff(staffId?: string, branchId?: string) {
+  const demo = useInteractiveMode((state) => state.demo);
   return useInteractiveStore((state) => {
     if (!staffId) return undefined;
     const member = state.staff.find((item) => item.id === staffId) ??
@@ -85,6 +86,7 @@ function usePaymentStaff(staffId?: string, branchId?: string) {
     if (state.role === 'owner') return !member.ownerId || member.ownerId === state.currentUser.id ? member : undefined;
     const branch = state.branches.find((item) => item.id === branchId);
     if (!branch || !canPayStaffAtBranch(state.role, getStaffWorkspaceMember(state), state.currentUser.id, member, branch)) return undefined;
+    if (!demo) return member;
     return member.assignedBranchId === branchId ||
       state.bookings.some((booking) => booking.branchId === branchId && booking.barberId === member.id) ||
       state.barberPayouts.some((payout) => payout.branchId === branchId && payout.barberId === member.id)
@@ -143,14 +145,19 @@ function DayMetrics({ day, branchNames }: { day: Day; branchNames: string }) {
   );
 }
 
-function PayoutCorrection({ payout }: { payout: BarberPayoutRecord }) {
+function PayoutCorrection({ payout, allocated: allocatedProp }: { payout: BarberPayoutRecord; allocated?: boolean }) {
   const t = useT();
   const { showToast } = useToast();
+  const demo = useInteractiveMode((state) => state.demo);
   const voidPayout = useInteractiveStore((state) => state.voidPayout);
   const owner = useInteractiveStore((state) => state.role === 'owner');
-  const closed = useInteractiveStore((state) => Boolean(state.cashierVerifications[`${payout.branchId}:${payout.paidOn ?? payout.date}`]));
-  const allocated = useInteractiveStore((state) => payout.type === 'ADVANCE' && state.barberPayouts.some((record) =>
+  const paidDate = payout.paidOn ?? payout.date;
+  const demoClosed = useInteractiveStore((state) => Boolean(state.cashierVerifications[`${payout.branchId}:${paidDate}`]));
+  const liveDrawer = useBookeeExpenses(payout.branchId, paidDate, !demo && owner && !payout.voidedBy);
+  const closed = demo ? demoClosed : Boolean(liveDrawer.data?.closed);
+  const demoAllocated = useInteractiveStore((state) => payout.type === 'ADVANCE' && state.barberPayouts.some((record) =>
     !record.voidedBy && record.advanceAllocations?.some((allocation) => allocation.advanceId === payout.id)));
+  const allocated = allocatedProp ?? demoAllocated;
   if (payout.voidedBy) return <AppText variant="caption" tone="muted">{t('ui.audit.voided', { name: payout.voidedBy.name })}</AppText>;
   if (!owner || closed) return null;
   const label = t(payout.type === 'ADVANCE' ? 'ui.audit.voidAdvance' : 'ui.audit.voidPayout');
@@ -169,12 +176,16 @@ function PayoutCorrection({ payout }: { payout: BarberPayoutRecord }) {
   }} />;
 }
 
-function PayDay({ day, member, showRecordedRate, onPay }: {
-  day: Day; member: StaffMember; showRecordedRate?: boolean; onPay?: (days: Day[]) => void;
+function PayDay({ day, member, today, showRecordedRate, onPay }: {
+  day: Day; member: StaffMember; today: string; showRecordedRate?: boolean; onPay?: (days: Day[]) => void;
 }) {
   const t = useT();
   const { colors } = useTheme();
-  const closed = useInteractiveStore((state) => Boolean(state.cashierVerifications[`${day.branchIds[0]}:${getLocalTodayIso()}`]));
+  const demo = useInteractiveMode((state) => state.demo);
+  const targetBranchId = day.branchIds[0] ?? '';
+  const demoClosed = useInteractiveStore((state) => Boolean(state.cashierVerifications[`${targetBranchId}:${today}`]));
+  const liveDrawer = useBookeeExpenses(targetBranchId, today, !demo && Boolean(onPay && targetBranchId));
+  const closed = demo ? demoClosed : Boolean(liveDrawer.data?.closed);
   const recordedRateDiffers = day.rule.type !== member.commissionType || day.rule.value !== member.commissionValue;
   return (
     <View style={[styles.stack, styles.payDetail, { borderColor: colors.border }]}>
@@ -325,31 +336,43 @@ function PayOutstanding({ days, onPay }: { days: Day[]; onPay: (days: Day[]) => 
   );
 }
 
-function AdvanceSheet({ member, canPay, advances, branchId, visible, onClose }: {
+function AdvanceSheet({ member, canPay, advances, branchId, today, visible, onClose }: {
   member: StaffMember;
   canPay: boolean;
   advances: Advance[];
   branchId?: string;
+  today: string;
   visible: boolean;
   onClose: () => void;
 }) {
   const t = useT();
   const { showToast } = useToast();
+  const demo = useInteractiveMode((state) => state.demo);
   const record = useInteractiveStore((state) => state.recordStaffAdvance);
-  const closed = useInteractiveStore((state) => Boolean(state.cashierVerifications[`${branchId ?? member.assignedBranchId}:${getLocalTodayIso()}`]));
+  const targetBranch = branchId ?? member.assignedBranchId ?? '';
+  const demoClosed = useInteractiveStore((state) => Boolean(state.cashierVerifications[`${targetBranch}:${today}`]));
+  const liveDrawer = useBookeeExpenses(targetBranch, today, !demo && visible && canPay && Boolean(targetBranch));
+  const closed = demo ? demoClosed : Boolean(liveDrawer.data?.closed);
   const [draft, setDraft] = useState('');
+  const [saving, setSaving] = useState(false);
   const amount = parseCashAmount(draft);
   const valid = amount !== null && amount > 0;
   const balance = roundMoney(advances.reduce((total, advance) => total + advance.remaining, 0));
   return (
-    <BottomSheet visible={visible} onClose={() => { setDraft(''); onClose(); }} title={t('ui.payroll.advances')}
-      footer={canPay && !closed ? <Button disabled={!valid} label={t('ui.payroll.recordAdvance')} onPress={async () => {
-        if (!valid || !(await record(member.id, amount, branchId))) {
-          showToast({ title: t('ui.payroll.advanceUnavailable'), tone: 'warning' });
-          return;
+    <BottomSheet visible={visible} onClose={() => { if (!saving) { setDraft(''); onClose(); } }} title={t('ui.payroll.advances')}
+      footer={canPay && !closed ? <Button disabled={!valid || saving} loading={saving} label={t('ui.payroll.recordAdvance')} onPress={async () => {
+        if (!valid || saving) return;
+        setSaving(true);
+        try {
+          if (!(await record(member.id, amount, branchId))) {
+            showToast({ title: t('ui.payroll.advanceUnavailable'), tone: 'warning' });
+            return;
+          }
+          setDraft('');
+          showToast({ title: t('ui.payroll.advanceSaved'), tone: 'success' });
+        } finally {
+          setSaving(false);
         }
-        setDraft('');
-        showToast({ title: t('ui.payroll.advanceSaved'), tone: 'success' });
       }} /> : undefined}>
       <View style={styles.row}>
         <AppText variant="bodyBold" style={styles.flex}>{t('ui.payroll.advanceBalance')}</AppText>
@@ -363,7 +386,7 @@ function AdvanceSheet({ member, canPay, advances, branchId, visible, onClose }: 
         <View style={styles.row}>
           <AppText variant="caption" style={styles.flex}>{formatIsoDateReadable(advance.date)}</AppText>
           <AppText variant="bodyBold">{formatCurrency(advance.amount)}</AppText>
-          <PayoutCorrection payout={advance} />
+          <PayoutCorrection payout={advance} allocated={advance.deductions.length > 0} />
         </View>
         <AppText variant="caption" tone="muted">{advance.paidBy
           ? t('ui.payroll.paidBy', { name: advance.paidBy.name })
@@ -406,7 +429,7 @@ function StaffPayHome({ member, onBack, canPay = false, former = false, branchId
   const t = useT();
   const isFocused = useIsFocused();
   const [advancesOpen, setAdvancesOpen] = useState(false);
-  const { todayDays, previousDays, advances, branchNames, balances, history } = usePayroll(member, branchId);
+  const { today, todayDays, previousDays, advances, branchNames, balances, history } = usePayroll(member, branchId);
   const { confirm, dialog } = usePayConfirmation(member, balances, branchId);
   const currentBranch = branchId ?? member?.assignedBranchId;
   const assignedHere = Boolean(currentBranch && (member?.assignedBranchId === currentBranch ||
@@ -421,7 +444,7 @@ function StaffPayHome({ member, onBack, canPay = false, former = false, branchId
           {todayDays.map((day) => <Card key={payWorkdayKey(day)} style={styles.stack}>
             <AppText variant="heading3">{t('ui.owner.todayEarnings')}</AppText>
             <DayMetrics day={day} branchNames={branchNames(day.branchIds)} />
-            <PayDay day={day} member={member} onPay={canPay ? confirm : undefined} />
+            <PayDay day={day} member={member} today={today} onPay={canPay ? confirm : undefined} />
           </Card>)}
           {canPay && <PayOutstanding days={previousDays} onPay={confirm} />}
           <Button label={t('ui.payroll.pastWork')} variant="secondary" leftIcon="calendar-outline"
@@ -430,7 +453,7 @@ function StaffPayHome({ member, onBack, canPay = false, former = false, branchId
             rightIcon="chevron-forward" onPress={() => setAdvancesOpen(true)} />
         </ScrollView>
         <AdvanceSheet member={member} canPay={canPay && !former && assignedHere} advances={advances} branchId={branchId}
-          visible={isFocused && advancesOpen} onClose={() => setAdvancesOpen(false)} />
+          today={today} visible={isFocused && advancesOpen} onClose={() => setAdvancesOpen(false)} />
       </>}
       {dialog}
     </WorkspacePage>
@@ -567,7 +590,7 @@ export function PastStaffPayScreen({ route, navigation }: NativeStackScreenProps
           <Button variant="secondary" label={t('common.cancel')} disabled={payment.saving} onPress={payment.cancel} />
         </> : <>
           <DayMetrics day={day} branchNames={branchNames(day.branchIds)} />
-          <PayDay day={day} member={member} showRecordedRate onPay={canPay ? payment.confirm : undefined} />
+          <PayDay day={day} member={member} today={today} showRecordedRate onPay={canPay ? payment.confirm : undefined} />
         </>)}
       </BottomSheet>
       {day ? null : payment.dialog}

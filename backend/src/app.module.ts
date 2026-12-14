@@ -1,4 +1,4 @@
-import { Controller, Get, Module, ServiceUnavailableException } from '@nestjs/common';
+import { Controller, Get, Logger, Module, ServiceUnavailableException } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Database, DatabaseModule } from './database/database.js';
 import { AdminAccountDeletionController, SuperAdminGuard } from './modules/accounts/admin-account-deletion.controller.js';
@@ -44,6 +44,7 @@ import { NotifyLkSmsService, SmsService } from './services/sms/sms.service.js';
 @ApiTags('Health')
 @Controller('health')
 class HealthController {
+  private readonly logger = new Logger(HealthController.name);
   constructor(private readonly database: Database) {}
 
   @Get('live')
@@ -60,11 +61,12 @@ class HealthController {
         `SELECT to_regclass('auth_sessions') IS NOT NULL AND to_regclass('role_assignments') IS NOT NULL
            AND to_regclass('appointments') IS NOT NULL AND to_regclass('account_deletion_review_queue_idx') IS NOT NULL
            AND to_regclass('media_assets') IS NOT NULL
-           AND EXISTS (SELECT 1 FROM schema_migrations WHERE name = '016_account_status.sql') AS ready`,
+           AND EXISTS (SELECT 1 FROM schema_migrations WHERE name = '022_production_indexes_and_constraints.sql') AS ready`,
       );
-      if (!result.rows[0]?.ready) throw new Error('Required tables are missing');
+      if (!result.rows[0]?.ready) throw new Error('Required tables or latest migration are missing');
       return { status: 'ok' };
-    } catch {
+    } catch (error) {
+      this.logger.warn(`Readiness check failed: ${error instanceof Error ? error.message : 'unknown error'}`);
       throw new ServiceUnavailableException('PostgreSQL is unavailable or database migrations are pending');
     }
   }

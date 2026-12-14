@@ -14,7 +14,7 @@ export class AdminSalonService {
   constructor(private readonly database:Database,private readonly auth:AuthService) {}
 
   async list(status?:Status) {
-    return (await this.database.query(`SELECT b.id,b.name,b.status,b.created_at AS "createdAt",
+    return (await this.database.query(`SELECT b.id,b.name,b.status,b.held_from_status AS "heldFromStatus",b.created_at AS "createdAt",
       json_build_object('id',u.id,'name',u.name,'phone',u.phone) AS owner,
       COALESCE((SELECT json_agg(json_build_object('id',br.id,'name',br.name,'address',br.address,'latitude',br.latitude,'longitude',br.longitude)
          ORDER BY br.name,br.id) FROM branches br WHERE br.business_id=b.id AND br.archived_at IS NULL),'[]') AS branches
@@ -26,8 +26,10 @@ export class AdminSalonService {
     const phone = normalizeContact('phone',ownerPhone);
     if (!phone) throw new BadRequestException({ code:'INVALID_OWNER_PHONE' });
     return this.database.transaction(async (client) => {
-      const owner = (await client.query<{ id:string }>(`INSERT INTO users (name,phone) VALUES ($1,$2)
-        ON CONFLICT (phone) DO UPDATE SET phone=EXCLUDED.phone RETURNING id`,[ownerName.trim(),phone])).rows[0];
+      const owner = (await client.query<{ id:string; suspended_at:Date|null }>(`INSERT INTO users (name,phone) VALUES ($1,$2)
+        ON CONFLICT (phone) DO UPDATE SET name = CASE WHEN users.registered_at IS NULL THEN EXCLUDED.name ELSE users.name END
+        RETURNING id, suspended_at`,[ownerName.trim(),phone])).rows[0];
+      if (owner.suspended_at) throw new ConflictException({ code:'ACCOUNT_UNAVAILABLE' });
       const id = await this.auth.createBusiness(client,owner.id,input,'PUBLISHED');
       const business = await this.lock(client,id);
       await this.log(client,actorId,id,'create',null,business);
