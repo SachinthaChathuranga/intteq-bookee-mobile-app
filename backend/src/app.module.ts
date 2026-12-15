@@ -40,6 +40,7 @@ import { CustomerWebController } from './modules/web/web.controller.js';
 import { WebOriginGuard, WebSessionGuard } from './modules/web/web.guard.js';
 import { WebProfileService } from './modules/web/web-profile.service.js';
 import { NotifyLkSmsService, SmsService } from './services/sms/sms.service.js';
+import { MediaStorageService } from './services/storage/media-storage.service.js';
 
 @ApiTags('Health')
 @Controller('health')
@@ -61,7 +62,7 @@ class HealthController {
         `SELECT to_regclass('auth_sessions') IS NOT NULL AND to_regclass('role_assignments') IS NOT NULL
            AND to_regclass('appointments') IS NOT NULL AND to_regclass('account_deletion_review_queue_idx') IS NOT NULL
            AND to_regclass('media_assets') IS NOT NULL
-           AND EXISTS (SELECT 1 FROM schema_migrations WHERE name = '022_production_indexes_and_constraints.sql') AS ready`,
+           AND EXISTS (SELECT 1 FROM schema_migrations WHERE name = '023_media_blob_storage.sql') AS ready`,
       );
       if (!result.rows[0]?.ready) throw new Error('Required tables or latest migration are missing');
       return { status: 'ok' };
@@ -80,6 +81,7 @@ class HealthController {
     BookingService, CustomerCatalogService, WebProfileService, WebOriginGuard, WebSessionGuard,
     AdminAccountService, AccountDeletionService, SuperAdminGuard, AccountProfileService, OwnerCatalogService, TeamService, QueueService, AutomaticShifts, SalonRealtime, SalonRealtimeLifecycle, CashierService, PayrollService, AdminSalonService, VisitProfileService, NotificationsService,
     { provide: PROVIDER_KEYS, useFactory: createProviderKeys },
-    { provide: SmsService, useClass: NotifyLkSmsService }],
+    { provide: SmsService, useClass: NotifyLkSmsService },
+    MediaStorageService],
 })
 export class AppModule {}

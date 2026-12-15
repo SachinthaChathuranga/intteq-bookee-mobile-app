@@ -1,6 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import { BadRequestException, ConflictException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { Database } from '../../database/database.js';
+import { MediaStorageService } from '../../services/storage/media-storage.service.js';
 import { AuthService } from '../auth/auth.service.js';
 import { OtpService } from '../auth/otp.service.js';
 
@@ -31,7 +33,12 @@ export function imageType(content: Buffer) {
 
 @Injectable()
 export class AccountProfileService {
-  constructor(private readonly database: Database, private readonly auth: AuthService, private readonly otp: OtpService) {}
+  constructor(
+    private readonly database: Database,
+    private readonly auth: AuthService,
+    private readonly otp: OtpService,
+    private readonly mediaStorage: MediaStorageService,
+  ) {}
 
   async update(userId: string, input: ProfilePatch) {
     const location = input.location;
@@ -68,28 +75,68 @@ export class AccountProfileService {
 
   async uploadAvatar(userId: string, content: Buffer) {
     const contentType = imageType(content);
-    return this.database.transaction(async (client) => {
-      const user = await client.query<{ avatar_id: string | null }>(
-        'SELECT avatar_id FROM users WHERE id = $1 AND registered_at IS NOT NULL FOR UPDATE', [userId],
-      );
-      if (!user.rows[0]) throw new UnauthorizedException();
-      const result = await client.query<{ id: string }>(
-        'INSERT INTO media_assets (owner_id, content_type, content) VALUES ($1, $2, $3) RETURNING id', [userId, contentType, content],
-      );
-      const { id } = result.rows[0];
-      await client.query('UPDATE users SET avatar_id = $2 WHERE id = $1', [userId, id]);
-      const previous = user.rows[0].avatar_id;
-      if (previous) await client.query('DELETE FROM media_assets WHERE id = $1 AND owner_id = $2', [previous, userId]);
-      return { avatarUrl: `/api/v1/media/${id}` };
-    });
+    let uploadedKey: string | null = null;
+    let uploadedId: string | null = null;
+    if (this.mediaStorage.isExternal) {
+      const exists = await this.database.query('SELECT 1 FROM users WHERE id = $1 AND registered_at IS NOT NULL', [userId]);
+      if (!exists.rowCount) throw new UnauthorizedException();
+      uploadedId = randomUUID();
+      uploadedKey = this.mediaStorage.buildKey(uploadedId, contentType);
+      await this.mediaStorage.putObject(uploadedKey, contentType, content);
+    }
+    let previousStorageKey: string | null = null;
+    try {
+      const avatarUrl = await this.database.transaction(async (client) => {
+        const user = await client.query<{ avatar_id: string | null }>(
+          'SELECT avatar_id FROM users WHERE id = $1 AND registered_at IS NOT NULL FOR UPDATE', [userId],
+        );
+        if (!user.rows[0]) throw new UnauthorizedException();
+        const result = uploadedId && uploadedKey
+          ? await client.query<{ id: string }>(
+            'INSERT INTO media_assets (id, owner_id, content_type, storage_key, byte_size) VALUES ($1, $2, $3, $4, $5) RETURNING id',
+            [uploadedId, userId, contentType, uploadedKey, content.length],
+          )
+          : await client.query<{ id: string }>(
+            'INSERT INTO media_assets (owner_id, content_type, content, byte_size) VALUES ($1, $2, $3, $4) RETURNING id',
+            [userId, contentType, content, content.length],
+          );
+        const { id } = result.rows[0];
+        await client.query('UPDATE users SET avatar_id = $2 WHERE id = $1', [userId, id]);
+        const previous = user.rows[0].avatar_id;
+        if (previous) {
+          const removed = await client.query<{ storage_key: string | null }>(
+            'DELETE FROM media_assets WHERE id = $1 AND owner_id = $2 RETURNING storage_key', [previous, userId],
+          );
+          previousStorageKey = removed.rows[0]?.storage_key ?? null;
+        }
+        return `/api/v1/media/${id}`;
+      });
+      await this.mediaStorage.deleteObjectBestEffort(previousStorageKey);
+      return { avatarUrl };
+    } catch (error) {
+      await this.mediaStorage.deleteObjectBestEffort(uploadedKey);
+      throw error;
+    }
   }
 
-  async readImage(id: string) {
-    const result = await this.database.query<{ content: Buffer; content_type: string }>(
-      'SELECT content, content_type FROM media_assets WHERE id = $1', [id],
+  async readImage(id: string): Promise<
+    | { kind: 'redirect'; url: string }
+    | { kind: 'stream'; content: Buffer; contentType: string }
+  > {
+    const result = await this.database.query<{ content: Buffer | null; content_type: string; storage_key: string | null }>(
+      'SELECT content, content_type, storage_key FROM media_assets WHERE id = $1', [id],
     );
-    if (!result.rows[0]) throw new NotFoundException();
-    return result.rows[0];
+    const row = result.rows[0];
+    if (!row) throw new NotFoundException();
+    if (row.storage_key) {
+      const publicUrl = this.mediaStorage.publicUrlFor(row.storage_key);
+      if (publicUrl) return { kind: 'redirect', url: publicUrl };
+      const content = await this.mediaStorage.getObject(row.storage_key);
+      if (!content) throw new NotFoundException();
+      return { kind: 'stream', content, contentType: row.content_type };
+    }
+    if (!row.content) throw new NotFoundException();
+    return { kind: 'stream', content: row.content, contentType: row.content_type };
   }
 
   private async linkWalkInHistory(client: PoolClient, userId: string, phone: string) {

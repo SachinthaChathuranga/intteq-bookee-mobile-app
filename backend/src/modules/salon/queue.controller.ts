@@ -3,7 +3,7 @@ import { ApiBearerAuth, ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger'
 import { AuthGuard, CurrentUser } from '../auth/auth.guard.js';
 import type { SignedInUser } from '../auth/session.service.js';
 import { RangeInput } from './finance.inputs.js';
-import { CompleteVisitInput, JoinQueueInput, QueueBarberInput, QueueFlagInput, QueueReorderInput,
+import { CompleteVisitInput, JoinQueueInput, QueueActionInput, QueueBarberInput, QueueFlagInput, QueueReorderInput,
   QueueUpdateInput, WalkInInput, WalkInLookupInput } from './queue.inputs.js';
 import { QueueService } from './queue.service.js';
 
@@ -127,8 +127,8 @@ export class StaffQueueController {
   @ApiParam({ name: 'action', enum: Object.values(queueActions) })
   action(@CurrentUser() user: SignedInUser, @Param('branchId', uuid) branchId: string,
     @Param('entryId', uuid) entryId: string, @Param('action', new ParseEnumPipe(queueActions)) action: typeof queueActions[keyof typeof queueActions],
-    @Body() input: QueueBarberInput) {
-    return this.queue.act(user.userId, branchId, entryId, action, input.barberId);
+    @Body() input: QueueActionInput) {
+    return this.queue.act(user.userId, branchId, entryId, action, input.barberId, Boolean(input.force));
   }
 }
 

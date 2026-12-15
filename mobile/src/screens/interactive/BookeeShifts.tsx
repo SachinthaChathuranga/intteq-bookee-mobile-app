@@ -5,7 +5,7 @@ import { Alert, View } from 'react-native';
 import { bookee } from '../../api/bookee';
 import { ApiError } from '../../api/client';
 import { AppText } from '../../components/AppText';
-import { endBarberShift } from '../../features/salon/bookeeActions';
+import { changeBarberShift } from '../../features/salon/bookeeActions';
 import { branchDate } from '../../features/salon/bookeeModels';
 import { formatWorkDuration } from '../../features/salon/payroll';
 import { useT } from '../../i18n';
@@ -17,6 +17,14 @@ import { formatIsoDateReadable, shiftIsoDate } from '../../utils/reportDates';
 
 const labels = { ACTIVE: 'shift.active', PAUSED: 'shift.paused', ENDED: 'shift.ended' } as const;
 type Shift = { id: string; date: string; status: keyof typeof labels; startedAt: string; endedAt: string | null; durationSeconds: number | null };
+type ShiftAction = 'start' | 'pause' | 'resume' | 'end';
+
+const actionToast = {
+  start: 'shift.active',
+  pause: 'shift.paused',
+  resume: 'shift.active',
+  end: 'shift.ended',
+} as const;
 
 export function BookeeShiftControls({ member, branchId, status, canEnd, showHistory }: {
   member: StaffMember;
@@ -29,55 +37,89 @@ export function BookeeShiftControls({ member, branchId, status, canEnd, showHist
   const client = useQueryClient();
   const t = useT();
   const { showToast } = useToast();
-  const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<ShiftAction | null>(null);
   if (demo) return null;
 
-  const endShift = async () => {
-    if (busy) return;
-    setBusy(true);
+  const runAction = async (action: ShiftAction) => {
+    if (busyAction) return;
+    setBusyAction(action);
     try {
-      await endBarberShift(branchId, member.id);
+      await changeBarberShift(branchId, member.id, action);
       await client.invalidateQueries({ queryKey: ['bookee-finance', 'shifts'] });
-      showToast({ title: t('shift.ended'), tone: 'success' });
+      showToast({ title: t(actionToast[action]), tone: 'success' });
     } catch (error) {
       const code = error instanceof ApiError ? error.code : undefined;
       showToast({ title: t(code === 'SHIFT_HAS_CUSTOMERS' ? 'shift.mustResolveQueue'
         : code === 'SHIFT_CHANGE_UNAVAILABLE' ? 'ui.desk.barberOffShift'
+        : code === 'STAFF_WORK_BRANCH_LOCKED' ? 'ui.team.workBranchLocked'
+        : code === 'STAFF_WORK_BRANCH_ONLY' ? 'ui.team.workBranchOnly'
         : code === 'NETWORK_ERROR' ? 'common.error.network' : 'ui.action.saveFailed'), tone: 'warning' });
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   };
+
+  const tone = status === 'ACTIVE' ? 'success' : status === 'PAUSED' ? 'warning' : 'muted';
+
   return <View style={{ gap: spacing.sm }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.sm }}>
-      <StatusDotLabel label={t(status ? labels[status] : 'owner.status.off')} tone={status === 'ACTIVE' ? 'success' : 'muted'} />
-      {canEnd && status && status !== 'ENDED' && <Button label={t('shift.end')} variant="secondary" size="sm"
-        fullWidth={false} loading={busy} onPress={() => Alert.alert(t('shift.end'), t('shift.endTodayConfirm', { name: member.name }), [
-          { text: t('common.cancel'), style: 'cancel' },
-          { text: t('shift.end'), style: 'destructive', onPress: () => { void endShift(); } },
-        ])} />}
+      <StatusDotLabel label={t(status ? labels[status] : 'owner.status.off')} tone={tone} />
+      {canEnd && (
+        <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.xs }}>
+          {status === 'ACTIVE' && (
+            <Button label={t('shift.pause')} variant="subtle" size="sm" leftIcon="pause-outline"
+              fullWidth={false} disabled={busyAction !== null} loading={busyAction === 'pause'}
+              onPress={() => { void runAction('pause'); }} />
+          )}
+          {status === 'PAUSED' && (
+            <Button label={t('shift.resume')} variant="primary" size="sm" leftIcon="play-outline"
+              fullWidth={false} disabled={busyAction !== null} loading={busyAction === 'resume'}
+              onPress={() => { void runAction('resume'); }} />
+          )}
+          {(!status || status === 'ENDED') && (
+            <Button label={t('shift.start')} variant="primary" size="sm" leftIcon="play-outline"
+              fullWidth={false} disabled={busyAction !== null} loading={busyAction === 'start'}
+              onPress={() => { void runAction('start'); }} />
+          )}
+          {(status === 'ACTIVE' || status === 'PAUSED') && (
+            <Button label={t('shift.end')} variant="secondary" size="sm"
+              fullWidth={false} disabled={busyAction !== null} loading={busyAction === 'end'}
+              onPress={() => Alert.alert(t('shift.end'), t('shift.endTodayConfirm', { name: member.name }), [
+                { text: t('common.cancel'), style: 'cancel' },
+                { text: t('shift.end'), style: 'destructive', onPress: () => { void runAction('end'); } },
+              ])} />
+          )}
+        </View>
+      )}
     </View>
     {showHistory && <BookeeShiftHistory member={member} branchId={branchId} />}
   </View>;
 }
 
-export function BookeeTeamMemberShift({ member, branch, now }: { member: StaffMember; branch: SalonBranch; now: Date }) {
+export function BookeeTeamMemberShift({ member, branch, now, title }: {
+  member: StaffMember;
+  branch: SalonBranch;
+  now: Date;
+  title?: string;
+}) {
   const isFocused = useIsFocused();
+  const demo = useInteractiveMode((state) => state.demo);
   const t = useT();
   const userId = useInteractiveStore((state) => state.currentUser.id);
   const today = branchDate(now.toISOString(), branch.timeZone);
   const query = useQuery({
     queryKey: ['bookee-finance', 'shifts', userId, member.userId, branch.id, today, today],
-    enabled: isFocused && Boolean(member.userId),
+    enabled: !demo && isFocused && Boolean(member.userId),
     queryFn: () => bookee<Shift[]>(`/salon/branches/${branch.id}/barbers/${member.userId}/shifts?from=${today}&to=${today}`),
     refetchInterval: 30_000,
   });
+  if (demo || !member.userId) return null;
   return <Card style={{ gap: spacing.sm }}>
-    <AppText variant="bodyBold">{branch.name}</AppText>
+    <AppText variant="bodyBold">{title ?? branch.name}</AppText>
     {query.isError ? <Button variant="secondary" label={t('common.retry')} onPress={() => { void query.refetch(); }} />
       : query.isPending ? <AppText variant="caption">{t('app.loading')}</AppText>
       : <BookeeShiftControls member={member} branchId={branch.id} status={query.data?.[0]?.status} canEnd />}
-    <BookeeShiftHistory member={member} branchId={branch.id} branchName={branch.name} today={today} />
+    <BookeeShiftHistory member={member} branchId={branch.id} branchName={title ?? branch.name} today={today} />
   </Card>;
 }
 

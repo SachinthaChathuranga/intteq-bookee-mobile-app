@@ -1555,4 +1555,9 @@ export const si: Translations = {
   'ui.account.deleteAccountPending': 'ගිණුම මැකීමේ ඉල්ලීම යොමු කර ඇත ({status})',
   'ui.account.deleteAccountSubmitted': 'ගිණුම මැකීමේ ඉල්ලීම ඉදිරිපත් කරන ලදී.',
   'ui.staff.defaultMemberName': 'කණ්ඩායම් සාමාජික',
+  'ui.desk.nextAppointmentConflictFuture': 'මෙම walk-in එක {name} ගේ {slot} වෙන්කිරීම සමඟ ගැටේ. වෙනත් ශිල්පියෙකු පත් කරන්න හෝ පහතින් Start Service ඔබා ආරම්භ කරන්න.',
+  'ui.desk.overlapConfirmTitle': 'ඊළඟ වෙන්කිරීම සමඟ ගැටේ',
+  'ui.desk.overlapConfirmDesc': 'මෙම walk-in එක ආරම්භ කළහොත් {name} ගේ {slot} වෙන්කිරීමට ප්‍රමාද විය හැක. එසේ තිබියදීත් ආරම්භ කරන්නද, නැතහොත් වෙනත් ශිල්පියෙකු පත් කිරීමට අවලංගු කරන්නද?',
+  'ui.desk.startAnyway': 'ආරම්භ කරන්න',
+  'shift.manageTitle': 'වැඩමුර කළමනාකරණය',
 };

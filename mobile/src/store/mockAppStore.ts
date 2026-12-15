@@ -589,7 +589,7 @@ export interface MockAppState {
   saveOwnerBonusTiers: (tiers: BonusTier[]) => boolean;
   recordStaffAdvance: (staffId: string, amount: number, branchId?: string) => boolean;
 
-  seatBooking: (bookingId: string, walkInBarberId?: string) => string;
+  seatBooking: (bookingId: string, walkInBarberId?: string, force?: boolean) => string;
   seatNextWalkIn: (barberId: string) => string;
   toggleBookingNoShowFlag: (bookingId: string) => {
     customerName: string;
@@ -3118,7 +3118,7 @@ const createInteractiveState: StateCreator<MockAppState> = (set, get) => ({
     return true;
   },
 
-  seatBooking: (bookingId, walkInBarberId) => {
+  seatBooking: (bookingId, walkInBarberId, force = false) => {
     let customerName = '';
     const today = getLocalTodayIso();
     set((s) => {
@@ -3130,7 +3130,7 @@ const createInteractiveState: StateCreator<MockAppState> = (set, get) => ({
       if (s.bookings.some((item) => item.barberId === barberId && isBookingInChairToday(item, today))) return s;
       if (general && !s.staff.some((member) => member.id === barberId && member.assignedBranchId === booking.branchId &&
         canTakeBookings(member) && coversBooking(member, booking, s.masterServices))) return s;
-      if (booking.isWalkIn && getWalkInReservation(s.bookings.filter((item) => item.branchId === booking.branchId &&
+      if (!force && booking.isWalkIn && getWalkInReservation(s.bookings.filter((item) => item.branchId === booking.branchId &&
         getBookingIsoDate(item) === today), barberId, booking.duration, new Date())) return s;
 
       customerName = booking.customerName;

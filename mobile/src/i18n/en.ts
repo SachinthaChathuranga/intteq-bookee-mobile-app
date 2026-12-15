@@ -1557,6 +1557,11 @@ export const en = {
   'ui.account.deleteAccountPending': 'Account deletion requested ({status})',
   'ui.account.deleteAccountSubmitted': 'Account deletion request submitted.',
   'ui.staff.defaultMemberName': 'Team member',
+  'ui.desk.nextAppointmentConflictFuture': 'This walk-in overlaps {name}’s {slot} appointment. Reassign a barber or tap Start Service below to start anyway.',
+  'ui.desk.overlapConfirmTitle': 'Overlaps next appointment',
+  'ui.desk.overlapConfirmDesc': 'Starting this walk-in may run into {name}’s {slot} appointment. Start anyway, or cancel to reassign?',
+  'ui.desk.startAnyway': 'Start anyway',
+  'shift.manageTitle': 'Shift management',
 } as const;
 
 export type TranslationKey = keyof typeof en;

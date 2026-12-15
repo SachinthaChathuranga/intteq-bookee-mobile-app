@@ -1,12 +1,12 @@
 import {
-  BadRequestException, Body, Controller, Get, Header, HttpCode, Inject, Param, ParseUUIDPipe, Patch, Post, Req,
+  BadRequestException, Body, Controller, Get, HttpCode, Inject, Param, ParseUUIDPipe, Patch, Post, Req, Res,
   StreamableFile, UploadedFile, UseGuards, UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { Equals, IsIn, IsObject, IsString, Length, Matches, MaxLength, ValidateIf, ValidateNested } from 'class-validator';
-import type { IncomingMessage } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { ENVIRONMENT } from '../../config/environment.js';
 import type { Environment } from '../../config/environment.js';
 import { AuthGuard, clientAddress, CurrentUser } from '../auth/auth.guard.js';
@@ -127,9 +127,16 @@ export class MediaController {
   constructor(private readonly profile: AccountProfileService) {}
 
   @Get(':id')
-  @Header('Cache-Control', 'public, max-age=31536000, immutable')
-  async get(@Param('id', new ParseUUIDPipe({ version: '4' })) id: string) {
+  async get(@Param('id', new ParseUUIDPipe({ version: '4' })) id: string, @Res({ passthrough: true }) res: ServerResponse) {
     const image = await this.profile.readImage(id);
-    return new StreamableFile(image.content, { type: image.content_type, length: image.content.length });
+    if (image.kind === 'redirect') {
+      res.statusCode = 302;
+      res.setHeader('Location', image.url);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.end();
+      return;
+    }
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    return new StreamableFile(image.content, { type: image.contentType, length: image.content.length });
   }
 }

@@ -1,5 +1,6 @@
 type NodeEnvironment = 'development' | 'test' | 'production';
 type SmsProvider = 'disabled' | 'notifylk';
+type MediaStorageProvider = 'database' | 'azure';
 
 function required(env: NodeJS.ProcessEnv, name: string) {
   const value = env[name];
@@ -56,6 +57,24 @@ function poolSize(name: string, value: string) {
   return parsed;
 }
 
+function parseAzureConnectionString(raw: string) {
+  const map = new Map<string, string>();
+  for (const part of raw.split(';')) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const eq = trimmed.indexOf('=');
+    if (eq <= 0) continue;
+    map.set(trimmed.slice(0, eq).trim().toLowerCase(), trimmed.slice(eq + 1).trim());
+  }
+  return {
+    protocol: map.get('defaultendpointsprotocol'),
+    accountName: map.get('accountname'),
+    accountKey: map.get('accountkey'),
+    endpointSuffix: map.get('endpointsuffix'),
+    blobEndpoint: map.get('blobendpoint'),
+  };
+}
+
 export function readEnvironment(env: NodeJS.ProcessEnv = process.env) {
   const nodeEnv = choice<NodeEnvironment>('NODE_ENV', env.NODE_ENV ?? 'development', ['development', 'test', 'production']);
   const databaseUrl = required(env, 'DATABASE_URL');
@@ -68,9 +87,53 @@ export function readEnvironment(env: NodeJS.ProcessEnv = process.env) {
   if (tokenSecret.equals(codeSecret)) throw new Error('AUTH_TOKEN_SECRET and AUTH_CODE_SECRET must differ');
 
   const smsProvider = choice<SmsProvider>('SMS_PROVIDER', env.SMS_PROVIDER ?? 'disabled', ['disabled', 'notifylk']);
+  const mediaStorage = choice<MediaStorageProvider>('MEDIA_STORAGE', env.MEDIA_STORAGE ?? 'database', ['database', 'azure']);
   const smtpUser = env.SMTP_USER?.trim();
   const smtpPassword = env.SMTP_PASSWORD;
   if (Boolean(smtpUser) !== Boolean(smtpPassword)) throw new Error('SMTP_USER and SMTP_PASSWORD must be configured together');
+
+  let azureBlob: {
+    accountName: string;
+    accountKey: string;
+    container: string;
+    endpoint: string;
+    publicUrl: string | null;
+  } | null = null;
+  if (mediaStorage === 'azure') {
+    const conn = env.AZURE_STORAGE_CONNECTION_STRING?.trim()
+      ? parseAzureConnectionString(env.AZURE_STORAGE_CONNECTION_STRING.trim())
+      : null;
+    const accountName = (env.AZURE_STORAGE_ACCOUNT_NAME?.trim() || conn?.accountName || '').trim();
+    const accountKey = (env.AZURE_STORAGE_ACCOUNT_KEY?.trim() || conn?.accountKey || '').trim();
+    if (!accountName) throw new Error('Missing Azure storage account name (set AZURE_STORAGE_CONNECTION_STRING or AZURE_STORAGE_ACCOUNT_NAME)');
+    if (!/^[a-z0-9]{3,24}$/.test(accountName)) throw new Error('AZURE_STORAGE_ACCOUNT_NAME must be 3-24 lowercase letters or digits');
+    if (!accountKey) throw new Error('Missing Azure storage account key (set AZURE_STORAGE_CONNECTION_STRING or AZURE_STORAGE_ACCOUNT_KEY)');
+    if (Buffer.from(accountKey, 'base64').length < 16) throw new Error('Invalid Azure storage account key');
+    const container = required(env, 'AZURE_STORAGE_CONTAINER').trim();
+    if (!/^[a-z0-9](?!.*--)[a-z0-9-]{1,61}[a-z0-9]$/.test(container)) {
+      throw new Error('AZURE_STORAGE_CONTAINER must be 3-63 lowercase letters, digits, or single hyphens');
+    }
+    const rawBlobEndpoint = env.AZURE_STORAGE_BLOB_ENDPOINT?.trim() || conn?.blobEndpoint;
+    const protocol = conn?.protocol?.toLowerCase() === 'http' && nodeEnv !== 'production' ? 'http' : 'https';
+    const endpointSuffix = (env.AZURE_STORAGE_ENDPOINT_SUFFIX?.trim() || conn?.endpointSuffix || 'core.windows.net').trim();
+    if (!/^[a-z0-9.-]+$/i.test(endpointSuffix)) throw new Error('Invalid AZURE_STORAGE_ENDPOINT_SUFFIX');
+    const rawEndpoint = rawBlobEndpoint || `${protocol}://${accountName}.blob.${endpointSuffix}`;
+    const parsedEndpoint = url('AZURE_STORAGE_BLOB_ENDPOINT', rawEndpoint, nodeEnv === 'production' ? ['https:'] : ['http:', 'https:']);
+    if (parsedEndpoint.username || parsedEndpoint.password || parsedEndpoint.search || parsedEndpoint.hash) {
+      throw new Error('Invalid AZURE_STORAGE_BLOB_ENDPOINT');
+    }
+    const endpoint = parsedEndpoint.href.replace(/\/+$/, '');
+    const rawPublicUrl = env.AZURE_STORAGE_PUBLIC_URL?.trim();
+    let publicUrl: string | null = null;
+    if (rawPublicUrl) {
+      const parsedPublic = url('AZURE_STORAGE_PUBLIC_URL', rawPublicUrl, nodeEnv === 'production' ? ['https:'] : ['http:', 'https:']);
+      if (parsedPublic.username || parsedPublic.password || parsedPublic.search || parsedPublic.hash) {
+        throw new Error('Invalid AZURE_STORAGE_PUBLIC_URL');
+      }
+      publicUrl = parsedPublic.href.replace(/\/+$/, '');
+    }
+    azureBlob = { accountName, accountKey, container, endpoint, publicUrl };
+  }
 
   return {
     nodeEnv,
@@ -110,6 +173,10 @@ export function readEnvironment(env: NodeJS.ProcessEnv = process.env) {
       apiKey: required(env, 'NOTIFY_LK_API_KEY'),
       senderId: required(env, 'NOTIFY_LK_SENDER_ID'),
     } : null,
+    media: {
+      storage: mediaStorage,
+      azure: azureBlob,
+    },
   };
 }
 

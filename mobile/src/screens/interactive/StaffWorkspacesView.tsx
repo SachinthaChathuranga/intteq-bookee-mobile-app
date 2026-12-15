@@ -10,7 +10,7 @@ import { useIsFocused, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { InteractiveStackParams } from '../../navigation/InteractiveNavigator';
 import { isPercentagePay } from '../../features/salon/payroll';
-import { ANY_WALK_IN_BARBER, canDeclineRequest, canManageBranch, canTakeBookings, canTakeWalkInServices, coversBooking, findWalkInCustomer, getBranchBookingRequests, getManagedBranchIds, getNextWalkInForChair, getStaffWorkspaceBranch, getStaffWorkspaceMember, hasCurrentStaffBookings, isAssignedBranchBarber, isBookingInChairToday, isOwnedBranch, isWaitingGeneralWalkIn, scheduledStart } from '../../features/salon/staffScheduling';
+import { ANY_WALK_IN_BARBER, canDeclineRequest, canManageBranch, canTakeBookings, canTakeWalkInServices, coversBooking, findWalkInCustomer, getBranchBookingRequests, getManagedBranchIds, getNextWalkInForChair, getStaffWorkspaceBranch, getStaffWorkspaceMember, getWalkInReservation, hasCurrentStaffBookings, isAssignedBranchBarber, isBookingInChairToday, isOwnedBranch, isWaitingGeneralWalkIn, scheduledStart } from '../../features/salon/staffScheduling';
 import { useOwnerBonusTiers } from '../../features/salon/bonusSettingsStore';
 import { getSalonStatus, isSameSalon } from '../../features/salon/onboarding';
 import { StaffIdentity, WorkspacePage } from './OwnerBarberDetailModal';
@@ -40,6 +40,7 @@ import {
   Button,
   BottomSheet,
   Card,
+  ConfirmationDialog,
   IconButton,
   Input,
   LocationMapPicker,
@@ -444,6 +445,12 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
   const [suggesting, setSuggesting] = useState(false);
   const [addingWalkIn, setAddingWalkIn] = useState(false);
   const [completingWork, setCompletingWork] = useState(false);
+  const [overlapConfirm, setOverlapConfirm] = useState<{
+    bookingId: string;
+    nextCustomer: string;
+    nextSlot: string;
+  } | null>(null);
+  const [startingOverlap, setStartingOverlap] = useState(false);
 
   // Create Branch Sheet state (with exact map location!)
   const [newBranchOpen, setNewBranchOpen] = useState(false);
@@ -1154,8 +1161,7 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                 </View>
               </View>
 
-              <BookeeShiftControls member={barber} branchId={branchId} status={shiftStatus} canEnd={role !== 'owner'}
-                showHistory={barber.id === workspaceMember?.id && (role === 'barber' || role === 'manager')} />
+              <BookeeShiftControls member={barber} branchId={branchId} status={shiftStatus} canEnd={false} showHistory={false} />
               {role === 'manager' && barber.role === 'BARBER' && <Button variant="subtle"
                 label={t('ui.payroll.salary')} size="sm" fullWidth={false} leftIcon="wallet-outline"
                 onPress={() => navigation.push('StaffHistory', { staffId: barber.id, branchId })} />}
@@ -1267,7 +1273,16 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                   }}
                 />
               )}
-              {!inChair && blockedBy && <AppText variant="caption" tone="warning">{t('ui.desk.nextAppointmentConflict')}</AppText>}
+              {!inChair && blockedBy && (
+                <AppText variant="caption" tone="warning">
+                  {scheduledStart(blockedBy, now) > +now
+                    ? t('ui.desk.nextAppointmentConflictFuture', {
+                        name: blockedBy.customerName || t('term.salon'),
+                        slot: blockedBy.timeSlot,
+                      })
+                    : t('ui.desk.nextAppointmentConflict')}
+                </AppText>
+              )}
 
               {upcoming.length > 0 ? (
                 <View style={styles.subStack}>
@@ -1379,8 +1394,21 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
                             <Pressable
                               onPress={async () => {
                                 haptics.medium();
+                                const overlapping = u.isWalkIn
+                                  ? getWalkInReservation(branchBookings, barber.id, u.duration, now)
+                                  : undefined;
                                 const result = await seatBooking(u.id);
                                 if (typeof result !== 'string' || !result) {
+                                  const isOverlap = (typeof result !== 'string' && result.errorKey === 'ui.desk.nextAppointmentConflict') ||
+                                    (typeof result === 'string' && !result && Boolean(overlapping));
+                                  if (isOverlap && u.isWalkIn) {
+                                    setOverlapConfirm({
+                                      bookingId: u.id,
+                                      nextCustomer: overlapping?.customerName ?? t('ui.walkin.guest'),
+                                      nextSlot: overlapping?.timeSlot ?? '',
+                                    });
+                                    return;
+                                  }
                                   showToast({ title: t(typeof result === 'string' ? 'ui.desk.startUnavailable' : result.errorKey), tone: 'warning' });
                                   return;
                                 }
@@ -5064,6 +5092,33 @@ export function StaffWorkspacesView({ page, requestBranchId, detailStaffId }: {
           </View>
         </View>
       </BottomSheet>
+      <ConfirmationDialog
+        visible={overlapConfirm !== null}
+        title={t('ui.desk.overlapConfirmTitle')}
+        description={overlapConfirm
+          ? t('ui.desk.overlapConfirmDesc', { name: overlapConfirm.nextCustomer, slot: overlapConfirm.nextSlot })
+          : undefined}
+        confirmLabel={t('ui.desk.startAnyway')}
+        cancelLabel={t('common.cancel')}
+        loading={startingOverlap}
+        onCancel={() => { if (!startingOverlap) setOverlapConfirm(null); }}
+        onConfirm={async () => {
+          if (!overlapConfirm || startingOverlap) return;
+          setStartingOverlap(true);
+          try {
+            const result = await seatBooking(overlapConfirm.bookingId, undefined, true);
+            setOverlapConfirm(null);
+            if (typeof result !== 'string' || !result) {
+              showToast({ title: t(typeof result === 'string' ? 'ui.desk.startUnavailable' : result.errorKey), tone: 'warning' });
+              return;
+            }
+            haptics.success();
+            showToast({ title: t('ui.toast.startedServiceFor', { name: result }), tone: 'success' });
+          } finally {
+            setStartingOverlap(false);
+          }
+        }}
+      />
       </>; })()}
     </View>
   );

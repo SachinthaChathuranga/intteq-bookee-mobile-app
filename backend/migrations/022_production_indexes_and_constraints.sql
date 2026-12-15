@@ -90,3 +90,14 @@ ALTER TABLE account_deletion_requests DROP CONSTRAINT IF EXISTS account_deletion
 CREATE UNIQUE INDEX IF NOT EXISTS account_deletion_open_user_idx
     ON account_deletion_requests (user_id)
     WHERE status IN ('PENDING', 'IN_REVIEW') AND user_id IS NOT NULL;
+
+-- Allow one customer account to hold simultaneous appointments with different barbers
+-- while still preventing duplicate stand-alone queue joins and duplicate active entries per barber.
+DROP INDEX IF EXISTS salon_queue_active_customer;
+CREATE UNIQUE INDEX IF NOT EXISTS salon_queue_active_customer
+    ON salon_queue (customer_id, service_date)
+    WHERE customer_id IS NOT NULL AND appointment_id IS NULL AND status IN ('WAITING', 'CALLED', 'IN_SERVICE');
+
+CREATE UNIQUE INDEX IF NOT EXISTS salon_queue_active_customer_barber
+    ON salon_queue (customer_id, barber_id, service_date)
+    WHERE customer_id IS NOT NULL AND barber_id IS NOT NULL AND status IN ('WAITING', 'CALLED', 'IN_SERVICE');

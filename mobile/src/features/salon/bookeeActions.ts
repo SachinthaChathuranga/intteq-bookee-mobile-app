@@ -318,13 +318,13 @@ export const bookeeActions = {
     const item = findBooking(id);
     return Boolean(item && await success(() => bookee(decision(id), 'POST', { action: 'reject', note }), () => loadFloor(item.branchId)));
   },
-  seatBooking: async (id: string, worker?: string): Promise<string | { errorKey: TranslationKey }> => {
+  seatBooking: async (id: string, worker?: string, force = false): Promise<string | { errorKey: TranslationKey }> => {
     const item = findBooking(id);
     if (!item) return { errorKey: 'ui.audit.bookingChanged' };
     const base = branchRoute(item.branchId);
     try {
       const entry = item.queueEntryId ?? (await bookee<{ id: string }>(`${base}/appointments/${id}/arrive`, 'POST')).id;
-      await bookee(`${base}/queue/${entry}/seat`, 'POST', { barberId: userBarberId(worker) });
+      await bookee(`${base}/queue/${entry}/seat`, 'POST', { barberId: userBarberId(worker), ...(force ? { force: true } : {}) });
       void refreshBookeeMoney();
       return item.customerName;
     } catch (error) {
@@ -627,7 +627,15 @@ export const bookeeActions = {
   },
 };
 
-export async function endBarberShift(branchId: string, barberId: string) {
-  await bookee(`${branchRoute(branchId)}/shifts/end`, 'POST', { barberId: userBarberId(barberId) });
+export async function changeBarberShift(
+  branchId: string,
+  barberId: string,
+  action: 'start' | 'pause' | 'resume' | 'end',
+) {
+  await bookee(`${branchRoute(branchId)}/shifts/${action}`, 'POST', { barberId: userBarberId(barberId) });
   await loadFloor(branchId).catch(() => {});
+}
+
+export async function endBarberShift(branchId: string, barberId: string) {
+  return changeBarberShift(branchId, barberId, 'end');
 }

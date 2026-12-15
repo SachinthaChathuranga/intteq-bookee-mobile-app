@@ -31,6 +31,12 @@ export class QueueBarberInput {
   barberId?: string | null;
 }
 
+export class QueueActionInput extends QueueBarberInput {
+  @ApiPropertyOptional({ description: 'Override next-appointment overlap warning when manually seating a walk-in' })
+  @IsOptional() @IsBoolean()
+  force?: boolean;
+}
+
 export class QueueReorderInput {
   @ApiProperty({ type: [String] }) @IsArray() @ArrayMinSize(1) @ArrayMaxSize(100) @ArrayUnique() @IsUUID('4', { each: true })
   entryIds!: string[];

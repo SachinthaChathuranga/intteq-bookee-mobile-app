@@ -1555,4 +1555,9 @@ export const ta: Translations = {
   'ui.account.deleteAccountPending': 'கணக்கு நீக்கக் கோரிக்கை சமர்ப்பிக்கப்பட்டது ({status})',
   'ui.account.deleteAccountSubmitted': 'கணக்கு நீக்கக் கோரிக்கை சமர்ப்பிக்கப்பட்டது.',
   'ui.staff.defaultMemberName': 'குழு உறுப்பினர்',
+  'ui.desk.nextAppointmentConflictFuture': 'இந்த walk-in {name} இன் {slot} முன்பதிவுடன் மோதுகிறது. வேறு நிபுணரை நியமிக்கவும் அல்லது கீழே Start Service தட்டி தொடங்கவும்.',
+  'ui.desk.overlapConfirmTitle': 'அடுத்த முன்பதிவுடன் மோதல்',
+  'ui.desk.overlapConfirmDesc': 'இந்த walk-in ஐ தொடங்கினால் {name} இன் {slot} முன்பதிவில் தாமதம் ஏற்படலாம். இருப்பினும் தொடங்கவா அல்லது வேறு நிபுணரை மாற்ற ரத்து செய்யவா?',
+  'ui.desk.startAnyway': 'தொடங்கவும்',
+  'shift.manageTitle': 'பணி நேர மேலாண்மை',
 };

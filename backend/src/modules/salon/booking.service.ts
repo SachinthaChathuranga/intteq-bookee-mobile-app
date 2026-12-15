@@ -138,22 +138,15 @@ export class BookingService {
     return this.availableSlots(branchId,input,Math.max(15,services.reduce((sum,svc) => sum+svc.durationMinutes,0))*minute,undefined,false);
   }
 
-  private async availableSlots(branchId: string, choice: BookingChoice, duration: number, booking?: Appointment, online = true, customerId?: string) {
+  private async availableSlots(branchId: string, choice: BookingChoice, duration: number, booking?: Appointment, online = true, _customerId?: string) {
     const window = await this.readWindow(this.database, branchId, online);
     if (!window) return [];
     const barbers = await this.readBarbers(this.database, window, branchId, choice, online);
     if (!barbers.length) return [];
     const intervals = await this.readIntervals(this.database, window, barbers.map((barber) => barber.id), booking?.id);
-    const customerIntervals = customerId ? (await this.database.query<{ startAt: Date; endAt: Date }>(
-      `SELECT start_at AS "startAt", end_at AS "endAt" FROM appointments
-       WHERE customer_id = $1 AND status IN ('PENDING','SUGGESTED','APPROVED','COMPLETED')
-         AND start_at < $2 AND end_at > $3 AND ($4::uuid IS NULL OR id <> $4)`,
-      [customerId, window.closesAt, window.opensAt, booking?.id ?? null],
-    )).rows : [];
     const first = +window.opensAt + Math.max(0, Math.ceil((+window.now + (online ? leadTime : 0) - +window.opensAt) / slotLength)) * slotLength;
     const slots: { startAt: Date; tightGap: boolean }[] = [];
     for (let start = first; start + duration <= +window.closesAt; start += slotLength) {
-      if (customerIntervals.some((item) => start < +item.endAt && start + duration > +item.startAt)) continue;
       const best = this.pick(window, branchId, start, start + duration, barbers, intervals);
       if (best && (!booking || start !== +booking.startAt)) slots.push({ startAt: new Date(start), tightGap: Boolean(best.fit.shift) });
     }
@@ -182,7 +175,7 @@ export class BookingService {
       const services = await this.readServices(client, branchId, choice.serviceIds);
       const duration = Math.max(15, services.reduce((sum, service) => sum + service.durationMinutes, 0)) * minute;
       const assignment = await this.assignment(client, branchId, choice, requestedStart, duration);
-      await this.checkCustomerTime(client, userId, assignment.startAt, assignment.endAt);
+      await this.checkCustomerTime(client, userId, assignment.startAt, assignment.endAt, assignment.barber.id);
       const result = await client.query<{ id: string; status: Status }>(
         `INSERT INTO appointments (customer_id, branch_id, barber_id, request_id, booking_mode, request_target, start_at, end_at, tight_gap, original_requested_barber_id)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id, status`,
@@ -268,7 +261,7 @@ export class BookingService {
         const choice = { serviceIds, barberId: booking.bookingMode === 'SPECIFIC' ? booking.originalBarberId ?? booking.barberId : undefined };
         const assignment = await this.assignment(client, booking.branchId, choice, startAt ?? '', +booking.endAt - +booking.startAt, booking.id);
         await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [booking.customerId]);
-        await this.checkCustomerTime(client, userId, assignment.startAt, assignment.endAt, booking.id);
+        await this.checkCustomerTime(client, userId, assignment.startAt, assignment.endAt, assignment.barber.id, booking.id);
         queueChanged = await this.finishWaitingAppointment(client,booking,'CANCELLED',true);
         await client.query(
           `UPDATE appointments SET start_at = $2, end_at = $3, status = 'PENDING', barber_id = $4,
@@ -367,7 +360,7 @@ export class BookingService {
       await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [booking.customerId]);
       const choice = { serviceIds:await this.bookedServices(client,booking.id),barberId };
       const assignment = await this.assignment(client,booking.branchId,choice,input.startAt ?? '',+booking.endAt - +booking.startAt,booking.id,false);
-      await this.checkCustomerTime(client,booking.customerId,assignment.startAt,assignment.endAt,booking.id);
+      await this.checkCustomerTime(client,booking.customerId,assignment.startAt,assignment.endAt,barberId,booking.id);
       await client.query(
         `UPDATE appointments SET suggested_from_start_at=COALESCE(suggested_from_start_at,start_at),
            start_at=$2,end_at=$3,status='SUGGESTED',tight_gap=$4,barber_id=$5,request_target=$6,decision_note=$7,shifted_by_minutes=0,updated_at=now()
@@ -424,7 +417,7 @@ export class BookingService {
       const availability = fit(window,booking.branchId,+start,+end,intervals);
       if (!availability || availability.shift) throw new ConflictException({ code:'SLOT_UNAVAILABLE' });
       await client.query('SELECT id FROM users WHERE id=$1 FOR UPDATE',[booking.customerId]);
-      await this.checkCustomerTime(client,booking.customerId,start,end,booking.id);
+      await this.checkCustomerTime(client,booking.customerId,start,end,barberId,booking.id);
       await client.query(
         'UPDATE appointments SET barber_id=$2,start_at=$3,end_at=$4,updated_at=now() WHERE id=$1', [bookingId,barberId,start,end],
       );
@@ -532,11 +525,11 @@ export class BookingService {
     }
     const customerIdsToLock = [...new Set([booking.customerId, ...(shifted?.customerId ? [shifted.customerId] : [])])];
     await client.query('SELECT id FROM users WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE', [customerIdsToLock]);
-    await this.checkCustomerTime(client, booking.customerId, booking.startAt, booking.endAt, booking.id);
+    await this.checkCustomerTime(client, booking.customerId, booking.startAt, booking.endAt, booking.barberId, booking.id);
     let shiftedInfo: { bookingId: string; customerName: string; startAt: Date; shiftMinutes: number } | undefined;
     let shiftedCustomerId: string | null = null;
     if (result.shift && shifted && shifted.status !== 'IN_SERVICE') {
-      await this.checkCustomerTime(client, shifted.customerId, result.shift.startAt, result.shift.endAt, shifted.id);
+      await this.checkCustomerTime(client, shifted.customerId, result.shift.startAt, result.shift.endAt, shifted.barberId, shifted.id);
       const shiftMinutes = Math.ceil((+result.shift.startAt - +shifted.startAt) / minute);
       await client.query(`UPDATE appointments SET start_at=$2,end_at=$3,
         shifted_by_minutes=shifted_by_minutes+ceil(extract(epoch FROM ($2::timestamptz-start_at))/60)::int,
@@ -635,11 +628,11 @@ export class BookingService {
     )).rows;
   }
 
-  private async checkCustomerTime(client: PoolClient, userId: string, start: Date, end: Date, ignoreId?: string) {
+  private async checkCustomerTime(client: PoolClient, userId: string, start: Date, end: Date, barberId: string, ignoreId?: string) {
     const result = await client.query(
-      `SELECT 1 FROM appointments WHERE customer_id = $1 AND start_at < $3 AND end_at > $2
+      `SELECT 1 FROM appointments WHERE customer_id = $1 AND barber_id = $5 AND start_at < $3 AND end_at > $2
        AND status IN ('PENDING','SUGGESTED','APPROVED','COMPLETED') AND ($4::uuid IS NULL OR id <> $4) LIMIT 1`,
-      [userId, start, end, ignoreId ?? null],
+      [userId, start, end, ignoreId ?? null, barberId],
     );
     if (result.rowCount) throw new ConflictException({ code: 'CUSTOMER_TIME_CONFLICT' });
   }

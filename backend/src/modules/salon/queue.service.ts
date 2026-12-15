@@ -149,7 +149,7 @@ export class QueueService {
 
   async shiftHistory(actorId: string, branchId: string, barberId: string, range: RangeInput) {
     validateRange(range);
-    const roles = actorId === barberId ? ['OWNER', 'MANAGER', 'BARBER'] as const : ['OWNER', 'MANAGER'] as const;
+    const roles = actorId === barberId ? ['OWNER', 'MANAGER', 'RECEPTIONIST', 'BARBER'] as const : ['OWNER', 'MANAGER', 'RECEPTIONIST'] as const;
     await requireBranch(this.database, actorId, branchId, roles);
     return (await this.database.query(
       `SELECT id, branch_id AS "branchId", barber_id AS "barberId", service_date::text AS date,
@@ -172,9 +172,15 @@ export class QueueService {
           await captureBarberWorkday(client,branch,barberId,actorId);
           return current.rows[0];
         }
-        const ended = await client.query(`SELECT 1 FROM salon_shifts
+        const paused = await client.query(`UPDATE salon_shifts SET status='ACTIVE'
+          WHERE barber_id=$1 AND branch_id=$2 AND service_date=$3 AND status='PAUSED'
+          RETURNING id,branch_id AS "branchId",barber_id AS "barberId",status,started_at AS "startedAt"`, [barberId,branchId,branch.today]);
+        if (paused.rows[0]) {
+          await captureBarberWorkday(client,branch,barberId,actorId);
+          return paused.rows[0];
+        }
+        await client.query(`UPDATE salon_shifts SET ended_manually = false
           WHERE barber_id=$1 AND branch_id=$2 AND service_date=$3 AND ended_manually`, [barberId,branchId,branch.today]);
-        if (ended.rowCount) throw new ConflictException({ code: 'SHIFT_CHANGE_UNAVAILABLE' });
         await client.query(`UPDATE salon_shifts SET status = 'ENDED', ended_at = now() WHERE barber_id = $1
           AND status IN ('ACTIVE','PAUSED') AND service_date < $2`, [barberId, branch.today]);
         const started = await client.query(`INSERT INTO salon_shifts (branch_id,barber_id,service_date) VALUES ($1,$2,$3)
@@ -271,7 +277,8 @@ export class QueueService {
       const existing = (await client.query<{ id: string }>('SELECT id FROM salon_queue WHERE appointment_id=$1', [appointmentId])).rows[0];
       if (existing) return this.readEntry(client, existing.id);
       const active = await client.query(`SELECT 1 FROM salon_queue WHERE customer_id=$1 AND service_date=$2
-        AND status IN ('WAITING','CALLED','IN_SERVICE') LIMIT 1`, [appointment.customer_id,branch.today]);
+        AND (barber_id=$3 OR appointment_id IS NULL) AND status IN ('WAITING','CALLED','IN_SERVICE') LIMIT 1`,
+        [appointment.customer_id, branch.today, appointment.barber_id]);
       if (active.rowCount) throw new ConflictException({ code:'CUSTOMER_ALREADY_IN_QUEUE' });
       const entry = (await client.query<{ id: string }>(
         `INSERT INTO salon_queue (branch_id,barber_id,customer_id,customer_name,appointment_id,service_date,source,created_by,no_show_flagged)
@@ -396,7 +403,7 @@ export class QueueService {
     return { entryIds: result.entryIds };
   }
 
-  async act(actorId: string, branchId: string, entryId: string, action: Action, barberId?: string | null) {
+  async act(actorId: string, branchId: string, entryId: string, action: Action, barberId?: string | null, force = false) {
     const entry = await this.withBranch(actorId, branchId, async (client, branch) => {
       const entry = await this.lockEntry(client, branch, entryId);
       const worker = barberId ?? entry.barber_id;
@@ -406,7 +413,7 @@ export class QueueService {
         }
         await this.authorizeBarber(client, actorId, branch, worker);
         if (!entry.barber_id) await this.requireActiveShift(client, branch, worker);
-        if (!entry.appointment_id && await this.overlappingReservation(client,branch,entryId,worker)) {
+        if (!force && !entry.appointment_id && await this.overlappingReservation(client,branch,entryId,worker)) {
           throw new ConflictException({ code:'NEXT_APPOINTMENT_CONFLICT' });
         }
         await this.startEntry(client,branch,actorId,entry,worker);
@@ -769,7 +776,9 @@ export class QueueService {
 
   private conflict(error: unknown): never {
     if (typeof error === 'object' && error !== null && 'constraint' in error) {
-      if (error.constraint === 'salon_queue_active_customer') throw new ConflictException({ code:'CUSTOMER_ALREADY_IN_QUEUE' });
+      if (error.constraint === 'salon_queue_active_customer' || error.constraint === 'salon_queue_active_customer_barber') {
+        throw new ConflictException({ code:'CUSTOMER_ALREADY_IN_QUEUE' });
+      }
       if (error.constraint === 'salon_queue_chair') throw new ConflictException({ code:'BARBER_CHAIR_BUSY' });
     }
     if (typeof error === 'object' && error !== null && 'code' in error &&

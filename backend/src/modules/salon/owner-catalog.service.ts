@@ -1,6 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { Database } from '../../database/database.js';
+import { MediaStorageService } from '../../services/storage/media-storage.service.js';
 import { imageType } from '../accounts/mobile-profile.service.js';
 import { AutomaticShifts } from './automatic-shifts.service.js';
 import { requireBranch } from './branch-access.js';
@@ -20,6 +22,7 @@ export class OwnerCatalogService {
     private readonly database: Database,
     private readonly automaticShifts: AutomaticShifts,
     private readonly realtime: SalonRealtime,
+    private readonly mediaStorage: MediaStorageService,
   ) {}
 
   async branches(ownerId: string) {
@@ -241,19 +244,39 @@ export class OwnerCatalogService {
 
   async uploadPhoto(ownerId: string, branchId: string, title: string, bytes: Buffer) {
     const contentType = imageType(bytes);
-    return this.database.transaction(async (client) => {
-      await requireBranch(client, ownerId, branchId, ['OWNER'], true);
-      const count = await client.query('SELECT 1 FROM branch_gallery WHERE branch_id = $1 OFFSET 29 LIMIT 1', [branchId]);
-      if (count.rowCount) throw new ConflictException({ code: 'GALLERY_LIMIT' });
-      const asset = await client.query<{ id: string }>(
-        'INSERT INTO media_assets (owner_id, content_type, content) VALUES ($1, $2, $3) RETURNING id',
-        [ownerId, contentType, bytes],
-      );
-      return (await client.query(
-        "INSERT INTO branch_gallery (branch_id, media_id, title) VALUES ($1, $2, $3) RETURNING id, title, '/api/v1/media/' || media_id AS url",
-        [branchId, asset.rows[0].id, title.trim()],
-      )).rows[0];
-    });
+    let uploadedKey: string | null = null;
+    let uploadedId: string | null = null;
+    if (this.mediaStorage.isExternal) {
+      await requireBranch(this.database, ownerId, branchId, ['OWNER']);
+      const preCount = await this.database.query('SELECT 1 FROM branch_gallery WHERE branch_id = $1 OFFSET 29 LIMIT 1', [branchId]);
+      if (preCount.rowCount) throw new ConflictException({ code: 'GALLERY_LIMIT' });
+      uploadedId = randomUUID();
+      uploadedKey = this.mediaStorage.buildKey(uploadedId, contentType);
+      await this.mediaStorage.putObject(uploadedKey, contentType, bytes);
+    }
+    try {
+      return await this.database.transaction(async (client) => {
+        await requireBranch(client, ownerId, branchId, ['OWNER'], true);
+        const count = await client.query('SELECT 1 FROM branch_gallery WHERE branch_id = $1 OFFSET 29 LIMIT 1', [branchId]);
+        if (count.rowCount) throw new ConflictException({ code: 'GALLERY_LIMIT' });
+        const asset = uploadedId && uploadedKey
+          ? await client.query<{ id: string }>(
+            'INSERT INTO media_assets (id, owner_id, content_type, storage_key, byte_size) VALUES ($1, $2, $3, $4, $5) RETURNING id',
+            [uploadedId, ownerId, contentType, uploadedKey, bytes.length],
+          )
+          : await client.query<{ id: string }>(
+            'INSERT INTO media_assets (owner_id, content_type, content, byte_size) VALUES ($1, $2, $3, $4) RETURNING id',
+            [ownerId, contentType, bytes, bytes.length],
+          );
+        return (await client.query(
+          "INSERT INTO branch_gallery (branch_id, media_id, title) VALUES ($1, $2, $3) RETURNING id, title, '/api/v1/media/' || media_id AS url",
+          [branchId, asset.rows[0].id, title.trim()],
+        )).rows[0];
+      });
+    } catch (error) {
+      await this.mediaStorage.deleteObjectBestEffort(uploadedKey);
+      throw error;
+    }
   }
 
   async titlePhoto(ownerId: string, branchId: string, photoId: string, title: string) {
@@ -279,13 +302,17 @@ export class OwnerCatalogService {
   }
 
   async deletePhoto(ownerId: string, branchId: string, photoId: string) {
-    await this.database.transaction(async (client) => {
+    const storageKey = await this.database.transaction(async (client) => {
       await requireBranch(client, ownerId, branchId, ['OWNER'], true);
       const deleted = await client.query<{ media_id: string }>('DELETE FROM branch_gallery WHERE branch_id = $1 AND id = $2 RETURNING media_id',
         [branchId, photoId]);
       if (!deleted.rows[0]) throw new NotFoundException({ code: 'PHOTO_UNAVAILABLE' });
-      await client.query('DELETE FROM media_assets WHERE id = $1 AND owner_id = $2', [deleted.rows[0].media_id, ownerId]);
+      const removed = await client.query<{ storage_key: string | null }>(
+        'DELETE FROM media_assets WHERE id = $1 AND owner_id = $2 RETURNING storage_key', [deleted.rows[0].media_id, ownerId],
+      );
+      return removed.rows[0]?.storage_key ?? null;
     });
+    await this.mediaStorage.deleteObjectBestEffort(storageKey);
   }
 
   private async requireOwner(ownerId: string) {
